@@ -3,10 +3,13 @@
 import logging
 from datetime import date, datetime
 
-from flask import Blueprint, flash, redirect, render_template, request, url_for
+from flask import Blueprint, abort, flash, redirect, render_template, request, url_for
 
-from utils import multiadmin_nps, nps_calculo
+from utils import multiadmin_nps, nps_calculo, nps_gemini, nps_informe
+from utils.nps_informe_store import MemoriaNpsInformeStore, NpsInformeConfigError, NpsInformeError
+from utils.nps_informe_store import obtener_store as obtener_store_informes
 from utils.nps_seguimiento_store import ESTADOS, MemoriaNpsStore, NpsConfigError, NpsError, obtener_store
+from utils.panel_auditorias_graficos import grafico_lineas
 
 nps_sistemas_bp = Blueprint("nps_sistemas", __name__)
 logger = logging.getLogger(__name__)
@@ -19,8 +22,24 @@ MAX_POR = 80
 COOKIE_POR = "nps_por"
 DIAS_COOKIE_POR = 180
 
-# Modo prueba: el seguimiento vive solo en la memoria del proceso; nunca toca Supabase.
+MAX_CRITERIO = 8000
+COLORES_SISTEMAS = {
+    "compinche": "#0f5fa8", "paripe": "#d9480f", "ready4drive": "#2b8a3e", "veho": "#862e9c",
+    "shipt": "#c2255c", "zifty": "#5c7cfa", "chispita": "#0c8599", "thunder": "#495057",
+}
+
+# Modo prueba: seguimiento, criterios e informes viven solo en la memoria del proceso; nunca tocan Supabase.
 STORE_PRUEBA = MemoriaNpsStore()
+STORE_INFORMES_PRUEBA = MemoriaNpsInformeStore()
+
+
+def _store_informes(prueba):
+    if prueba:
+        return STORE_INFORMES_PRUEBA, ""
+    try:
+        return obtener_store_informes(), ""
+    except NpsInformeConfigError as exc:
+        return None, str(exc)
 
 
 def _store(prueba):
@@ -114,8 +133,22 @@ def index():
     if filtros["estado"] != "todos":
         detractores = [d for d in detractores if d["estado"] == filtros["estado"]]
 
+    store_inf, error_store_informes = _store_informes(filtros["prueba"])
+    informes = []
+    if store_inf:
+        try:
+            informes = store_inf.listar_informes()
+        except NpsInformeError as exc:
+            error_store_informes = str(exc)
+
     return render_template(
         "nps_sistemas.html",
+        informes=informes,
+        error_store_informes=error_store_informes,
+        periodos_informe={t: nps_informe.periodos_disponibles(t) for t in nps_informe.TIPOS},
+        tipos_informe=nps_informe.TIPOS,
+        gemini_activa=nps_gemini.config()["activa"],
+        fecha_generado=_fecha_generado,
         filtros=filtros,
         lunes=lunes,
         semanas_etiquetas=[nps_calculo.etiqueta_semana(l) for l in lunes],
@@ -187,3 +220,230 @@ def guardar_seguimiento():
     if atendido_por:
         respuesta.set_cookie(COOKIE_POR, atendido_por, max_age=DIAS_COOKIE_POR * 86400, samesite="Lax")
     return respuesta
+
+
+# ---------------------------------------------------------------------------
+# Criterio de la IA
+# ---------------------------------------------------------------------------
+
+
+def _prueba_form():
+    return (request.form.get("prueba") or request.args.get("prueba")) == "1"
+
+
+def _con_prueba(prueba):
+    return {"prueba": "1"} if prueba else {}
+
+
+def _recordar_por(respuesta, valor):
+    if valor:
+        respuesta.set_cookie(COOKIE_POR, valor, max_age=DIAS_COOKIE_POR * 86400, samesite="Lax")
+    return respuesta
+
+
+def _criterio_vigente(store):
+    """(texto, versión) del criterio activo, o el criterio base del código (versión None)."""
+    activo = store.criterio_activo() if store else None
+    if activo:
+        return activo["texto"], activo["version"]
+    return nps_informe.CRITERIO_BASE, None
+
+
+@nps_sistemas_bp.route("/nps-sistemas/criterio", methods=["GET"])
+def criterio():
+    prueba = request.args.get("prueba") == "1"
+    store, error_store = _store_informes(prueba)
+    versiones, texto, version = [], nps_informe.CRITERIO_BASE, None
+    if store:
+        try:
+            texto, version = _criterio_vigente(store)
+            versiones = store.versiones_criterio()
+        except NpsInformeError as exc:
+            error_store = str(exc)
+    return render_template(
+        "nps_criterio.html",
+        prueba=prueba,
+        texto=texto,
+        version=version,
+        versiones=versiones,
+        error_store=error_store,
+        max_criterio=MAX_CRITERIO,
+        por_defecto=request.cookies.get(COOKIE_POR, "")[:MAX_POR],
+        fecha=_fecha_generado,
+    )
+
+
+@nps_sistemas_bp.route("/nps-sistemas/criterio", methods=["POST"])
+def guardar_criterio():
+    prueba = _prueba_form()
+    destino = url_for("nps_sistemas.criterio", **_con_prueba(prueba))
+    texto = (request.form.get("texto") or "").strip()
+    creado_por = (request.form.get("creado_por") or "").strip()[:MAX_POR]
+    if not texto:
+        flash("Escribe el criterio antes de guardarlo.", "warning")
+        return redirect(destino)
+    if len(texto) > MAX_CRITERIO:
+        flash(f"El criterio no puede superar los {MAX_CRITERIO} caracteres.", "warning")
+        return redirect(destino)
+    store, error_store = _store_informes(prueba)
+    if not store:
+        flash(f"{error_store} Usa el Modo prueba para probar sin guardar.", "warning")
+        return redirect(destino)
+    try:
+        fila = store.guardar_criterio(texto, creado_por)
+    except NpsInformeError as exc:
+        flash(str(exc), "warning")
+        return redirect(destino)
+    flash(f"Criterio guardado como versión {fila['version']} y activado.", "success")
+    return _recordar_por(redirect(destino), creado_por)
+
+
+@nps_sistemas_bp.route("/nps-sistemas/criterio/<int:version>/activar", methods=["POST"])
+def activar_criterio(version):
+    prueba = _prueba_form()
+    destino = url_for("nps_sistemas.criterio", **_con_prueba(prueba))
+    store, error_store = _store_informes(prueba)
+    if not store:
+        flash(error_store, "warning")
+        return redirect(destino)
+    try:
+        fila = store.activar_criterio(version)
+    except NpsInformeError as exc:
+        flash(str(exc), "warning")
+        return redirect(destino)
+    if fila:
+        flash(f"Versión {version} activada.", "success")
+    else:
+        flash("Esa versión del criterio no existe.", "warning")
+    return redirect(destino)
+
+
+# ---------------------------------------------------------------------------
+# Informe ejecutivo
+# ---------------------------------------------------------------------------
+
+
+def _volver_informes(prueba, mensaje):
+    flash(mensaje, "warning")
+    return redirect(url_for("nps_sistemas.index", **_con_prueba(prueba)) + "#informes")
+
+
+@nps_sistemas_bp.route("/nps-sistemas/informes", methods=["POST"])
+def generar_informe():
+    prueba = _prueba_form()
+    tipo = request.form.get("tipo") or ""
+    creado_por = (request.form.get("creado_por") or "").strip()[:MAX_POR]
+    if tipo not in nps_informe.TIPOS:
+        return _volver_informes(prueba, "Elige si el informe es semanal o mensual.")
+    disponibles = {p["inicio"].isoformat(): p for p in nps_informe.periodos_disponibles(tipo)}
+    periodo = disponibles.get(request.form.get(f"periodo_{tipo}") or "")
+    if not periodo:
+        return _volver_informes(prueba, "Elige un periodo válido para el informe.")
+
+    store, error_store = _store_informes(prueba)
+    if not store:
+        return _volver_informes(prueba, f"{error_store} Usa el Modo prueba para generar sin guardar.")
+
+    inicio = periodo["inicio"]
+    por_sistema = multiadmin_nps.listar_todos(*nps_informe.rango_total_ms(tipo, inicio))
+    if all(d["error"] for d in por_sistema.values()):
+        primero = next(iter(por_sistema.values()))["error"]
+        return _volver_informes(prueba, f"No se pudo leer el NPS de ningún sistema: {primero}")
+
+    try:
+        criterio_texto, criterio_version = _criterio_vigente(store)
+    except NpsInformeError as exc:
+        return _volver_informes(prueba, str(exc))
+    datos = nps_informe.construir_datos(tipo, inicio, por_sistema, multiadmin_nps.NOMBRES)
+    comentarios = nps_informe.seleccionar_comentarios(
+        por_sistema, *nps_informe.rango_ms(inicio, periodo["fin"]), multiadmin_nps.NOMBRES
+    )
+    datos["comentarios_enviados"] = len(comentarios)
+    prompt = nps_informe.construir_prompt(criterio_texto, datos, comentarios)
+    try:
+        crudo, modelo = nps_gemini.generar_json(prompt, nps_informe.SISTEMA_IA)
+    except nps_gemini.GeminiError as exc:
+        logger.warning("Falló la IA del informe de NPS: %s", exc)
+        return _volver_informes(prueba, f"No se generó el informe: {exc}")
+    analisis = nps_informe.validar_analisis(crudo, set(multiadmin_nps.NOMBRES))
+
+    try:
+        informe = store.guardar_informe({
+            "tipo": tipo,
+            "periodo_inicio": inicio.isoformat(),
+            "periodo_fin": periodo["fin"].isoformat(),
+            "etiqueta": periodo["etiqueta"],
+            "criterio_version": criterio_version,
+            "modelo": modelo,
+            "datos": datos,
+            "analisis": analisis,
+            "creado_por": creado_por,
+        })
+    except NpsInformeError as exc:
+        return _volver_informes(prueba, str(exc))
+
+    destino = url_for("nps_sistemas.ver_informe", informe_id=informe["id"], **_con_prueba(prueba))
+    return _recordar_por(redirect(destino), creado_por)
+
+
+def _fecha_generado(valor):
+    try:
+        momento = datetime.fromisoformat(str(valor).replace("Z", "+00:00"))
+    except ValueError:
+        return ""
+    return momento.astimezone(nps_calculo.ZONA).strftime("%d/%m/%Y %H:%M")
+
+
+def _valores_confiables(sistema):
+    """NPS de la tendencia, sin los puntos con menos respuestas que el mínimo confiable (saltan demasiado)."""
+    conteos = sistema.get("tendencia_respuestas") or []
+    return [
+        v if i < len(conteos) and conteos[i] >= nps_calculo.MINIMO_CONFIABLE else None
+        for i, v in enumerate(sistema.get("tendencia") or [])
+    ]
+
+
+def _grafico_tendencia(datos):
+    series = []
+    for s in datos.get("sistemas") or []:
+        valores = _valores_confiables(s)
+        if any(v is not None for v in valores):
+            series.append({"clave": s["clave"], "nombre": s["nombre"], "valores": valores,
+                           "color": COLORES_SISTEMAS.get(s["clave"], "#495057")})
+    if not series:
+        return None
+    return grafico_lineas(datos.get("etiquetas_tendencia") or [], series, y_min=-100, y_max=100)
+
+
+@nps_sistemas_bp.route("/nps-sistemas/informes/<informe_id>", methods=["GET"])
+def ver_informe(informe_id):
+    from tools.auditoria_chats import _logo_informe
+
+    prueba = request.args.get("prueba") == "1"
+    store, _ = _store_informes(prueba)
+    if not store:
+        abort(404)
+    try:
+        informe = store.obtener_informe(informe_id)
+    except NpsInformeError:
+        informe = None
+    if not informe:
+        abort(404)
+    datos = informe.get("datos") or {}
+    analisis = informe.get("analisis") or {}
+    return render_template(
+        "nps_informe.html",
+        informe=informe,
+        datos=datos,
+        analisis=analisis,
+        lectura={s["clave"]: s for s in analisis.get("sistemas") or []},
+        nombres=multiadmin_nps.NOMBRES,
+        tipos=nps_informe.TIPOS,
+        estados_sistema=nps_informe.ESTADOS_SISTEMA,
+        niveles=nps_informe.NIVELES_RIESGO,
+        grafico=_grafico_tendencia(datos),
+        generado=_fecha_generado(informe.get("created_at")),
+        logo=_logo_informe(),
+        prueba=prueba,
+        minimo_confiable=nps_calculo.MINIMO_CONFIABLE,
+    )

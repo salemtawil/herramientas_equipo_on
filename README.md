@@ -336,6 +336,22 @@ Cómo funciona:
 - **Seguimiento**: en Supabase (`nps_followups`) solo se guardan el estado (pendiente, contactado o resuelto), la nota, quién lo atendió y una copia del detractor.
 - **Modo prueba**: el NPS es real, pero el seguimiento se guarda solo en memoria. Úsalo mientras el `.env` local apunte a producción.
 
+### Informe ejecutivo con IA
+
+En la sección «Informe ejecutivo con IA» de `/nps-sistemas/` se genera un informe para dirección, semanal o mensual, con tendencias y riesgos por sistema. Cada informe queda guardado y se descarga en PDF desde su página imprimible (`/nps-sistemas/informes/<id>`).
+
+Puesta en marcha:
+
+1. Ejecuta `supabase_nps_ai.sql` una sola vez en el editor SQL de Supabase. Crea las tablas `nps_ai_criteria` y `nps_ai_reports`.
+2. Usa la misma IA que el Informe Semanal CS: `GEMINI_API_KEY` y, opcionalmente, `GEMINI_WEEKLY_REPORT_MODEL` (por defecto `gemini-2.5-flash`). No hay variables nuevas.
+
+Cómo funciona:
+
+- **Criterio** (`/nps-sistemas/criterio`): es el texto que sigue la IA al evaluar. Cada vez que se guarda se crea una versión nueva, que queda activa, y se puede volver a activar una anterior. Mientras no haya versiones se usa el criterio base de `utils/nps_informe.py`. Cada informe registra con qué versión se hizo.
+- **Números y texto**: la app calcula el NPS del periodo, del periodo anterior y la tendencia (8 semanas o 6 meses). Gemini solo redacta el resumen, el estado de cada sistema, los riesgos, los temas de los detractores y las recomendaciones, en una sola llamada con respuesta JSON.
+- **Privacidad**: a la IA se envían hasta 400 comentarios del periodo (primero los de detractores), recortados a 300 caracteres, sin nombres y con correos y teléfonos ocultos.
+- **Modo prueba**: llama a Gemini de verdad, pero el informe y las versiones del criterio se guardan solo en memoria.
+
 ## Limitaciones conocidas
 
 - `usuarios_a_sheets` y `auditoria_salientes` guardan estado temporal firmado. Si el estado es pequeño, viaja inline; si crece, se apoya en almacenamiento temporal del runtime.

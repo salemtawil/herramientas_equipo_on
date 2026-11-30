@@ -6217,3 +6217,28 @@ th {
   min-height: 2.6em;
   resize: vertical;
 }
+
+.nps-generar__tipo {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.nps-criterio__texto {
+  width: 100%;
+  min-height: 18em;
+  font-family: var(--font-mono);
+  font-size: 0.85rem;
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.nps-criterio__ver {
+  margin: var(--space-2) 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 0.8rem;
+}

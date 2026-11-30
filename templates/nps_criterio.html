@@ -1,0 +1,86 @@
+{% extends "base.html" %}
+
+{% block title %}Criterio de la IA · NPS{% endblock %}
+{% block page_name %}NPS por sistema{% endblock %}
+
+{% block content %}
+{% set extra = {'prueba': '1'} if prueba else {} %}
+<div class="page-stack nps-page">
+  <section class="card page-hero">
+    <div class="page-section-title">
+      <div>
+        <h1>Criterio de la IA para el NPS</h1>
+        <p>Instrucciones que sigue Gemini al redactar el informe ejecutivo: qué cuenta como riesgo, qué umbrales importan y en qué fijarse. Los números siempre los calcula la app.</p>
+      </div>
+      <a class="btn secondary" href="{{ url_for('nps_sistemas.index', **extra) }}#informes">Volver a NPS</a>
+    </div>
+
+    {% with mensajes = get_flashed_messages(with_categories=true) %}
+      {% for categoria, texto_msg in mensajes %}
+        <div class="{% if categoria == 'success' %}success{% else %}warning{% endif %} top-space">{{ texto_msg }}</div>
+      {% endfor %}
+    {% endwith %}
+    {% if error_store %}<div class="warning top-space">{{ error_store }} Ejecuta <code>supabase_nps_ai.sql</code> en Supabase o usa el Modo prueba.</div>{% endif %}
+    {% if prueba %}<div class="warning top-space">Modo prueba: las versiones que guardes no se escriben en Supabase y se pierden al reiniciar.</div>{% endif %}
+
+    <p class="small top-space">
+      En uso: <strong>{{ ("versión " ~ version) if version else "criterio base (todavía no hay versiones guardadas)" }}</strong>.
+      Al guardar se crea una versión nueva y queda activa; cada informe registra con qué versión se hizo.
+    </p>
+
+    <form method="post" action="{{ url_for('nps_sistemas.guardar_criterio') }}" class="form-stack top-space">
+      {% if prueba %}<input type="hidden" name="prueba" value="1">{% endif %}
+      <label>
+        <span class="small">Criterio</span>
+        <textarea name="texto" rows="18" maxlength="{{ max_criterio }}" class="nps-criterio__texto" required>{{ texto }}</textarea>
+      </label>
+      <div class="ic-filtros">
+        <label>
+          <span class="small">Guardado por</span>
+          <input type="text" name="creado_por" maxlength="80" value="{{ por_defecto }}">
+        </label>
+        <button type="submit"{% if error_store %} disabled{% endif %}>Guardar como nueva versión</button>
+      </div>
+    </form>
+  </section>
+
+  <section class="card" aria-labelledby="nps-versiones-titulo">
+    <div class="page-section-title">
+      <div>
+        <h2 id="nps-versiones-titulo">Versiones</h2>
+        <p class="small">Puedes volver a activar una versión anterior.</p>
+      </div>
+      <span class="hero-badge hero-badge-soft">{{ versiones|length }}</span>
+    </div>
+    {% if versiones %}
+      <div class="table-wrap">
+        <table class="nps-det-tabla">
+          <thead><tr><th scope="col">Versión</th><th scope="col">Guardada</th><th scope="col">Por</th><th scope="col">Criterio</th><th scope="col">Estado</th></tr></thead>
+          <tbody>
+            {% for v in versiones %}
+              <tr>
+                <td>v{{ v.version }}</td>
+                <td class="nps-fecha">{{ fecha(v.created_at) }}</td>
+                <td>{{ v.creado_por or "—" }}</td>
+                <td class="nps-comentario"><details><summary class="small">{{ v.texto[:90] }}{% if v.texto|length > 90 %}…{% endif %}</summary><pre class="nps-criterio__ver">{{ v.texto }}</pre></details></td>
+                <td>
+                  {% if v.activo %}
+                    <span class="chip">Activa</span>
+                  {% else %}
+                    <form method="post" action="{{ url_for('nps_sistemas.activar_criterio', version=v.version) }}">
+                      {% if prueba %}<input type="hidden" name="prueba" value="1">{% endif %}
+                      <button type="submit" class="btn-mini">Activar</button>
+                    </form>
+                  {% endif %}
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <p class="small">Todavía no hay versiones guardadas; se usa el criterio base que viene con la app.</p>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

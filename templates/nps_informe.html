@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Informe ejecutivo de NPS · {{ informe.etiqueta }}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='auditoria_informe.css', v=asset_version('auditoria_informe.css')) }}">
+</head>
+<body class="informe">
+{% macro nps(valor) %}{% if valor is none %}—{% elif valor > 0 %}+{{ valor }}{% else %}{{ valor }}{% endif %}{% endmacro %}
+{% macro variacion(valor) %}{% if valor is none %}<span class="nota">—</span>{% elif valor > 0 %}<span class="nps-var nps-var--sube">▲ {{ valor }}</span>{% elif valor < 0 %}<span class="nps-var nps-var--baja">▼ {{ -valor }}</span>{% else %}<span class="nps-var">= 0</span>{% endif %}{% endmacro %}
+{% set total = datos.total %}
+
+<nav class="informe-barra" aria-label="Acciones del informe">
+  <a href="{{ url_for('nps_sistemas.index', **({'prueba': '1'} if prueba else {})) }}#informes">← Volver a NPS</a>
+  <button type="button" data-ac-imprimir>Descargar PDF</button>
+  <span>En la ventana de impresión elige «Guardar como PDF».{% if prueba %} Modo prueba: este informe no está guardado en Supabase.{% endif %}</span>
+</nav>
+
+<section class="portada">
+  <img class="portada__logo" src="{{ url_for('static', filename=logo) }}" alt="Compinche">
+  <p class="portada__marca">Experiencia de cliente · Dirección</p>
+  <h1>Informe ejecutivo de NPS</h1>
+  <p class="portada__periodo">{{ tipos.get(informe.tipo, informe.tipo) }} · {{ informe.etiqueta }}</p>
+  <dl class="portada__datos">
+    <div><dt>Comparado con</dt><dd>{{ datos.periodo_anterior }}</dd></div>
+    <div><dt>Sistemas</dt><dd>{{ (datos.sistemas or [])|map(attribute='nombre')|join(', ') }}</dd></div>
+    <div><dt>Criterio</dt><dd>{{ ("Versión " ~ informe.criterio_version) if informe.criterio_version else "Criterio base" }} · {{ informe.modelo }}</dd></div>
+    <div><dt>Generado</dt><dd>{{ generado }}{% if informe.creado_por %} por {{ informe.creado_por }}{% endif %}</dd></div>
+  </dl>
+</section>
+
+<section class="seccion">
+  <h2>Resumen ejecutivo</h2>
+  <div class="kpis">
+    <div class="kpi"><span class="kpi__valor">{{ nps(total.actual.nps) }}</span><span class="kpi__etiqueta">NPS general · {{ variacion(total.variacion)|safe }} vs. periodo anterior</span></div>
+    <div class="kpi"><span class="kpi__valor">{{ total.actual.con_puntaje }}</span><span class="kpi__etiqueta">Respuestas ({{ total.anterior.con_puntaje }} en el periodo anterior)</span></div>
+    <div class="kpi"><span class="kpi__valor">{{ total.actual.detractores }}</span><span class="kpi__etiqueta">Detractores ({{ total.anterior.detractores }} en el periodo anterior)</span></div>
+  </div>
+  {% if analisis.resumen_ejecutivo %}
+    <ul class="nps-resumen">{% for frase in analisis.resumen_ejecutivo %}<li>{{ frase }}</li>{% endfor %}</ul>
+  {% else %}
+    <p class="nota">La IA no devolvió un resumen.</p>
+  {% endif %}
+</section>
+
+<section class="seccion">
+  <h2>NPS por sistema</h2>
+  <table class="tabla">
+    <thead>
+      <tr><th>Sistema</th><th class="nps-num">NPS</th><th class="nps-num">Anterior</th><th class="nps-num">Variación</th><th class="nps-num">Respuestas</th><th class="nps-num">Detractores</th><th>Estado</th><th>Lectura</th></tr>
+    </thead>
+    <tbody>
+      {% for s in datos.sistemas %}
+        {% set l = lectura.get(s.clave, {}) %}
+        <tr>
+          <td><strong>{{ s.nombre }}</strong></td>
+          {% if s.error %}
+            <td colspan="7" class="nota">Sin datos: {{ s.error }}</td>
+          {% else %}
+            <td class="nps-num"><strong>{{ nps(s.actual.nps) }}</strong>{% if s.actual.con_puntaje and s.actual.con_puntaje < minimo_confiable %}<span class="nota"> *</span>{% endif %}</td>
+            <td class="nps-num">{{ nps(s.anterior.nps) }}</td>
+            <td class="nps-num">{{ variacion(s.variacion)|safe }}</td>
+            <td class="nps-num">{{ s.actual.con_puntaje }}</td>
+            <td class="nps-num">{{ s.actual.detractores }}</td>
+            <td>{% if l.estado %}<span class="estado nps-estado--{{ l.estado }}">{{ estados_sistema[l.estado] }}</span>{% else %}<span class="nota">—</span>{% endif %}</td>
+            <td>{{ l.lectura or "" }}{% if l.temas %}<br><span class="nota">{{ l.temas|join(' · ') }}</span>{% endif %}</td>
+          {% endif %}
+        </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <p class="nota">NPS = % promotores (9–10) − % detractores (0–6), de −100 a 100. * Menos de {{ minimo_confiable }} respuestas: poco confiable.</p>
+</section>
+
+{% if grafico %}
+<section class="seccion nps-bloque">
+  <h2>Tendencia</h2>
+  <svg class="nps-svg" viewBox="0 0 {{ grafico.ancho }} {{ grafico.alto }}" role="img" aria-label="Tendencia del NPS por sistema" preserveAspectRatio="xMidYMid meet">
+    {% for m in grafico.marcas_y %}
+      <line x1="{{ grafico.izq }}" x2="{{ grafico.der }}" y1="{{ m.y }}" y2="{{ m.y }}" class="nps-svg__grid{% if m.valor == 0 %} nps-svg__cero{% endif %}"></line>
+      <text x="{{ grafico.izq - 8 }}" y="{{ m.y + 4 }}" text-anchor="end" class="nps-svg__eje">{{ m.valor }}</text>
+    {% endfor %}
+    {% for m in grafico.marcas_x %}
+      <text x="{{ m.x }}" y="{{ grafico.base + 20 }}" text-anchor="middle" class="nps-svg__eje">{{ m.texto }}</text>
+    {% endfor %}
+    {% for linea in grafico.lineas %}
+      <path d="{{ linea.trazo }}" fill="none" stroke="{{ linea.color }}" stroke-width="2.5"></path>
+      {% for p in linea.puntos %}<circle cx="{{ p.x }}" cy="{{ p.y }}" r="3.5" fill="{{ linea.color }}"><title>{{ linea.nombre }} · {{ p.etiqueta }}: {{ p.valor }}</title></circle>{% endfor %}
+    {% endfor %}
+  </svg>
+  <ul class="nps-leyenda">
+    {% for linea in grafico.lineas %}<li><span style="background: {{ linea.color }}"></span>{{ linea.nombre }}</li>{% endfor %}
+  </ul>
+  <p class="nota">El gráfico omite los puntos con menos de {{ minimo_confiable }} respuestas; la tabla muestra todos.</p>
+  <table class="tabla tabla--compacta">
+    <thead><tr><th>Sistema</th>{% for e in datos.etiquetas_tendencia %}<th class="nps-num">{{ e }}</th>{% endfor %}</tr></thead>
+    <tbody>
+      {% for s in datos.sistemas if not s.error %}
+        <tr><td>{{ s.nombre }}</td>{% for v in s.tendencia %}<td class="nps-num">{{ nps(v) }}</td>{% endfor %}</tr>
+      {% endfor %}
+      <tr><td><strong>Total</strong></td>{% for v in total.tendencia %}<td class="nps-num"><strong>{{ nps(v) }}</strong></td>{% endfor %}</tr>
+    </tbody>
+  </table>
+</section>
+{% endif %}
+
+<section class="seccion nps-bloque">
+  <h2>Riesgos</h2>
+  {% if analisis.riesgos %}
+    {% for r in analisis.riesgos %}
+      <article class="nps-riesgo nps-riesgo--{{ r.nivel }}">
+        <h3><span class="estado nps-nivel--{{ r.nivel }}">{{ niveles[r.nivel] }}</span> {{ nombres.get(r.sistema, "General") }}</h3>
+        <p>{{ r.descripcion }}</p>
+        {% if r.evidencia %}<p class="nota"><strong>Evidencia:</strong> {{ r.evidencia }}</p>{% endif %}
+        {% if r.recomendacion %}<p><strong>Recomendación:</strong> {{ r.recomendacion }}</p>{% endif %}
+      </article>
+    {% endfor %}
+  {% else %}
+    <p class="nota">La IA no identificó riesgos con el criterio actual.</p>
+  {% endif %}
+</section>
+
+<section class="seccion nps-bloque">
+  <h2>Qué dicen los detractores</h2>
+  {% if analisis.temas_detractores %}
+    <table class="tabla">
+      <thead><tr><th>Tema</th><th class="nps-num">Menciones</th><th>Sistemas</th><th>Ejemplo</th></tr></thead>
+      <tbody>
+        {% for t in analisis.temas_detractores %}
+          <tr>
+            <td><strong>{{ t.tema }}</strong></td>
+            <td class="nps-num">{{ t.menciones or "—" }}</td>
+            <td>{% for c in t.sistemas %}{{ nombres.get(c, c) }}{% if not loop.last %}, {% endif %}{% else %}—{% endfor %}</td>
+            <td>{% if t.ejemplo %}«{{ t.ejemplo }}»{% endif %}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% else %}
+    <p class="nota">Sin temas destacados en los comentarios.</p>
+  {% endif %}
+  <p class="nota">Se analizaron {{ datos.comentarios_enviados or 0 }} comentarios del periodo, sin nombres ni teléfonos.</p>
+</section>
+
+<section class="seccion nps-bloque">
+  <h2>Recomendaciones</h2>
+  {% if analisis.recomendaciones %}
+    <ol class="nps-resumen">{% for r in analisis.recomendaciones %}<li>{{ r }}</li>{% endfor %}</ol>
+  {% else %}
+    <p class="nota">Sin recomendaciones.</p>
+  {% endif %}
+</section>
+
+<p class="nota nps-pie">Números calculados por la app a partir del multiadmin. Análisis redactado por IA ({{ informe.modelo }}) con el {{ ("criterio v" ~ informe.criterio_version) if informe.criterio_version else "criterio base" }}; revisar antes de tomar decisiones.</p>
+
+<script src="{{ url_for('static', filename='auditoria_chats.js', v=asset_version('auditoria_chats.js')) }}" defer></script>
+</body>
+</html>

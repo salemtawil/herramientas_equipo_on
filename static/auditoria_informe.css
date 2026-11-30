@@ -317,3 +317,121 @@ li {
     font-size: 22pt;
   }
 }
+
+/* ---------- Informe ejecutivo de NPS ---------- */
+.nps-num {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.nps-bloque {
+  break-inside: avoid-page;
+}
+
+.nps-resumen li {
+  margin-bottom: 5px;
+  font-size: 10.5pt;
+}
+
+.nps-var {
+  color: var(--suave);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.nps-var--sube {
+  color: var(--ok-texto);
+}
+
+.nps-var--baja {
+  color: var(--mal-texto);
+}
+
+.nps-estado--estable,
+.nps-nivel--bajo {
+  background: var(--ok-fondo);
+  color: var(--ok-texto);
+}
+
+.nps-estado--atencion,
+.nps-nivel--medio {
+  background: var(--aviso-fondo);
+  color: var(--aviso-texto);
+}
+
+.nps-estado--riesgo,
+.nps-nivel--alto {
+  background: var(--mal-fondo);
+  color: var(--mal-texto);
+}
+
+.nps-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 320px;
+}
+
+.nps-svg__grid {
+  stroke: var(--linea);
+  stroke-width: 1;
+}
+
+.nps-svg__cero {
+  stroke: var(--suave);
+  stroke-dasharray: 4 3;
+}
+
+.nps-svg__eje {
+  fill: var(--suave);
+  font-size: 11px;
+}
+
+.nps-leyenda {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin: 6px 0 10px;
+  padding: 0;
+  list-style: none;
+  font-size: 9pt;
+}
+
+.nps-leyenda span {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 5px;
+  border-radius: 50%;
+}
+
+.nps-riesgo {
+  margin-bottom: 10px;
+  padding: 8px 12px;
+  border: 1px solid var(--linea);
+  border-left-width: 4px;
+  border-radius: 6px;
+  break-inside: avoid;
+}
+
+.nps-riesgo p {
+  margin: 4px 0;
+}
+
+.nps-riesgo--alto {
+  border-left-color: var(--mal-texto);
+}
+
+.nps-riesgo--medio {
+  border-left-color: var(--aviso-texto);
+}
+
+.nps-riesgo--bajo {
+  border-left-color: var(--ok-texto);
+}
+
+.nps-pie {
+  margin-top: 24px;
+  padding-top: 8px;
+  border-top: 1px solid var(--linea);
+}

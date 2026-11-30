@@ -125,14 +125,16 @@ def _rango_y(valores):
     return (minimo if minimo < 100 else 90), 100
 
 
-def grafico_lineas(etiquetas, series):
-    """Geometría SVG de un gráfico de líneas con varias series sobre el mismo eje (0–100).
+def grafico_lineas(etiquetas, series, y_min=None, y_max=None):
+    """Geometría SVG de un gráfico de líneas con varias series sobre el mismo eje (0–100 por defecto).
 
     `series`: lista de {"clave", "nombre", "valores"} con un valor (o None) por etiqueta.
+    `y_min`/`y_max` fijan la escala (p. ej. −100 a 100 para NPS); si faltan, se calcula como siempre.
     """
     if not etiquetas:
         return None
-    y_min, y_max = _rango_y(v for s in series for v in s["valores"])
+    if y_min is None or y_max is None:
+        y_min, y_max = _rango_y(v for s in series for v in s["valores"])
     ancho_util = ANCHO - MARGEN["izq"] - MARGEN["der"]
     alto_util = ALTO - MARGEN["arr"] - MARGEN["aba"]
     paso = ancho_util / max(1, len(etiquetas) - 1)
@@ -159,7 +161,8 @@ def grafico_lineas(etiquetas, series):
     if ultimos:
         ultimos[0]["y_texto"] = ultimos[0]["y"] - 10
 
-    marcas_y = [{"valor": v, "y": y(v)} for v in range(y_min, y_max + 1, 10 if y_max - y_min <= 50 else 20)]
+    paso_y = 10 if y_max - y_min <= 50 else (20 if y_max - y_min <= 100 else 50)
+    marcas_y = [{"valor": v, "y": y(v)} for v in range(y_min, y_max + 1, paso_y)]
     cada = max(1, round(len(etiquetas) / 8))
     marcas_x = [{"x": x(i), "texto": e} for i, e in enumerate(etiquetas) if i % cada == 0 or i == len(etiquetas) - 1]
     return {
