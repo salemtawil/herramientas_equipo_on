@@ -61,7 +61,7 @@ def _contenido_es_gzip(contenido):
     return len(contenido) >= 2 and contenido[:2] == b"\x1f\x8b"
 
 
-def _leer_csv_desde_bytes(contenido):
+def _leer_csv_desde_bytes(contenido, dtype=None):
     if not contenido:
         raise ValueError("El archivo está vacío.")
 
@@ -76,6 +76,8 @@ def _leer_csv_desde_bytes(contenido):
         for separador in SEPARADORES_CANDIDATOS:
             try:
                 kwargs = {"engine": "python"}
+                if dtype is not None:
+                    kwargs["dtype"] = dtype
                 if separador is None:
                     kwargs["sep"] = None
                 else:

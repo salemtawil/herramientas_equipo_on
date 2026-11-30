@@ -10,7 +10,7 @@
       <div>
         <h1>Usuarios a Google Sheets</h1>
         <p>
-          Carga un CSV de usuarios, analízalo primero, revisa el resumen y la vista previa,
+          Carga uno o varios CSV de usuarios, analízalos primero, revisa el resumen y la vista previa,
           y luego decide si quieres descargarlo o crear un Google Sheet compartible.
         </p>
       </div>
@@ -56,8 +56,8 @@
     >
       <div class="row-2">
         <div>
-          <label class="small" for="sheets-archivo-csv">Archivo CSV</label>
-          <input type="file" id="sheets-archivo-csv" name="archivo" accept=".csv">
+          <label class="small" for="sheets-archivo-csv">Archivos CSV (puedes elegir varios)</label>
+          <input type="file" id="sheets-archivo-csv" name="archivo" accept=".csv" multiple>
         </div>
         <div>
           <label class="small" for="sheets-sistema">Sistema</label>
@@ -75,6 +75,8 @@
     </form>
 
     <div class="top-space sheet-note contextual-note">
+      <p>Si cargas varios CSV se unifican en una sola lista y los duplicados se eliminan entre todos los archivos.</p>
+      <p>Solo es obligatoria una columna de <strong>teléfono</strong>; nombre, preferido y región se detectan si existen.</p>
       <p>Se prioriza <strong>Telefono</strong> para deduplicar. Si no existe, se usa <strong>Preferido</strong> como respaldo.</p>
       <p>El nombre se deja vacio si viene vacio.</p>
     </div>

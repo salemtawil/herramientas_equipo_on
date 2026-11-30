@@ -113,7 +113,19 @@ ALIAS_COLUMNAS = {
     ],
 }
 
-REQUIRED_MIN = ["telefono", "numero_preferencial", "region"]
+# Palabras clave para reconocer columnas cuyo encabezado no coincide exacto
+# con ALIAS_COLUMNAS. Se comparan como prefijo contra cada palabra del
+# encabezado, así "Preferred Phone Number" o "Teléfono del cliente" se
+# reconocen sin listar cada variante.
+PALABRAS_TELEFONO = ("phone", "telefono", "telephone", "tel", "cel", "mobile", "movil", "whatsapp")
+PALABRAS_NUMERO = ("number", "numero", "num")
+PALABRAS_PREFERENCIAL = ("prefer", "altern", "secund", "secondary", "other", "otro")
+PALABRAS_REGION = ("region", "area", "market", "zona", "city", "ciudad", "state")
+PALABRAS_USUARIO = ("name", "nombre", "usuario", "user", "customer", "cliente", "client")
+
+# Solo el teléfono es imprescindible: sin preferido o región la fila sigue
+# siendo llamable (la TZ queda "Sin asignar").
+REQUIRED_MIN = ["telefono"]
 
 REGION_TIMEZONE_MAP = {
     # East / ET
@@ -345,7 +357,9 @@ def leer_csv_generico(archivo):
         raise ValueError("No se recibió ningún archivo.")
 
     contenido = leer_bytes_archivo_csv(archivo)
-    return _leer_csv_desde_bytes(contenido)
+    # dtype=str evita que pandas convierta teléfonos a float cuando la columna
+    # tiene celdas vacías ("+15614679953" -> 15614679953.0 -> "156146799530").
+    return _leer_csv_desde_bytes(contenido, dtype=str)
 
 
 def normalizar_texto(texto):
@@ -388,30 +402,55 @@ def nombre_columna_normalizado(columna):
     return columna
 
 
+def palabras_encabezado(columna):
+    return [p for p in re.split(r"[^a-z0-9]+", nombre_columna_normalizado(columna)) if p]
+
+
+def encabezado_tiene(palabras, claves):
+    return any(p.startswith(clave) for p in palabras for clave in claves)
+
+
+def es_columna_telefono(palabras):
+    return encabezado_tiene(palabras, PALABRAS_TELEFONO) or encabezado_tiene(palabras, PALABRAS_NUMERO)
+
+
 def resolver_columnas(df):
     columnas_originales = list(df.columns)
     columnas_normalizadas = {
         nombre_columna_normalizado(col): col for col in columnas_originales
     }
 
-    resultado = {}
+    resultado = {canonica: None for canonica in ALIAS_COLUMNAS}
+    usadas = set()
 
+    # 1) Coincidencia exacta con los alias conocidos.
     for canonica, alias_list in ALIAS_COLUMNAS.items():
-        encontrada = None
-
         for alias in alias_list:
-            alias_norm = nombre_columna_normalizado(alias)
-            if alias_norm in columnas_normalizadas:
-                encontrada = columnas_normalizadas[alias_norm]
+            col = columnas_normalizadas.get(nombre_columna_normalizado(alias))
+            if col is not None and col not in usadas:
+                resultado[canonica] = col
+                usadas.add(col)
                 break
 
-        if encontrada is None:
-            for col_norm, col_original in columnas_normalizadas.items():
-                if any(nombre_columna_normalizado(alias) in col_norm for alias in alias_list):
-                    encontrada = col_original
-                    break
-
-        resultado[canonica] = encontrada
+    # 2) Por palabras clave, en un orden que evita que "Preferred Phone
+    #    Number" se tome como teléfono principal o "Region name" como nombre.
+    reglas = [
+        ("numero_preferencial", lambda p: encabezado_tiene(p, PALABRAS_PREFERENCIAL) and es_columna_telefono(p)),
+        ("telefono", lambda p: encabezado_tiene(p, PALABRAS_TELEFONO) and not encabezado_tiene(p, PALABRAS_PREFERENCIAL)),
+        ("telefono", lambda p: es_columna_telefono(p) and not encabezado_tiene(p, PALABRAS_PREFERENCIAL)),
+        ("region", lambda p: encabezado_tiene(p, PALABRAS_REGION)),
+        ("usuario", lambda p: encabezado_tiene(p, PALABRAS_USUARIO)),
+    ]
+    for canonica, coincide in reglas:
+        if resultado.get(canonica):
+            continue
+        for col in columnas_originales:
+            if col in usadas:
+                continue
+            if coincide(palabras_encabezado(col)):
+                resultado[canonica] = col
+                usadas.add(col)
+                break
 
     faltantes = [c for c in REQUIRED_MIN if not resultado.get(c)]
     return resultado, faltantes
@@ -513,23 +552,43 @@ def obtener_agentes_configurados():
     return [""] + sorted(set(agentes), key=lambda x: x.lower())
 
 
-def preparar_dataframe_usuarios(df, sistema=SISTEMA_DEFAULT):
-    df = df.copy()
+def extraer_columnas_base(df, nombre_archivo=""):
     columnas_resueltas, faltantes = resolver_columnas(df)
 
     if faltantes:
-        raise ValueError("Faltan columnas requeridas en el CSV: " + ", ".join(faltantes))
+        origen = f" «{nombre_archivo}»" if nombre_archivo else ""
+        raise ValueError(
+            f"No se encontró una columna de teléfono en el CSV{origen}. "
+            f"Columnas del archivo: {', '.join(str(c) for c in df.columns)}"
+        )
 
-    col_usuario = columnas_resueltas.get("usuario")
-    col_telefono = columnas_resueltas["telefono"]
-    col_preferencial = columnas_resueltas["numero_preferencial"]
-    col_region = columnas_resueltas["region"]
+    def columna(canonica):
+        col = columnas_resueltas.get(canonica)
+        if not col:
+            return pd.Series([""] * len(df), index=df.index, dtype=object)
+        return df[col].apply(limpiar_valor)
 
-    df_salida = pd.DataFrame()
-    df_salida["Nombre"] = df[col_usuario].apply(limpiar_valor) if col_usuario else ""
-    df_salida["Telefono"] = df[col_telefono].apply(limpiar_valor)
-    df_salida["Preferido"] = df[col_preferencial].apply(limpiar_valor)
-    df_salida["Region"] = df[col_region].apply(limpiar_valor)
+    return pd.DataFrame(
+        {
+            "Nombre": columna("usuario"),
+            "Telefono": columna("telefono"),
+            "Preferido": columna("numero_preferencial"),
+            "Region": columna("region"),
+        }
+    )
+
+
+def preparar_dataframe_usuarios(df, sistema=SISTEMA_DEFAULT, nombres_archivos=None):
+    """Acepta un DataFrame o una lista de DataFrames (varios CSV) y los unifica."""
+    dfs = list(df) if isinstance(df, (list, tuple)) else [df]
+    nombres = list(nombres_archivos or [])
+    nombres += [""] * (len(dfs) - len(nombres))
+
+    df_salida = pd.concat(
+        [extraer_columnas_base(d, nombre) for d, nombre in zip(dfs, nombres)],
+        ignore_index=True,
+    )
+    filas_originales = sum(len(d) for d in dfs)
 
     df_salida = df_salida[
         ~(
@@ -578,7 +637,8 @@ def preparar_dataframe_usuarios(df, sistema=SISTEMA_DEFAULT):
     df_final = df_dedup[COLUMNAS_FINALES].reset_index(drop=True)
 
     resumen = {
-        "Filas originales": int(len(df)),
+        "Archivos procesados": int(len(dfs)),
+        "Filas originales": int(filas_originales),
         "Filas utiles": int(filas_utiles),
         "Usuarios unicos llamables": int(usuarios_unicos_llamables),
         "Filas sin nombre": int(filas_sin_nombre),
@@ -705,15 +765,16 @@ def usuarios_a_sheets():
 
         try:
             if accion == "analizar_csv":
-                archivo = request.files.get("archivo")
+                archivos = [a for a in request.files.getlist("archivo") if a and a.filename]
 
-                if not archivo or not archivo.filename:
-                    advertencia = "Selecciona un archivo CSV."
+                if not archivos:
+                    advertencia = "Selecciona al menos un archivo CSV."
                 else:
-                    df = leer_csv_generico(archivo)
+                    dfs = [leer_csv_generico(a) for a in archivos]
                     df_final, resumen, regiones_sin_tz = preparar_dataframe_usuarios(
-                        df,
+                        dfs,
                         sistema=sistema_seleccionado,
+                        nombres_archivos=[a.filename for a in archivos],
                     )
                     payload_cache = serializar_resultado(
                         df_final,
@@ -722,7 +783,11 @@ def usuarios_a_sheets():
                         sistema=sistema_seleccionado,
                     )
                     tabla_previa = df_final.head(80).to_dict(orient="records")
-                    mensaje = "CSV analizado correctamente."
+                    mensaje = (
+                        "CSV analizado correctamente."
+                        if len(archivos) == 1
+                        else f"{len(archivos)} CSV analizados y unificados correctamente."
+                    )
 
             elif accion == "descargar_csv":
                 payload_cache = (request.form.get(FORM_KEY_PAYLOAD) or "").strip()
