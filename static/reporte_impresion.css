@@ -16,6 +16,13 @@ body {
   print-color-adjust: exact;
 }
 
+.marca {
+  display: block;
+  height: 30pt;
+  width: auto;
+  margin: 0 0 10pt;
+}
+
 h1 {
   margin: 0 0 4pt;
   color: #07111f;

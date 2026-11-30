@@ -9,8 +9,12 @@
   --suave: #55657a;
   --linea: #d9e1ea;
   --fondo-suave: #f3f6fa;
-  --acento: #0f5fa8;
-  --acento-oscuro: #0a3d6e;
+  /* Identidad Compinche (ver static/brand/README.md) */
+  --marca-naranja: #f7a01f;
+  --marca-rojo: #c22133;
+  --marca-tinta: #141414;
+  --acento: var(--marca-rojo);
+  --acento-oscuro: var(--marca-tinta);
   --ok-fondo: #e6f5ec;
   --ok-texto: #17643a;
   --aviso-fondo: #fdf3e1;
@@ -71,31 +75,44 @@ a {
 
 /* Portada */
 .portada {
+  position: relative;
   display: flex;
   flex-direction: column;
   justify-content: center;
   min-height: 230mm;
   padding: 24mm 14mm;
+  overflow: hidden;
+  border: 1px solid var(--linea);
   border-radius: 10px;
-  background: linear-gradient(160deg, var(--acento-oscuro), var(--acento));
-  color: #ffffff;
+  background: #ffffff;
+  color: var(--marca-tinta);
   break-after: page;
 }
 
+/* Franja de marca: naranja → rojo, como el isotipo. */
+.portada::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 10px;
+  background: linear-gradient(90deg, var(--marca-naranja), var(--marca-rojo));
+}
+
 .portada__logo {
-  width: 72px;
-  height: 72px;
-  padding: 10px;
-  border-radius: 16px;
-  background: #ffffff;
+  align-self: flex-start;
+  width: auto;
+  max-width: 260px;
+  height: 64px;
+  object-fit: contain;
 }
 
 .portada__marca {
-  margin: 18px 0 4px;
+  margin: 28px 0 6px;
+  color: var(--marca-rojo);
   font-size: 11pt;
+  font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  opacity: 0.85;
 }
 
 .portada h1 {
@@ -116,10 +133,10 @@ a {
 }
 
 .portada__datos dt {
+  color: var(--suave);
   font-size: 8.5pt;
   letter-spacing: 0.06em;
   text-transform: uppercase;
-  opacity: 0.8;
 }
 
 .portada__datos dd {

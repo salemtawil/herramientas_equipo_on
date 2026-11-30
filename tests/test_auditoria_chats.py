@@ -673,7 +673,7 @@ def test_informe_pdf_del_lote_qa(entorno_qa, cliente):
     assert respuesta.status_code == 200
     html = respuesta.get_data(as_text=True)
     assert "Informe de auditoría de calidad" in html
-    assert "system-logos/compinche_48.svg" in html or "informe-logo.svg" in html
+    assert "brand/compinche-logo.png" in html or "informe-logo.svg" in html
     assert "auditoria_informe.css" in html and "data-ac-imprimir" in html
     assert "llamadas con conversación" in html and "82,5" in html
     for texto in ("Ana Pérez", "Atención por mensajes", "Atención por llamadas", "Atiende con calma", "Anexo"):

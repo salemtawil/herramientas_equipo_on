@@ -11,6 +11,10 @@ La aplicación es pública por decisión definitiva (2026-09-26): cualquier pers
 - La URL no es privada ni está protegida. `noindex`, `robots.txt`, comprobar la cabecera `Origin` o usar una URL difícil de adivinar pueden reducir tráfico accidental, pero **no son control de acceso**.
 - Por eso las medidas de protección se centran en limitar el abuso y el coste (tamaños, tiempos, cuotas, confirmaciones, registros sin secretos y alertas de consumo), no en impedir el acceso.
 
+## Identidad de marca
+
+Logo, isotipo, favicon y paleta de Compinche en `static/brand/` (guía de uso en `static/brand/README.md`).
+
 ## Correr localmente
 
 1. Crea y activa un entorno virtual.

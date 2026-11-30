@@ -339,7 +339,9 @@
   }
 
   function documentoImpresion(hojaEstilos) {
-    let cuerpo = "<h1>" + TITULO + "</h1>";
+    const logo = fuente.getAttribute("data-logo");
+    let cuerpo = logo ? '<img class="marca" src="' + html(logo) + '" alt="Compinche">' : "";
+    cuerpo += "<h1>" + TITULO + "</h1>";
     cuerpo += '<p class="meta">' + lineasCabecera().map(html).join("<br>") + "</p>";
     secciones().forEach((seccion) => {
       cuerpo += "<section><h2>" + html(seccion.titulo) + "</h2><table><thead><tr>";

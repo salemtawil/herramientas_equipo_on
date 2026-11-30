@@ -10,6 +10,11 @@
 :root {
   color-scheme: light;
 
+  /* Identidad Compinche (ver static/brand/README.md). Iguales en ambos temas. */
+  --brand-naranja: #f7a01f;
+  --brand-rojo: #c22133;
+  --brand-tinta: #141414;
+
   /* Lienzo y superficies */
   --bg: #edf1f4;
   --grid-line: rgba(18, 38, 58, 0.045);
@@ -459,6 +464,19 @@ p {
 .app-brand__mark svg {
   width: 24px;
   height: 24px;
+}
+
+/* Isotipo Compinche: siempre sobre blanco (la cara del personaje es el fondo). */
+.app-brand__mark--logo {
+  border-color: transparent;
+  background: #ffffff;
+}
+
+.app-brand__mark--logo img {
+  display: block;
+  width: 82%;
+  height: 82%;
+  object-fit: contain;
 }
 
 .app-brand__text {

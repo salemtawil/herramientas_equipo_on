@@ -367,7 +367,7 @@ def ver_lote(lote_id):
 
 
 LOGO_INFORME = "informe-logo.svg"
-LOGO_INFORME_DEFAULT = "system-logos/compinche_48.svg"
+LOGO_INFORME_DEFAULT = "brand/compinche-logo.png"
 
 
 def _logo_informe():

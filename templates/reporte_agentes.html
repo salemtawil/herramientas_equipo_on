@@ -188,7 +188,7 @@
       <button type="button" class="btn secondary" data-exportar-reporte="txt">Texto (.txt)</button>
       <p class="small action-feedback" id="reporte-descarga-estado" aria-live="polite"></p>
     </div>
-    <script type="application/json" id="reporte-datos-exportacion" data-estilos-impresion="{{ url_for('static', filename='reporte_impresion.css', v=asset_version('reporte_impresion.css')) }}">{{ datos_exportacion|tojson }}</script>
+    <script type="application/json" id="reporte-datos-exportacion" data-estilos-impresion="{{ url_for('static', filename='reporte_impresion.css', v=asset_version('reporte_impresion.css')) }}" data-logo="{{ url_for('static', filename='brand/compinche-logo.png') }}">{{ datos_exportacion|tojson }}</script>
   </section>
   {% endif %}
 
