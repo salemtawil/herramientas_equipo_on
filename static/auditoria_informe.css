@@ -435,3 +435,23 @@ li {
   padding-top: 8px;
   border-top: 1px solid var(--linea);
 }
+
+.nps-anexo__sistema {
+  margin-top: 14px;
+}
+
+.nps-anexo td {
+  overflow-wrap: anywhere;
+}
+
+.nps-anexo__puntaje--detractor {
+  color: var(--mal-texto);
+}
+
+.nps-anexo__puntaje--pasivo {
+  color: var(--aviso-texto);
+}
+
+.nps-anexo__puntaje--promotor {
+  color: var(--ok-texto);
+}

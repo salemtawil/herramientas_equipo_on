@@ -152,6 +152,30 @@
   {% endif %}
 </section>
 
+{% if datos.anexo_comentarios %}
+<section class="seccion anexo">
+  <h2>Anexo · Comentarios del periodo</h2>
+  <p class="nota">Todos los comentarios del periodo agrupados por sistema: primero detractores, luego pasivos y promotores. Sin nombres ni teléfonos; los datos de contacto escritos en el comentario se ocultan.</p>
+  {% for bloque in datos.anexo_comentarios %}
+    <h3 class="nps-anexo__sistema">{{ bloque.nombre }} <span class="nota">· {{ bloque.comentarios }} comentario{{ "s" if bloque.comentarios != 1 }} de {{ bloque.respuestas }} respuestas{% if bloque.respuestas %} ({{ (bloque.comentarios / bloque.respuestas * 100)|round|int }}%){% endif %}</span></h3>
+    <table class="tabla tabla--compacta nps-anexo">
+      <thead><tr><th class="nps-num">Puntaje</th><th>Tipo</th><th>Comentario</th><th>Fecha</th></tr></thead>
+      <tbody>
+        {% for f in bloque.filas %}
+          <tr>
+            <td class="nps-num"><strong class="nps-anexo__puntaje--{{ f.categoria }}">{{ f.puntaje }}/10</strong></td>
+            <td>{{ {"detractor": "Detractor", "pasivo": "Pasivo", "promotor": "Promotor"}.get(f.categoria, "") }}</td>
+            <td>{{ f.texto }}</td>
+            <td class="nps-num">{{ f.fecha }}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% if bloque.omitidos %}<p class="nota">Se muestran {{ bloque.filas|length }}; {{ bloque.omitidos }} comentario{{ "s" if bloque.omitidos != 1 }} más quedaron fuera del anexo. Consúltalos en la página de comentarios.</p>{% endif %}
+  {% endfor %}
+</section>
+{% endif %}
+
 <p class="nota nps-pie">Números calculados por la app a partir del multiadmin. Análisis redactado por IA ({{ informe.modelo }}) con el {{ ("criterio v" ~ informe.criterio_version) if informe.criterio_version else "criterio base" }}; revisar antes de tomar decisiones.</p>
 
 <script src="{{ url_for('static', filename='auditoria_chats.js', v=asset_version('auditoria_chats.js')) }}" defer></script>

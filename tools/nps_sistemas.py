@@ -1,11 +1,13 @@
 """NPS por sistema: NPS semanal de cada sistema del multiadmin y seguimiento de detractores."""
 
+import csv
+import io
 import logging
 from datetime import date, datetime
 
-from flask import Blueprint, abort, flash, redirect, render_template, request, url_for
+from flask import Blueprint, Response, abort, flash, redirect, render_template, request, url_for
 
-from utils import multiadmin_nps, nps_calculo, nps_ia, nps_informe
+from utils import multiadmin_nps, nps_calculo, nps_comentarios, nps_ia, nps_informe
 from utils.nps_informe_store import MemoriaNpsInformeStore, NpsInformeConfigError, NpsInformeError
 from utils.nps_informe_store import obtener_store as obtener_store_informes
 from utils.nps_seguimiento_store import ESTADOS, MemoriaNpsStore, NpsConfigError, NpsError, obtener_store
@@ -360,6 +362,10 @@ def generar_informe():
     )
     datos["comentarios_enviados"] = len(comentarios)
     prompt = nps_informe.construir_prompt(criterio_texto, datos, comentarios)
+    # El anexo se guarda con el informe (no va a la IA): así el informe se ve igual al reabrirlo.
+    datos["anexo_comentarios"] = nps_comentarios.anexo_informe(
+        por_sistema, *nps_informe.rango_ms(inicio, periodo["fin"]), multiadmin_nps.NOMBRES
+    )
     try:
         crudo, modelo = nps_ia.generar_json(prompt, nps_informe.SISTEMA_IA)
     except nps_ia.IAError as exc:
@@ -446,4 +452,85 @@ def ver_informe(informe_id):
         logo=_logo_informe(),
         prueba=prueba,
         minimo_confiable=nps_calculo.MINIMO_CONFIABLE,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Comentarios
+# ---------------------------------------------------------------------------
+
+
+def _filtros_comentarios(args):
+    base = _filtros(args)
+    tipo = args.get("tipo") or "todos"
+    return dict(
+        base,
+        tipo=tipo if tipo in nps_comentarios.FILTROS_TIPO else "todos",
+        q=(args.get("q") or "").strip()[:100],
+    )
+
+
+def _comentarios_filtrados(filtros):
+    lunes = nps_calculo.semanas(filtros["semanas"])
+    por_sistema = multiadmin_nps.listar_todos(*nps_calculo.rango_ms(lunes))
+    filas = nps_comentarios.con_comentario(por_sistema, multiadmin_nps.NOMBRES)
+    semana = filtros["semana"] if filtros["semana"] in lunes else None
+    filtradas = nps_comentarios.filtrar(filas, filtros["sistema"], semana, filtros["tipo"], filtros["q"])
+    return lunes, por_sistema, filtradas
+
+
+def _params_comentarios(filtros, **cambios):
+    params = {"semanas": filtros["semanas"], "tipo": filtros["tipo"]}
+    if filtros["sistema"]:
+        params["sistema"] = filtros["sistema"]
+    if filtros["semana"]:
+        params["semana"] = filtros["semana"].isoformat()
+    if filtros["q"]:
+        params["q"] = filtros["q"]
+    if filtros["prueba"]:
+        params["prueba"] = "1"
+    params.update(cambios)
+    return {k: v for k, v in params.items() if v not in (None, "")}
+
+
+@nps_sistemas_bp.route("/nps-sistemas/comentarios", methods=["GET"])
+def comentarios():
+    filtros = _filtros_comentarios(request.args)
+    lunes, por_sistema, filtradas = _comentarios_filtrados(filtros)
+    pagina_filas, pagina, total_paginas = nps_comentarios.paginar(filtradas, request.args.get("pagina"))
+    return render_template(
+        "nps_comentarios.html",
+        filtros=filtros,
+        lunes=lunes,
+        semanas_etiquetas=[nps_calculo.etiqueta_semana(l) for l in lunes],
+        resumen=nps_comentarios.resumen_por_sistema(por_sistema, multiadmin_nps.NOMBRES),
+        filas=pagina_filas,
+        total=len(filtradas),
+        pagina=pagina,
+        total_paginas=total_paginas,
+        sistemas=multiadmin_nps.SISTEMAS,
+        filtros_tipo=nps_comentarios.FILTROS_TIPO,
+        categorias=nps_comentarios.CATEGORIAS,
+        opciones_semanas=OPCIONES_SEMANAS,
+        url_comentarios=lambda **cambios: url_for("nps_sistemas.comentarios", **_params_comentarios(filtros, **cambios)),
+        url_csv=url_for("nps_sistemas.comentarios_csv", **_params_comentarios(filtros)),
+    )
+
+
+@nps_sistemas_bp.route("/nps-sistemas/comentarios.csv", methods=["GET"])
+def comentarios_csv():
+    filtros = _filtros_comentarios(request.args)
+    _, _, filtradas = _comentarios_filtrados(filtros)
+    salida = io.StringIO()
+    escritor = csv.writer(salida)
+    escritor.writerow(["Sistema", "Puntaje", "Tipo", "Comentario", "Nombre", "Teléfono", "Fecha"])
+    for f in filtradas:
+        puntaje = "" if f["puntaje"] is None else int(f["puntaje"])
+        escritor.writerow([f["sistema_nombre"], puntaje, nps_comentarios.CATEGORIAS.get(f["categoria"], ""),
+                           f["comentario"], f["nombre"], f["telefono"], f["fecha"]])
+    nombre = f"comentarios-nps-{nps_calculo.hoy().isoformat()}.csv"
+    return Response(
+        "\ufeff" + salida.getvalue(),
+        mimetype="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="{nombre}"'},
     )

@@ -24,7 +24,7 @@
         <h1>NPS por sistema</h1>
         <p>NPS semanal de cada sistema según las valoraciones que dejan los usuarios al pagar, y seguimiento de los detractores (puntaje 0–6).</p>
       </div>
-      <span class="hero-badge">Datos</span>
+      <a class="btn secondary" href="{{ url_for('nps_sistemas.comentarios', semanas=filtros.semanas, **({'prueba': '1'} if filtros.prueba else {})) }}">Ver comentarios</a>
     </div>
 
     {% with mensajes = get_flashed_messages(with_categories=true) %}

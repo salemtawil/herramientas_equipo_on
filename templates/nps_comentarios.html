@@ -1,0 +1,108 @@
+{% extends "base.html" %}
+
+{% block title %}Comentarios de NPS{% endblock %}
+{% block page_name %}NPS por sistema{% endblock %}
+
+{% block content %}
+<div class="page-stack nps-page">
+  <section class="card page-hero">
+    <div class="page-section-title">
+      <div>
+        <h1>Comentarios de NPS</h1>
+        <p>Solo las respuestas que traen comentario, para leer qué dicen los usuarios de cada sistema.</p>
+      </div>
+      <a class="btn secondary" href="{{ url_for('nps_sistemas.index', **({'prueba': '1'} if filtros.prueba else {})) }}">Volver a NPS</a>
+    </div>
+
+    <form method="get" action="{{ url_for('nps_sistemas.comentarios') }}" class="ic-filtros top-space">
+      {% if filtros.prueba %}<input type="hidden" name="prueba" value="1">{% endif %}
+      <label>
+        <span class="small">Periodo</span>
+        <select name="semanas">
+          {% for n in opciones_semanas %}<option value="{{ n }}"{% if n == filtros.semanas %} selected{% endif %}>Últimas {{ n }} semanas</option>{% endfor %}
+        </select>
+      </label>
+      <label>
+        <span class="small">Sistema</span>
+        <select name="sistema">
+          <option value="">Todos</option>
+          {% for clave, nombre in sistemas %}<option value="{{ clave }}"{% if clave == filtros.sistema %} selected{% endif %}>{{ nombre }}</option>{% endfor %}
+        </select>
+      </label>
+      <label>
+        <span class="small">Semana</span>
+        <select name="semana">
+          <option value="">Todo el periodo</option>
+          {% for l in lunes|reverse %}<option value="{{ l.isoformat() }}"{% if l == filtros.semana %} selected{% endif %}>Semana del {{ semanas_etiquetas[lunes|length - loop.index] }}</option>{% endfor %}
+        </select>
+      </label>
+      <label>
+        <span class="small">Tipo</span>
+        <select name="tipo">
+          {% for valor, texto in filtros_tipo.items() %}<option value="{{ valor }}"{% if valor == filtros.tipo %} selected{% endif %}>{{ texto }}</option>{% endfor %}
+        </select>
+      </label>
+      <label>
+        <span class="small">Buscar en el comentario</span>
+        <input type="search" name="q" maxlength="100" value="{{ filtros.q }}" placeholder="pago, cobro, app…">
+      </label>
+      <button type="submit">Filtrar</button>
+    </form>
+
+    <ul class="nps-resumen-sistemas top-space" aria-label="Comentarios por sistema">
+      {% for s in resumen %}
+        <li>
+          {% if s.error %}
+            <span class="nps-resumen-sistemas__item nps-resumen-sistemas__item--error" title="{{ s.error }}"><strong>{{ s.nombre }}</strong> <span class="small">no se pudo consultar</span></span>
+          {% else %}
+            <a class="nps-resumen-sistemas__item{% if s.clave == filtros.sistema %} activo{% endif %}"
+               href="{{ url_comentarios(sistema=('' if s.clave == filtros.sistema else s.clave), pagina=None) }}">
+              <strong>{{ s.nombre }}</strong>
+              <span>{{ s.comentarios }} de {{ s.respuestas }}{% if s.pct is not none %} ({{ s.pct }}%){% endif %}</span>
+            </a>
+          {% endif %}
+        </li>
+      {% endfor %}
+    </ul>
+    <p class="small">Comentarios / respuestas del periodo. Haz clic en un sistema para filtrarlo.</p>
+  </section>
+
+  <section class="card" aria-labelledby="nps-com-titulo">
+    <div class="page-section-title">
+      <div>
+        <h2 id="nps-com-titulo">Comentarios</h2>
+        <p class="small">{{ total }} comentario{{ "s" if total != 1 }} con estos filtros, del más reciente al más antiguo.</p>
+      </div>
+      {% if total %}<a class="btn secondary" href="{{ url_csv }}">Descargar CSV</a>{% endif %}
+    </div>
+
+    {% if filas %}
+      <div class="table-wrap">
+        <table class="nps-det-tabla">
+          <thead><tr><th scope="col">Sistema</th><th scope="col" class="nps-num">Puntaje</th><th scope="col">Comentario</th><th scope="col">Usuario</th><th scope="col">Fecha</th></tr></thead>
+          <tbody>
+            {% for f in filas %}
+              <tr>
+                <td>{{ f.sistema_nombre }}</td>
+                <td class="nps-num"><span class="nps-tipo nps-tipo--{{ f.categoria or 'sin' }}" title="{{ categorias.get(f.categoria, 'Sin puntaje') }}">{{ f.puntaje|int if f.puntaje is not none else "—" }}/10</span></td>
+                <td class="nps-comentario nps-comentario--ancho">{{ f.comentario }}</td>
+                <td class="nps-usuario"><strong>{{ f.nombre or "Sin nombre" }}</strong><span class="small">{{ f.telefono }}</span></td>
+                <td class="nps-fecha">{{ f.fecha }}</td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% if total_paginas > 1 %}
+        <nav class="acciones-barra top-space nps-paginacion" aria-label="Páginas">
+          {% if pagina > 1 %}<a class="btn-mini" href="{{ url_comentarios(pagina=pagina - 1) }}">← Anterior</a>{% endif %}
+          <span class="small">Página {{ pagina }} de {{ total_paginas }}</span>
+          {% if pagina < total_paginas %}<a class="btn-mini" href="{{ url_comentarios(pagina=pagina + 1) }}">Siguiente →</a>{% endif %}
+        </nav>
+      {% endif %}
+    {% else %}
+      <p class="small">No hay comentarios con estos filtros.</p>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}
