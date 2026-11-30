@@ -36,12 +36,7 @@
           {% for l in lunes|reverse %}<option value="{{ l.isoformat() }}"{% if l == filtros.semana %} selected{% endif %}>Semana del {{ semanas_etiquetas[lunes|length - loop.index] }}</option>{% endfor %}
         </select>
       </label>
-      <label>
-        <span class="small">Tipo</span>
-        <select name="tipo">
-          {% for valor, texto in filtros_tipo.items() %}<option value="{{ valor }}"{% if valor == filtros.tipo %} selected{% endif %}>{{ texto }}</option>{% endfor %}
-        </select>
-      </label>
+      <input type="hidden" name="tipo" value="{{ filtros.tipo }}">
       <label>
         <span class="small">Buscar en el comentario</span>
         <input type="search" name="q" maxlength="100" value="{{ filtros.q }}" placeholder="pago, cobro, app…">
@@ -68,9 +63,17 @@
   </section>
 
   <section class="card" aria-labelledby="nps-com-titulo">
-    <div class="page-section-title">
+    <nav class="nps-pestanas" aria-label="Comentarios por puntaje">
+      {% for grupo, titulo in grupos_puntaje.items() %}
+        <a class="nps-pestanas__item nps-pestanas__item--{{ grupo }}{% if grupo == filtros.tipo %} activo{% endif %}"
+           href="{{ url_comentarios(tipo=grupo, pagina=None) }}"{% if grupo == filtros.tipo %} aria-current="page"{% endif %}>
+          {{ titulo }} <span class="nps-pestanas__cuenta">{{ conteo_grupos[grupo] }}</span>
+        </a>
+      {% endfor %}
+    </nav>
+    <div class="page-section-title top-space">
       <div>
-        <h2 id="nps-com-titulo">Comentarios</h2>
+        <h2 id="nps-com-titulo">{{ grupos_puntaje[filtros.tipo] }}</h2>
         <p class="small">{{ total }} comentario{{ "s" if total != 1 }} con estos filtros, del más reciente al más antiguo.</p>
       </div>
       {% if total %}<a class="btn secondary" href="{{ url_csv }}">Descargar CSV</a>{% endif %}

@@ -152,7 +152,36 @@
   {% endif %}
 </section>
 
-{% if datos.anexo_comentarios %}
+{% if datos.anexo_por_puntaje %}
+{% for parte in datos.anexo_por_puntaje %}
+<section class="seccion anexo">
+  <h2>Anexo {{ "ABC"[loop.index0] }} · Comentarios de {{ parte.titulo|lower }}</h2>
+  {% if loop.first %}<p class="nota">Todos los comentarios del periodo, separados por puntaje y, dentro de cada parte, por sistema. Las respuestas sin comentario no aparecen aquí, pero sí cuentan en el NPS. Sin nombres ni teléfonos; los datos de contacto escritos en el comentario se ocultan.</p>{% endif %}
+  {% if parte.bloques %}
+    <p class="nota">{{ parte.comentarios }} comentario{{ "s" if parte.comentarios != 1 }} en el periodo.</p>
+    {% for bloque in parte.bloques %}
+      <h3 class="nps-anexo__sistema">{{ bloque.nombre }} <span class="nota">· {{ bloque.comentarios }} comentario{{ "s" if bloque.comentarios != 1 }}</span></h3>
+      <table class="tabla tabla--compacta nps-anexo">
+        <thead><tr><th class="nps-num">Puntaje</th><th>Comentario</th><th class="nps-num">Fecha</th></tr></thead>
+        <tbody>
+          {% for f in bloque.filas %}
+            <tr>
+              <td class="nps-num"><strong class="nps-anexo__puntaje--{{ parte.grupo }}">{{ f.puntaje }}/10</strong></td>
+              <td>{{ f.texto }}</td>
+              <td class="nps-num">{{ f.fecha }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% if bloque.omitidos %}<p class="nota">Se muestran {{ bloque.filas|length }}; {{ bloque.omitidos }} comentario{{ "s" if bloque.omitidos != 1 }} más quedaron fuera del anexo. Consúltalos en la página de comentarios.</p>{% endif %}
+    {% endfor %}
+  {% else %}
+    <p class="nota">No hubo comentarios de {{ parte.titulo|lower }} en el periodo.</p>
+  {% endif %}
+</section>
+{% endfor %}
+{% elif datos.anexo_comentarios %}
+{# Formato anterior (informes generados antes de separar por puntaje). #}
 <section class="seccion anexo">
   <h2>Anexo · Comentarios del periodo</h2>
   <p class="nota">Todos los comentarios del periodo agrupados por sistema: primero detractores, luego pasivos y promotores. Sin nombres ni teléfonos; los datos de contacto escritos en el comentario se ocultan.</p>

@@ -9,7 +9,13 @@ from utils.auditoria_chats_transcripcion import anonimizar
 TAMANO_PAGINA = 50
 TOPE_ANEXO = 150
 CATEGORIAS = {"detractor": "Detractor", "pasivo": "Pasivo", "promotor": "Promotor"}
-FILTROS_TIPO = {"todos": "Todos", "detractor": "Detractores", "pasivo": "Pasivos", "promotor": "Promotores"}
+# Pestañas de la página y partes del anexo: siempre separadas por puntaje.
+GRUPOS_PUNTAJE = {
+    "detractor": "Puntaje bajo (0–6)",
+    "pasivo": "Puntaje medio (7–8)",
+    "promotor": "Puntaje alto (9–10)",
+}
+TIPO_DEFECTO = "detractor"
 ORDEN_CATEGORIA = {"detractor": 0, "pasivo": 1, "promotor": 2}
 
 
@@ -94,32 +100,48 @@ def paginar(filas, pagina, tamano=TAMANO_PAGINA):
     return filas[inicio : inicio + tamano], pagina, total_paginas
 
 
-def anexo_informe(por_sistema, desde_ms, hasta_ms, nombres, tope=TOPE_ANEXO):
-    """Comentarios del periodo por sistema, sin datos personales, para guardar con el informe."""
-    anexo = []
-    for clave, datos in por_sistema.items():
-        en_periodo = [
-            r for r in datos.get("respuestas") or []
-            if r.get("creado_ms") is not None and desde_ms <= r["creado_ms"] <= hasta_ms
-        ]
-        con_texto = [r for r in en_periodo if _comentario(r) and nps_calculo.categoria(r.get("puntaje"))]
-        if not con_texto:
-            continue
-        con_texto.sort(key=lambda r: (ORDEN_CATEGORIA[nps_calculo.categoria(r["puntaje"])], -r["creado_ms"]))
-        anexo.append({
-            "clave": clave,
-            "nombre": nombres.get(clave, clave),
-            "respuestas": len(en_periodo),
-            "comentarios": len(con_texto),
-            "omitidos": max(0, len(con_texto) - tope),
-            "filas": [
-                {
-                    "puntaje": int(r["puntaje"]),
-                    "categoria": nps_calculo.categoria(r["puntaje"]),
-                    "texto": anonimizar(_comentario(r)),
-                    "fecha": datetime.fromtimestamp(r["creado_ms"] / 1000, nps_calculo.ZONA).strftime("%d/%m"),
-                }
-                for r in con_texto[:tope]
-            ],
+def conteo_por_grupo(filas):
+    """Cuántos comentarios hay de cada grupo de puntaje (para el contador de cada pestaña)."""
+    return {grupo: sum(1 for f in filas if f["categoria"] == grupo) for grupo in GRUPOS_PUNTAJE}
+
+
+def anexo_por_puntaje(por_sistema, desde_ms, hasta_ms, nombres, tope=TOPE_ANEXO):
+    """Comentarios del periodo separados en puntaje bajo, medio y alto, y dentro de cada parte por sistema.
+
+    Sin datos personales; se guarda con el informe. El tope aplica por sistema dentro de cada parte, así
+    los comentarios de puntaje alto no le quitan espacio a los de puntaje bajo.
+    """
+    partes = []
+    for grupo, titulo in GRUPOS_PUNTAJE.items():
+        bloques = []
+        for clave, datos in por_sistema.items():
+            en_periodo = [
+                r for r in datos.get("respuestas") or []
+                if r.get("creado_ms") is not None and desde_ms <= r["creado_ms"] <= hasta_ms
+            ]
+            del_grupo = [r for r in en_periodo if _comentario(r) and nps_calculo.categoria(r.get("puntaje")) == grupo]
+            if not del_grupo:
+                continue
+            del_grupo.sort(key=lambda r: (r["puntaje"], -r["creado_ms"]))  # los más bajos primero
+            bloques.append({
+                "clave": clave,
+                "nombre": nombres.get(clave, clave),
+                "comentarios": len(del_grupo),
+                "omitidos": max(0, len(del_grupo) - tope),
+                "filas": [
+                    {
+                        "puntaje": int(r["puntaje"]),
+                        "texto": anonimizar(_comentario(r)),
+                        "fecha": datetime.fromtimestamp(r["creado_ms"] / 1000, nps_calculo.ZONA).strftime("%d/%m"),
+                    }
+                    for r in del_grupo[:tope]
+                ],
+            })
+        bloques.sort(key=lambda b: b["comentarios"], reverse=True)
+        partes.append({
+            "grupo": grupo,
+            "titulo": titulo,
+            "comentarios": sum(b["comentarios"] for b in bloques),
+            "bloques": bloques,
         })
-    return anexo
+    return partes

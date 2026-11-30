@@ -6333,3 +6333,54 @@ a.nps-resumen-sistemas__item:hover,
   align-items: center;
   gap: var(--space-2) var(--space-3);
 }
+
+.nps-pestanas {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  border-bottom: 1px solid var(--border);
+}
+
+.nps-pestanas__item {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: -1px;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid transparent;
+  border-radius: 8px 8px 0 0;
+  color: var(--muted);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.nps-pestanas__item:hover {
+  color: var(--text);
+}
+
+.nps-pestanas__item.activo {
+  border-color: var(--border);
+  border-bottom-color: var(--surface);
+  background: var(--surface);
+  color: var(--title);
+}
+
+.nps-pestanas__cuenta {
+  padding: 0 8px;
+  border-radius: 999px;
+  background: var(--surface-muted);
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.nps-pestanas__item--detractor.activo .nps-pestanas__cuenta {
+  color: var(--danger-text);
+}
+
+.nps-pestanas__item--pasivo.activo .nps-pestanas__cuenta {
+  color: var(--warning-text);
+}
+
+.nps-pestanas__item--promotor.activo .nps-pestanas__cuenta {
+  color: var(--success-text);
+}
