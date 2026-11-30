@@ -29,7 +29,7 @@ def test_script_de_cabecera_marca_js_antes_de_cargar_estilos():
     html = app.test_client().get("/").get_data(as_text=True)
     head = html[: html.index("</head>")]
     assert head.index('classList.add("js")') < head.index("styles.css")
-    assert "styles.css?v=36" in head
+    assert "styles.css?v=37" in head
 
 
 def test_todas_las_rutas_principales_mantienen_la_navegacion():
@@ -39,7 +39,7 @@ def test_todas_las_rutas_principales_mantienen_la_navegacion():
              "/informe-semanal-cs", "/auditoria-chats/", "/incidencias-chats/", "/auditorias/"]
     for ruta in rutas:
         html = cliente.get(ruta).get_data(as_text=True)
-        assert len(re.findall(r'<a class="sidebar-link[ "]', html)) == 13, ruta
+        assert len(re.findall(r'<a class="sidebar-link[ "]', html)) == 14, ruta
         assert html.count('aria-current="page"') == 1, ruta
         assert 'href="#contenido-principal"' in html, ruta
 

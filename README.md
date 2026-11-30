@@ -320,6 +320,22 @@ Cómo funciona:
 - **Modo prueba (no se guarda)**: limita el rango a 12 horas y 20 chats y no escribe en Supabase. Úsalo mientras el `.env` local apunte a producción. Corre en una sola petición: se detiene a los 40 s y muestra lo evaluado hasta ahí («acorta el rango»); el CSAT se lee con solo 2 páginas, así que en rangos con muchas encuestas la regla CSAT bajo puede quedar incompleta.
 - **Decisiones**: «Atendida» y «No es incidencia» (guardada como `falso_positivo`) se guardan por conversación; servirán para entrenar un modelo más adelante.
 
+## NPS por sistema
+
+`/nps-sistemas/` muestra el NPS semanal de los 8 sistemas del multiadmin (Compinche, Paripe, Ready4Drive, Complice, Camarada, Secuaz, Chispita y OffersFlow) y la lista de detractores (puntaje de 0 a 6) para darles seguimiento.
+
+Puesta en marcha:
+
+1. Ejecuta `supabase_nps_followups.sql` una sola vez en el editor SQL de Supabase.
+2. No hay variables nuevas. Usa los tokens de Multiadmin (`MULTIADMIN_*`, con `MULTIADMIN_ADMIN_API_URL` opcional) y las de Supabase que ya existen.
+
+Cómo funciona:
+
+- **Lectura en vivo**: cada carga consulta en paralelo `GET /projects/<clave>/nps` de cada sistema, con un timeout de 20 s por sistema. Si un sistema falla, se muestra un aviso en su fila y el resto se ve normal. Complice (`veho`) no acepta fechas, así que se filtra del lado de la app.
+- **Cálculo**: usa las mismas escalas que el multiadmin. Promotor es 9–10, pasivo 7–8 y detractor 0–6. NPS = % promotores − % detractores. Las semanas van de lunes a domingo en hora de Nueva York. Las celdas con menos de 5 respuestas se ven en gris.
+- **Seguimiento**: en Supabase (`nps_followups`) solo se guardan el estado (pendiente, contactado o resuelto), la nota, quién lo atendió y una copia del detractor.
+- **Modo prueba**: el NPS es real, pero el seguimiento se guarda solo en memoria. Úsalo mientras el `.env` local apunte a producción.
+
 ## Limitaciones conocidas
 
 - `usuarios_a_sheets` y `auditoria_salientes` guardan estado temporal firmado. Si el estado es pequeño, viaja inline; si crece, se apoya en almacenamiento temporal del runtime.

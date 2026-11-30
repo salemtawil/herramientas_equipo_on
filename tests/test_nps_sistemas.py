@@ -1,0 +1,260 @@
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from utils import multiadmin_nps, nps_calculo
+
+NY = ZoneInfo("America/New_York")
+
+
+def _ms(y, m, d, h=12, minuto=0):
+    return int(datetime(y, m, d, h, minuto, tzinfo=NY).timestamp() * 1000)
+
+
+# ---------------------------------------------------------------------------
+# Cálculo
+# ---------------------------------------------------------------------------
+
+
+def test_categoria_respeta_escala_del_multiadmin():
+    assert nps_calculo.categoria(6) == "detractor"
+    assert nps_calculo.categoria(7) == "pasivo"
+    assert nps_calculo.categoria(8) == "pasivo"
+    assert nps_calculo.categoria(9) == "promotor"
+    assert nps_calculo.categoria(None) is None
+
+
+def test_resumen_ignora_respuestas_sin_puntaje():
+    respuestas = [{"puntaje": 10}, {"puntaje": 9}, {"puntaje": 3}, {"puntaje": 7}, {"puntaje": None}]
+    r = nps_calculo.resumen(respuestas)
+    assert r["respuestas"] == 5
+    assert r["con_puntaje"] == 4
+    assert (r["promotores"], r["pasivos"], r["detractores"]) == (2, 1, 1)
+    assert r["nps"] == 25
+
+
+def test_resumen_vacio_no_tiene_nps():
+    assert nps_calculo.resumen([])["nps"] is None
+
+
+def test_domingo_noche_en_nueva_york_cuenta_en_su_semana():
+    # Domingo 29/11/2026 23:30 NY ya es lunes en UTC.
+    assert nps_calculo.lunes_de(_ms(2026, 11, 29, 23, 30)) == date(2026, 11, 23)
+    assert nps_calculo.lunes_de(_ms(2026, 11, 30, 0, 30)) == date(2026, 11, 30)
+
+
+def test_semanas_devuelve_lunes_en_orden():
+    ahora = datetime(2026, 11, 30, 10, tzinfo=NY)
+    assert nps_calculo.semanas(3, ahora) == [date(2026, 11, 16), date(2026, 11, 23), date(2026, 11, 30)]
+
+
+def test_tabla_por_sistema_y_total():
+    lunes = [date(2026, 11, 23), date(2026, 11, 30)]
+    por_sistema = {
+        "compinche": {"respuestas": [
+            {"puntaje": 10, "creado_ms": _ms(2026, 11, 24)},
+            {"puntaje": 2, "creado_ms": _ms(2026, 11, 30)},
+        ], "error": ""},
+        "paripe": {"respuestas": [], "error": "Multiadmin respondió 500"},
+    }
+    t = nps_calculo.tabla(por_sistema, lunes, nombres={"compinche": "Compinche", "paripe": "Paripe"})
+    compinche, paripe = t["filas"]
+    assert [c["nps"] for c in compinche["celdas"]] == [100, -100]
+    assert compinche["rango"]["nps"] == 0
+    assert paripe["error"] == "Multiadmin respondió 500"
+    assert t["total"]["rango"]["respuestas"] == 2
+
+
+# ---------------------------------------------------------------------------
+# Cliente
+# ---------------------------------------------------------------------------
+
+
+def test_normalizar_fechas_en_segundos_y_id_de_respaldo():
+    item = {"phoneNumber": "+1555", "name": "Ana", "score": "6", "comment": "lento", "createdAt": 1764500000}
+    r = multiadmin_nps.normalizar(item)
+    assert r["creado_ms"] == 1764500000000
+    assert r["puntaje"] == 6
+    assert r["id"] == "+1555-1764500000"
+    assert multiadmin_nps.normalizar({"npsId": "x1", "createdAt": 1764500000000})["id"] == "x1"
+    assert multiadmin_nps.normalizar({"score": ""})["puntaje"] is None
+
+
+def test_normalizar_usa_timestamp_antes_que_created_at():
+    r = multiadmin_nps.normalizar({"phoneNumber": "+1", "timestamp": 1764500000000, "createdAt": 1})
+    assert r["creado_ms"] == 1764500000000
+    assert r["id"] == "+1-1764500000000"
+
+
+class _Resp:
+    def __init__(self, status, data):
+        self.status_code = status
+        self.ok = 200 <= status < 300
+        self._data = data
+
+    def json(self):
+        return self._data
+
+
+class _Sesion:
+    def __init__(self, respuestas):
+        self.respuestas = list(respuestas)
+        self.llamadas = []
+
+    def get(self, url, headers=None, params=None, timeout=None):
+        self.llamadas.append({"url": url, "params": params})
+        return self.respuestas.pop(0)
+
+
+@pytest.fixture(autouse=True)
+def _token_falso(monkeypatch):
+    monkeypatch.setattr(multiadmin_nps, "_token", lambda forzar=False: "nuevo" if forzar else "viejo")
+
+
+def test_listar_nps_envia_fechas_y_lee_items():
+    sesion = _Sesion([_Resp(200, {"Items": [{"id": "a", "score": 9, "createdAt": 1764500000000}]})])
+    r = multiadmin_nps.listar_nps("compinche", 1, 2, sesion=sesion)
+    assert sesion.llamadas[0]["url"].endswith("/projects/compinche/nps")
+    assert sesion.llamadas[0]["params"] == {"startDate": 1, "endDate": 2}
+    assert [x["id"] for x in r] == ["a"]
+
+
+def test_complice_no_envia_fechas_y_filtra_localmente():
+    sesion = _Sesion([_Resp(200, [
+        {"id": "dentro", "createdAt": 1500},
+        {"id": "fuera", "createdAt": 5000},
+    ])])
+    # createdAt < 1e12 se toma como segundos: 1500 s = 1_500_000 ms.
+    r = multiadmin_nps.listar_nps("veho", 1_000_000, 2_000_000, sesion=sesion)
+    assert sesion.llamadas[0]["params"] is None
+    assert [x["id"] for x in r] == ["dentro"]
+
+
+def test_reintenta_con_token_nuevo_ante_401():
+    sesion = _Sesion([_Resp(401, {}), _Resp(200, [])])
+    assert multiadmin_nps.listar_nps("paripe", 1, 2, sesion=sesion) == []
+    assert len(sesion.llamadas) == 2
+
+
+def test_error_de_api_lanza_error_legible():
+    sesion = _Sesion([_Resp(500, {})])
+    with pytest.raises(multiadmin_nps.MultiadminNpsError, match="500"):
+        multiadmin_nps.listar_nps("paripe", 1, 2, sesion=sesion)
+
+
+def test_listar_todos_aisla_el_error_de_un_sistema(monkeypatch):
+    def falso(clave, desde, hasta, sesion=None):
+        if clave == "paripe":
+            raise multiadmin_nps.MultiadminNpsError("Multiadmin respondió 500 al pedir el NPS.")
+        return [{"id": clave}]
+
+    monkeypatch.setattr(multiadmin_nps, "listar_nps", falso)
+    todos = multiadmin_nps.listar_todos(1, 2)
+    assert set(todos) == {c for c, _ in multiadmin_nps.SISTEMAS}
+    assert todos["paripe"]["error"].startswith("Multiadmin respondió 500")
+    assert todos["compinche"] == {"respuestas": [{"id": "compinche"}], "error": ""}
+
+
+# ---------------------------------------------------------------------------
+# Almacén y rutas
+# ---------------------------------------------------------------------------
+
+from utils.nps_seguimiento_store import MemoriaNpsStore, NpsConfigError  # noqa: E402
+from tools import nps_sistemas  # noqa: E402
+
+
+def test_store_en_memoria_guarda_y_sobrescribe():
+    store = MemoriaNpsStore()
+    store.guardar("compinche", "a", {"estado": "contactado", "nota": "llamé"})
+    store.guardar("compinche", "a", {"estado": "resuelto", "nota": "listo"})
+    filas = store.seguimientos([("compinche", "a"), ("paripe", "a")])
+    assert list(filas) == [("compinche", "a")]
+    assert filas[("compinche", "a")]["estado"] == "resuelto"
+
+
+def _respuestas_falsas():
+    ahora = datetime.now(NY)
+    ms = int(ahora.timestamp() * 1000)
+    todos = {c: {"respuestas": [], "error": ""} for c, _ in multiadmin_nps.SISTEMAS}
+    todos["compinche"]["respuestas"] = [
+        {"id": "p1", "telefono": "+1", "nombre": "Promotor", "puntaje": 10.0, "comentario": "", "creado_ms": ms},
+        {"id": "d1", "telefono": "+1317", "nombre": "Erick", "puntaje": 5.0, "comentario": "tardó", "creado_ms": ms},
+    ]
+    todos["paripe"]["error"] = "Multiadmin respondió 500 al pedir el NPS."
+    return todos
+
+
+@pytest.fixture
+def cliente(monkeypatch):
+    import app as app_module
+
+    monkeypatch.setattr(multiadmin_nps, "listar_todos", lambda desde, hasta: _respuestas_falsas())
+    store = MemoriaNpsStore()
+    monkeypatch.setattr(nps_sistemas, "obtener_store", lambda: store)
+    app_module.app.config["TESTING"] = True
+    return app_module.app.test_client(), store
+
+
+def test_vista_muestra_nps_error_por_sistema_y_detractor_pendiente(cliente):
+    client, _ = cliente
+    html = client.get("/nps-sistemas/").get_data(as_text=True)
+    assert "NPS por sistema" in html
+    assert "No se pudo consultar: Multiadmin respondió 500" in html
+    assert "Erick" in html and "tardó" in html
+    assert "Promotor" not in html  # solo detractores en la lista
+
+
+def test_guardar_seguimiento_y_filtrar_por_estado(cliente):
+    client, store = cliente
+    r = client.post("/nps-sistemas/seguimiento", data={
+        "sistema": "compinche", "respuesta_id": "d1", "estado": "contactado", "nota": "Le escribí",
+        "atendido_por": "Salem", "nombre": "Erick", "puntaje": "5", "respondido_ms": "1764500000000",
+        "f_semanas": "8", "f_estado": "pendiente",
+    })
+    assert r.status_code == 302
+    fila = store.seguimientos([("compinche", "d1")])[("compinche", "d1")]
+    assert (fila["estado"], fila["nota"], fila["atendido_por"]) == ("contactado", "Le escribí", "Salem")
+    assert "tardó" not in client.get("/nps-sistemas/?estado=pendiente").get_data(as_text=True)
+    assert "Le escribí" in client.get("/nps-sistemas/?estado=contactado").get_data(as_text=True)
+
+
+def test_estado_o_sistema_invalido_no_se_guarda(cliente):
+    client, store = cliente
+    client.post("/nps-sistemas/seguimiento", data={"sistema": "compinche", "respuesta_id": "d1", "estado": "borrar"})
+    client.post("/nps-sistemas/seguimiento", data={"sistema": "otro", "respuesta_id": "d1", "estado": "resuelto"})
+    assert store.filas == {}
+
+
+def test_sin_supabase_muestra_aviso_y_no_guarda(monkeypatch):
+    import app as app_module
+
+    monkeypatch.setattr(multiadmin_nps, "listar_todos", lambda desde, hasta: _respuestas_falsas())
+
+    def sin_config():
+        raise NpsConfigError("Configura SUPABASE_URL y SUPABASE_SERVICE_ROLE_KEY para guardar el seguimiento de detractores.")
+
+    monkeypatch.setattr(nps_sistemas, "obtener_store", sin_config)
+    client = app_module.app.test_client()
+    html = client.get("/nps-sistemas/").get_data(as_text=True)
+    assert "supabase_nps_followups.sql" in html and "Erick" in html
+    r = client.post("/nps-sistemas/seguimiento", data={"sistema": "compinche", "respuesta_id": "d1", "estado": "resuelto"},
+                    follow_redirects=True)
+    assert "Usa el Modo prueba" in r.get_data(as_text=True)
+
+
+def test_modo_prueba_no_toca_supabase(monkeypatch):
+    import app as app_module
+
+    monkeypatch.setattr(multiadmin_nps, "listar_todos", lambda desde, hasta: _respuestas_falsas())
+
+    def prohibido():
+        raise AssertionError("Modo prueba no debe usar Supabase")
+
+    monkeypatch.setattr(nps_sistemas, "obtener_store", prohibido)
+    monkeypatch.setattr(nps_sistemas, "STORE_PRUEBA", MemoriaNpsStore())
+    client = app_module.app.test_client()
+    client.post("/nps-sistemas/seguimiento", data={"sistema": "compinche", "respuesta_id": "d1", "estado": "resuelto",
+                                                   "prueba": "1"})
+    assert ("compinche", "d1") in nps_sistemas.STORE_PRUEBA.filas
+    assert "Modo prueba" in client.get("/nps-sistemas/?prueba=1").get_data(as_text=True)

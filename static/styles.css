@@ -6105,3 +6105,115 @@ th {
   margin: 0;
   padding-left: 18px;
 }
+
+/* ---------- NPS por sistema ---------- */
+
+.nps-num {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.nps-tabla th[scope="row"] {
+  white-space: nowrap;
+}
+
+.nps-tabla tfoot th,
+.nps-tabla tfoot td,
+.nps-periodo {
+  border-top-width: 2px;
+  font-weight: 600;
+}
+
+.nps-periodo {
+  background: var(--surface-muted);
+}
+
+.nps-celda {
+  display: inline-grid;
+  justify-items: end;
+  gap: 2px;
+  font-variant-numeric: tabular-nums;
+}
+
+.nps-valor {
+  font-size: 1rem;
+}
+
+.nps-valor--pos {
+  color: var(--success-text);
+}
+
+.nps-valor--neg {
+  color: var(--danger-text);
+}
+
+.nps-celda--poca .nps-valor,
+.nps-celda--vacia {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.nps-parcial {
+  display: block;
+  font-weight: 400;
+}
+
+.nps-error {
+  color: var(--danger-text);
+  overflow-wrap: anywhere;
+}
+
+.nps-det-tabla td {
+  vertical-align: top;
+}
+
+.nps-usuario {
+  display: grid;
+  gap: 2px;
+  min-width: 140px;
+}
+
+.nps-puntaje {
+  color: var(--danger-text);
+  font-weight: 600;
+}
+
+.nps-comentario {
+  min-width: 180px;
+  max-width: 320px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.nps-fecha {
+  white-space: nowrap;
+}
+
+.nps-seguimiento {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--space-2);
+  min-width: 300px;
+}
+
+.nps-seguimiento__campo {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.nps-seguimiento__campo input {
+  width: 140px;
+  max-width: 100%;
+}
+
+.nps-seguimiento__nota {
+  flex: 1 1 100%;
+}
+
+.nps-seguimiento__nota textarea {
+  width: 100%;
+  min-height: 2.6em;
+  resize: vertical;
+}

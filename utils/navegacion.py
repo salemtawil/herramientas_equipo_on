@@ -74,6 +74,15 @@ HERRAMIENTAS = [
         "destacada": False,
     },
     {
+        "endpoint": "nps_sistemas.index",
+        "prefijo": "nps_sistemas.",
+        "grupo": "Datos",
+        "titulo": "NPS por sistema",
+        "icono": "reporte",
+        "descripcion": "NPS semanal de los 8 sistemas del multiadmin y seguimiento de los detractores.",
+        "destacada": False,
+    },
+    {
         "endpoint": "comparar_csv.comparar_csv",
         "prefijo": None,
         "grupo": "Datos",
