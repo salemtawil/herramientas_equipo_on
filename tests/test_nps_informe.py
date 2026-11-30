@@ -3,7 +3,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from utils import nps_gemini, nps_informe
+from utils import nps_ia, nps_informe
 
 NY = ZoneInfo("America/New_York")
 NOMBRES = {"compinche": "Compinche", "paripe": "Paripe"}
@@ -110,58 +110,82 @@ def test_validar_analisis_tolera_campos_faltantes_y_sistemas_desconocidos():
 
 
 # ---------------------------------------------------------------------------
-# Gemini
+# Conexión con la IA (la misma de las auditorías)
 # ---------------------------------------------------------------------------
+
+from utils import ia_chat  # noqa: E402
 
 
 class _Resp:
-    def __init__(self, status, data):
+    def __init__(self, status, contenido="", texto=""):
         self.status_code = status
-        self.ok = 200 <= status < 300
-        self._data = data
+        self.text = texto
+        self.headers = {}
+        self._contenido = contenido
 
     def json(self):
-        return self._data
+        return {"choices": [{"message": {"content": self._contenido}}]}
 
 
-class _Sesion:
-    def __init__(self, respuesta):
-        self.respuesta = respuesta
-        self.cuerpo = None
+@pytest.fixture
+def ia_config(monkeypatch):
+    monkeypatch.setenv("AUDITORIA_CHATS_AI_API_KEY", "clave-prueba")
+    monkeypatch.setenv("AUDITORIA_CHATS_AI_BASE_URL", "https://generativelanguage.googleapis.com/v1beta/openai")
+    monkeypatch.setenv("AUDITORIA_CHATS_AI_MODEL", "gemini-2.5-flash")
+    enviados = []
 
-    def post(self, url, headers=None, json=None, timeout=None):
-        self.cuerpo = json
-        return self.respuesta
+    def instalar(*respuestas):
+        cola = list(respuestas)
 
+        def post(url, headers=None, json=None, timeout=None):
+            enviados.append({"url": url, "json": json})
+            return cola.pop(0)
 
-def _gemini_texto(texto):
-    return {"candidates": [{"content": {"parts": [{"text": texto}]}}]}
+        monkeypatch.setattr(ia_chat.requests, "post", post)
+        return enviados
 
-
-def test_gemini_devuelve_json_y_modelo(monkeypatch):
-    monkeypatch.setenv("GEMINI_API_KEY", "clave-prueba")
-    sesion = _Sesion(_Resp(200, _gemini_texto('{"resumen_ejecutivo": ["ok"]}')))
-    data, modelo = nps_gemini.generar_json("prompt", "sistema", sesion=sesion)
-    assert data == {"resumen_ejecutivo": ["ok"]}
-    assert modelo == "gemini-2.5-flash"
-    assert sesion.cuerpo["generationConfig"]["responseMimeType"] == "application/json"
+    return instalar
 
 
-def test_gemini_sin_clave(monkeypatch):
-    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
-    with pytest.raises(nps_gemini.GeminiError, match="GEMINI_API_KEY"):
-        nps_gemini.generar_json("p", "s", sesion=_Sesion(_Resp(200, {})))
+def test_usa_la_conexion_de_las_auditorias_y_solo_el_criterio_de_nps(ia_config):
+    enviados = ia_config(_Resp(200, '{"resumen_ejecutivo": ["ok"]}'))
+    datos = nps_informe.construir_datos("semanal", date(2026, 11, 23), {"compinche": {"respuestas": []}}, NOMBRES)
+    prompt = nps_informe.construir_prompt("CRITERIO NPS DEL EQUIPO", datos, [])
+    data, modelo = nps_ia.generar_json(prompt, nps_informe.SISTEMA_IA)
+    assert data == {"resumen_ejecutivo": ["ok"]} and modelo == "gemini-2.5-flash"
+    llamada = enviados[0]
+    assert llamada["url"] == "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
+    mensajes = llamada["json"]["messages"]
+    assert [m["role"] for m in mensajes] == ["system", "user"]
+    texto = " ".join(m["content"] for m in mensajes)
+    assert "CRITERIO NPS DEL EQUIPO" in texto
+    for propio_de_chats in ("QA-1.1", "Manual de procedimientos", "Primera respuesta", "PMF-"):
+        assert propio_de_chats not in texto
+
+
+def test_sin_clave_de_las_auditorias(monkeypatch):
+    monkeypatch.delenv("AUDITORIA_CHATS_AI_API_KEY", raising=False)
+    with pytest.raises(nps_ia.IAError, match="AUDITORIA_CHATS_AI_API_KEY"):
+        nps_ia.generar_json("p", "s")
+
+
+def test_limite_usa_el_modelo_de_respaldo(ia_config, monkeypatch):
+    monkeypatch.setenv("AUDITORIA_CHATS_AI_MODEL_RESPALDO", "gemini-2.5-flash-lite")
+    enviados = ia_config(_Resp(429, texto="rate limit"), _Resp(200, '{"recomendaciones": ["x"]}'))
+    data, modelo = nps_ia.generar_json("p", "s")
+    assert modelo == "gemini-2.5-flash-lite" and data == {"recomendaciones": ["x"]}
+    assert [e["json"]["model"] for e in enviados] == ["gemini-2.5-flash", "gemini-2.5-flash-lite"]
 
 
 @pytest.mark.parametrize("respuesta, texto", [
-    (_Resp(429, {}), "límite"),
-    (_Resp(200, _gemini_texto("esto no es json")), "no es JSON"),
-    (_Resp(200, {"candidates": []}), "no devolvió contenido"),
+    (_Resp(429, texto="rate limit"), "Límite"),
+    (_Resp(401), "rechazó la clave"),
+    (_Resp(200, "esto no es json"), "JSON válido"),
 ])
-def test_gemini_errores_legibles(monkeypatch, respuesta, texto):
-    monkeypatch.setenv("GEMINI_API_KEY", "clave-prueba")
-    with pytest.raises(nps_gemini.GeminiError, match=texto):
-        nps_gemini.generar_json("p", "s", sesion=_Sesion(respuesta))
+def test_errores_legibles(ia_config, respuesta, texto):
+    ia_config(respuesta)
+    with pytest.raises(nps_ia.IAError, match=texto):
+        nps_ia.generar_json("p", "s")
 
 
 # ---------------------------------------------------------------------------
@@ -236,7 +260,7 @@ def app_informe(monkeypatch):
         llamadas.append(prompt)
         return ANALISIS_IA, "gemini-2.5-flash"
 
-    monkeypatch.setattr(nps_sistemas.nps_gemini, "generar_json", gemini_falso)
+    monkeypatch.setattr(nps_sistemas.nps_ia, "generar_json", gemini_falso)
     return app_module.app.test_client(), store, llamadas
 
 
@@ -264,9 +288,9 @@ def test_error_de_gemini_no_guarda(app_informe, monkeypatch):
     client, store, _ = app_informe
 
     def falla(prompt, sistema):
-        raise nps_sistemas.nps_gemini.GeminiError("Gemini respondió límite de uso o cuota insuficiente. Intenta más tarde.")
+        raise nps_sistemas.nps_ia.IAError("Gemini respondió límite de uso o cuota insuficiente. Intenta más tarde.")
 
-    monkeypatch.setattr(nps_sistemas.nps_gemini, "generar_json", falla)
+    monkeypatch.setattr(nps_sistemas.nps_ia, "generar_json", falla)
     r = client.post("/nps-sistemas/informes", data=_form(_todos()[0]), follow_redirects=True)
     assert "No se generó el informe" in r.get_data(as_text=True)
     assert store.listar_informes() == []

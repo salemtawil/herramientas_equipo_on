@@ -217,12 +217,12 @@
     <div class="page-section-title">
       <div>
         <h2 id="nps-inf-titulo">Informe ejecutivo con IA</h2>
-        <p class="small">Para dirección: tendencias y riesgos por sistema. La app calcula los números y Gemini redacta la lectura con el criterio activo. Cada informe queda guardado tal como se generó.</p>
+        <p class="small">Para dirección: tendencias y riesgos por sistema. La app calcula los números y la IA de las auditorías redacta la lectura con el criterio de NPS (no usa los criterios de la auditoría de chats). Cada informe queda guardado tal como se generó.</p>
       </div>
       <a class="btn secondary" href="{{ url_for('nps_sistemas.criterio', **({'prueba': '1'} if filtros.prueba else {})) }}">Editar criterio</a>
     </div>
 
-    {% if not gemini_activa %}<div class="warning">Configura <code>GEMINI_API_KEY</code> para generar informes con IA.</div>{% endif %}
+    {% if not ia_activa %}<div class="warning">Configura <code>AUDITORIA_CHATS_AI_API_KEY</code> (la misma IA de las auditorías) para generar informes.</div>{% endif %}
     {% if error_store_informes %}<div class="warning top-space">{{ error_store_informes }} Ejecuta <code>supabase_nps_ai.sql</code> en Supabase o usa el Modo prueba.</div>{% endif %}
 
     <form method="post" action="{{ url_for('nps_sistemas.generar_informe') }}" class="ic-filtros top-space nps-generar">
@@ -249,7 +249,7 @@
         <span class="small">Generado por</span>
         <input type="text" name="creado_por" maxlength="80" value="{{ atendido_por_defecto }}">
       </label>
-      <button type="submit"{% if not gemini_activa or error_store_informes %} disabled{% endif %}>Generar informe</button>
+      <button type="submit"{% if not ia_activa or error_store_informes %} disabled{% endif %}>Generar informe</button>
     </form>
     <p class="small top-space">Tarda hasta un minuto. A la IA se envían los números y hasta 400 comentarios sin nombres ni teléfonos.{% if filtros.prueba %} En Modo prueba el informe no se guarda en Supabase.{% endif %}</p>
 

@@ -5,7 +5,7 @@ from datetime import date, datetime
 
 from flask import Blueprint, abort, flash, redirect, render_template, request, url_for
 
-from utils import multiadmin_nps, nps_calculo, nps_gemini, nps_informe
+from utils import multiadmin_nps, nps_calculo, nps_ia, nps_informe
 from utils.nps_informe_store import MemoriaNpsInformeStore, NpsInformeConfigError, NpsInformeError
 from utils.nps_informe_store import obtener_store as obtener_store_informes
 from utils.nps_seguimiento_store import ESTADOS, MemoriaNpsStore, NpsConfigError, NpsError, obtener_store
@@ -147,7 +147,7 @@ def index():
         error_store_informes=error_store_informes,
         periodos_informe={t: nps_informe.periodos_disponibles(t) for t in nps_informe.TIPOS},
         tipos_informe=nps_informe.TIPOS,
-        gemini_activa=nps_gemini.config()["activa"],
+        ia_activa=nps_ia.config()["activa"],
         fecha_generado=_fecha_generado,
         filtros=filtros,
         lunes=lunes,
@@ -361,8 +361,8 @@ def generar_informe():
     datos["comentarios_enviados"] = len(comentarios)
     prompt = nps_informe.construir_prompt(criterio_texto, datos, comentarios)
     try:
-        crudo, modelo = nps_gemini.generar_json(prompt, nps_informe.SISTEMA_IA)
-    except nps_gemini.GeminiError as exc:
+        crudo, modelo = nps_ia.generar_json(prompt, nps_informe.SISTEMA_IA)
+    except nps_ia.IAError as exc:
         logger.warning("Falló la IA del informe de NPS: %s", exc)
         return _volver_informes(prueba, f"No se generó el informe: {exc}")
     analisis = nps_informe.validar_analisis(crudo, set(multiadmin_nps.NOMBRES))

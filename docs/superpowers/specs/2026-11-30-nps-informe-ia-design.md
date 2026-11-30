@@ -28,12 +28,10 @@ Dirección necesita ver, en un informe corto, **cómo va el NPS de cada sistema,
 
 ### IA
 
-- Se usa **Gemini**, con la misma configuración que el Informe Semanal CS:
-  - Clave: `GEMINI_API_KEY`.
-  - Modelo: `GEMINI_WEEKLY_REPORT_MODEL`, que por defecto es `gemini-2.5-flash`.
-  - No hay variables nuevas.
-- Se hace una sola llamada por informe, con `responseMimeType: application/json` y un timeout de 40 s.
-- **Errores:** si falta la clave o Gemini falla (400/401/403, 429, 5xx o un JSON inválido), no se guarda nada y se muestra un mensaje claro.
+- Se usa **la misma conexión de IA que las auditorías** (`utils/ia_chat.py`, variables `AUDITORIA_CHATS_AI_*`; en producción apunta a Gemini). *(Cambio del 2026-11-30: al principio se usaba `GEMINI_API_KEY` del Informe Semanal CS, que no estaba configurada.)*
+- Solo se comparte la conexión. Las instrucciones son únicamente el criterio de NPS y el prompt del informe; nunca el manual ni los criterios de la auditoría de chats.
+- Una sola llamada por informe, con respuesta JSON y timeout de 40 s. Si el modelo principal da límite de uso y queda tiempo, se prueba una vez con `AUDITORIA_CHATS_AI_MODEL_RESPALDO`.
+- **Errores:** si falta la clave o la IA falla, no se guarda nada y se muestra un mensaje claro.
 
 ### Qué se envía a la IA
 

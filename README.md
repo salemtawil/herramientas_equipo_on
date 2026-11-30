@@ -343,14 +343,14 @@ En la sección «Informe ejecutivo con IA» de `/nps-sistemas/` se genera un inf
 Puesta en marcha:
 
 1. Ejecuta `supabase_nps_ai.sql` una sola vez en el editor SQL de Supabase. Crea las tablas `nps_ai_criteria` y `nps_ai_reports`.
-2. Usa la misma IA que el Informe Semanal CS: `GEMINI_API_KEY` y, opcionalmente, `GEMINI_WEEKLY_REPORT_MODEL` (por defecto `gemini-2.5-flash`). No hay variables nuevas.
+2. Usa la misma conexión de IA que las auditorías: `AUDITORIA_CHATS_AI_BASE_URL`, `AUDITORIA_CHATS_AI_API_KEY`, `AUDITORIA_CHATS_AI_MODEL` y, si existe, `AUDITORIA_CHATS_AI_MODEL_RESPALDO` (por ejemplo, Gemini vía `https://generativelanguage.googleapis.com/v1beta/openai`). No hay variables nuevas. Solo se comparte la conexión: las instrucciones son el criterio de NPS, nunca el manual ni los criterios de la auditoría de chats, y no consume el cupo `AUDITORIA_CHATS_AI_CUPO_DIARIO`.
 
 Cómo funciona:
 
 - **Criterio** (`/nps-sistemas/criterio`): es el texto que sigue la IA al evaluar. Cada vez que se guarda se crea una versión nueva, que queda activa, y se puede volver a activar una anterior. Mientras no haya versiones se usa el criterio base de `utils/nps_informe.py`. Cada informe registra con qué versión se hizo.
-- **Números y texto**: la app calcula el NPS del periodo, del periodo anterior y la tendencia (8 semanas o 6 meses). Gemini solo redacta el resumen, el estado de cada sistema, los riesgos, los temas de los detractores y las recomendaciones, en una sola llamada con respuesta JSON.
+- **Números y texto**: la app calcula el NPS del periodo, del periodo anterior y la tendencia (8 semanas o 6 meses). La IA solo redacta el resumen, el estado de cada sistema, los riesgos, los temas de los detractores y las recomendaciones, en una sola llamada con respuesta JSON. Si el modelo principal responde con límite de uso, se prueba una vez con el modelo de respaldo.
 - **Privacidad**: a la IA se envían hasta 400 comentarios del periodo (primero los de detractores), recortados a 300 caracteres, sin nombres y con correos y teléfonos ocultos.
-- **Modo prueba**: llama a Gemini de verdad, pero el informe y las versiones del criterio se guardan solo en memoria.
+- **Modo prueba**: llama a la IA de verdad, pero el informe y las versiones del criterio se guardan solo en memoria.
 
 ## Limitaciones conocidas
 
