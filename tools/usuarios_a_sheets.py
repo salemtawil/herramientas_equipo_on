@@ -679,12 +679,33 @@ def enviar_a_apps_script(df, nombre_hoja):
             "No se pudo conectar con Apps Script. Verifica la configuración del webhook e inténtalo de nuevo."
         ) from None
 
+    # No se muestra respuesta.text: ante errores de acceso Google devuelve una
+    # página HTML enorme (con IDs del script) que no le sirve al usuario.
     if respuesta.status_code != 200:
+        logger.warning("Apps Script respondió con estado %s", respuesta.status_code)
+        if respuesta.status_code in (401, 403):
+            raise RuntimeError(
+                f"Apps Script rechazó el acceso ({respuesta.status_code}). Revisa que la "
+                "implementación de la app web tenga «Quién tiene acceso: Cualquier usuario» "
+                "y que APPS_SCRIPT_WEBHOOK_URL sea la URL vigente terminada en /exec."
+            )
+        if respuesta.status_code == 404:
+            raise RuntimeError(
+                "Apps Script no encontró el webhook (404). Revisa que APPS_SCRIPT_WEBHOOK_URL "
+                "apunte a una implementación activa terminada en /exec."
+            )
         raise RuntimeError(
-            f"Apps Script respondió con estado {respuesta.status_code}: {respuesta.text}"
+            f"Apps Script respondió con estado {respuesta.status_code}. Inténtalo de nuevo en unos minutos."
         )
 
-    data = respuesta.json()
+    try:
+        data = respuesta.json()
+    except ValueError:
+        logger.warning("Apps Script respondió 200 sin JSON válido")
+        raise RuntimeError(
+            "Apps Script respondió algo que no es JSON (probablemente una página de inicio "
+            "de sesión de Google). Revisa que la implementación tenga acceso para «Cualquier usuario»."
+        ) from None
 
     if not data.get("ok"):
         raise RuntimeError(data.get("error") or "No se pudo crear el Google Sheet.")

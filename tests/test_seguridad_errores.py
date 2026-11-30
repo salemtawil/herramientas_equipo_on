@@ -1,7 +1,7 @@
 import json
 import re
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import requests
 
@@ -131,6 +131,32 @@ class ErroresSinDetalleInternoTests(unittest.TestCase):
         self.assertIsNone(ctx.exception.__cause__)
         self.assertTrue(ctx.exception.__suppress_context__)
         self.assertNotIn("ID-PRIVADO", "\n".join(logs.output))
+
+    def _enviar_con_respuesta(self, status, texto, json_error=False):
+        from tools import usuarios_a_sheets
+
+        respuesta = Mock(status_code=status, text=texto)
+        if json_error:
+            respuesta.json.side_effect = ValueError("no json")
+        env = {"APPS_SCRIPT_WEBHOOK_URL": "https://script.google.com/x/exec", "APPS_SCRIPT_WEBHOOK_TOKEN": "t"}
+        with patch.dict("os.environ", env), patch.object(
+            usuarios_a_sheets.requests, "post", return_value=respuesta
+        ):
+            with self.assertRaises(RuntimeError) as ctx:
+                usuarios_a_sheets.enviar_a_apps_script(usuarios_a_sheets.pd.DataFrame([{"a": 1}]), "Prueba")
+        return str(ctx.exception)
+
+    def test_apps_script_403_no_muestra_html_de_google(self):
+        mensaje = self._enviar_con_respuesta(403, "<!DOCTYPE html><title>Access Denied</title> lib=ID-SCRIPT")
+        self.assertIn("rechazó el acceso (403)", mensaje)
+        self.assertIn("Cualquier usuario", mensaje)
+        self.assertNotIn("<", mensaje)
+        self.assertNotIn("ID-SCRIPT", mensaje)
+
+    def test_apps_script_200_sin_json_da_mensaje_claro(self):
+        mensaje = self._enviar_con_respuesta(200, "<html>login</html>", json_error=True)
+        self.assertIn("no es JSON", mensaje)
+        self.assertNotIn("<", mensaje)
 
 
 if __name__ == "__main__":
