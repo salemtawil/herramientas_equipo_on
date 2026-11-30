@@ -12,7 +12,7 @@ from utils.auditoria_chats_pauta import (
     validar_resultado,
 )
 from utils import multiadmin_llamadas
-from utils.auditoria_chats_manual import codigos_para, seleccionar_secciones, version_manual
+from utils.auditoria_chats_manual import codigos_para, seleccionar_secciones, version_activa, version_manual
 from utils.auditoria_llamadas import (
     cambios_detalle,
     construir_mensajes_resumen_llamadas,
@@ -125,11 +125,11 @@ def crear_lote(store, *, since, until, alcance, detalle, chats_por_agente, agent
     tz = _obtener_timezone(_timezone())
     detalle = dict(detalle or {})
     if pauta_version == PAUTA_VERSION_QA:
-        version = version_manual()
+        version = version_activa(store)
         if not store.indice_manual(version):
             raise AuditoriaChatsError(
-                f"El manual de procedimientos (versión {version}) no está cargado. Cárgalo con "
-                "scripts/cargar_manual_auditoria.py antes de crear lotes."
+                f"El manual de procedimientos (versión {version}) no está cargado. Súbelo y actívalo en el "
+                "Panel de auditorías antes de crear lotes."
             )
         detalle["manual_version"] = version
     try:

@@ -1,0 +1,201 @@
+"""Panel de auditorías: resumen de las auditorías y gestión del criterio que usa la IA.
+
+El Manual de procedimientos se sube como PDF, queda como borrador y se activa a mano. La versión activa la usan
+los lotes nuevos de la Auditoría de chats y la Auditoría CSAT.
+"""
+
+import io
+import logging
+import re
+
+from flask import Blueprint, flash, redirect, render_template, request, url_for
+
+from utils import auditoria_criterios_equipo as equipo
+from utils.auditoria_chats_manual import codigos_faltantes, cortar_manual, leer_paginas_pdf, version_manual
+from utils.auditoria_chats_store import AuditoriaChatsConfigError, AuditoriaChatsError, obtener_store
+from utils.auditoria_csat_store import obtener_store_csat
+from utils.errores import mensaje_error_publico
+
+logger = logging.getLogger(__name__)
+
+panel_auditorias_bp = Blueprint("panel_auditorias", __name__)
+
+# Vercel corta los cuerpos de más de ~4,5 MB; más grande se carga con scripts/cargar_manual_auditoria.py.
+MAX_PDF_BYTES = 4 * 1024 * 1024
+RE_VERSION = re.compile(r"^[0-9A-Za-z][0-9A-Za-z._-]{0,19}$")
+
+ESTADOS_LOTE = {
+    "muestreando": "Eligiendo chats",
+    "auditando": "Auditando",
+    "limite_diario": "Límite diario de la IA",
+    "completado": "Completado",
+    "con_errores": "Completado con errores",
+}
+
+
+def _store_o_error():
+    try:
+        return obtener_store(), ""
+    except AuditoriaChatsConfigError as exc:
+        return None, str(exc)
+
+
+def _versiones_en_uso(store):
+    return {
+        (lote.get("alcance_detalle") or {}).get("manual_version")
+        for lote in store.lotes_en_curso()
+        if (lote.get("alcance_detalle") or {}).get("manual_version")
+    }
+
+
+def _datos_manual(store):
+    versiones = store.listar_versiones_manual()
+    activa = store.version_manual_activa()
+    en_uso = _versiones_en_uso(store)
+    referenciados = equipo.codigos_referenciados()
+    for fila in versiones:
+        indice = store.indice_manual(fila["version"])
+        fila["indice"] = indice
+        fila["faltantes"] = codigos_faltantes([s["codigo"] for s in indice], referenciados)
+        fila["en_uso"] = fila["version"] in en_uso
+    respaldo = None
+    if not activa and store.indice_manual(version_manual()):
+        respaldo = version_manual()
+    return versiones, activa, respaldo
+
+
+def _ultimo_lote(store):
+    lotes = store.listar_lotes(limite=1)
+    return lotes[0] if lotes else None
+
+
+def _ultimo_periodo_csat():
+    try:
+        periodos = obtener_store_csat().listar_periodos(limite=1)
+    except Exception as exc:
+        logger.warning("Panel de auditorías sin datos de CSAT: %s", exc)
+        return None, mensaje_error_publico(exc, "No se pudo leer la Auditoría CSAT")
+    return (periodos[0] if periodos else None), ""
+
+
+@panel_auditorias_bp.route("/auditorias/", methods=["GET"])
+def index():
+    store, error_store = _store_o_error()
+    avisos = []
+    versiones, activa, respaldo, lote = [], None, None, None
+    if store:
+        try:
+            versiones, activa, respaldo = _datos_manual(store)
+        except AuditoriaChatsError as exc:
+            avisos.append(
+                mensaje_error_publico(exc, "No se pudieron leer las versiones del manual")
+                + " Ejecuta la última parte de supabase_chat_audits.sql en Supabase."
+            )
+        try:
+            lote = _ultimo_lote(store)
+        except AuditoriaChatsError as exc:
+            avisos.append(mensaje_error_publico(exc, "No se pudo leer la Auditoría de chats"))
+    periodo, error_csat = _ultimo_periodo_csat()
+    if error_csat:
+        avisos.append(error_csat)
+
+    return render_template(
+        "panel_auditorias.html",
+        error_store=error_store,
+        avisos=avisos,
+        versiones=versiones,
+        activa=activa,
+        respaldo=respaldo,
+        lote=lote,
+        estados_lote=ESTADOS_LOTE,
+        periodo=periodo,
+        tiempos=equipo.TIEMPOS,
+        reglas=equipo.REGLAS,
+        referenciados=equipo.codigos_referenciados(),
+        max_mb=MAX_PDF_BYTES // (1024 * 1024),
+    )
+
+
+def _volver(mensaje, categoria="warning"):
+    flash(mensaje, categoria)
+    return redirect(url_for("panel_auditorias.index"))
+
+
+@panel_auditorias_bp.route("/auditorias/manual", methods=["POST"])
+def subir_manual():
+    store, error_store = _store_o_error()
+    if not store:
+        return _volver(error_store)
+    version = (request.form.get("version") or "").strip()
+    archivo = request.files.get("manual")
+    if not RE_VERSION.match(version):
+        return _volver("Escribe una versión válida (por ejemplo 3.1): letras, números, punto o guion.")
+    if not archivo or not archivo.filename:
+        return _volver("Elige el PDF del manual.")
+    if not archivo.filename.lower().endswith(".pdf"):
+        return _volver("El manual tiene que ser un PDF.")
+    contenido = archivo.read(MAX_PDF_BYTES + 1)
+    if len(contenido) > MAX_PDF_BYTES:
+        return _volver(
+            f"El PDF pesa más de {MAX_PDF_BYTES // (1024 * 1024)} MB. Cárgalo con scripts/cargar_manual_auditoria.py."
+        )
+
+    try:
+        if any(v["version"] == version for v in store.listar_versiones_manual()) or store.indice_manual(version):
+            return _volver(f"La versión {version} ya existe. Bórrala primero o usa otro número.")
+        secciones = cortar_manual(leer_paginas_pdf(io.BytesIO(contenido)))
+    except AuditoriaChatsError as exc:
+        return _volver(mensaje_error_publico(exc, "No se pudo leer el manual guardado"))
+    except Exception as exc:
+        logger.warning("No se pudo procesar el PDF del manual: %s", exc)
+        return _volver(
+            "No se pudo leer el PDF. Debe tener texto seleccionable y un ÍNDICE con los números de sección."
+        )
+    if not secciones:
+        return _volver("No se encontraron secciones de Customer Service ni Finanzas en el PDF.")
+
+    try:
+        store.guardar_manual(version, secciones)
+        store.registrar_version_manual(
+            version, archivo.filename[:120], len(secciones), sum(len(s["texto"]) for s in secciones)
+        )
+    except AuditoriaChatsError as exc:
+        return _volver(mensaje_error_publico(exc, "No se pudo guardar el manual"))
+
+    faltantes = codigos_faltantes([s["codigo"] for s in secciones], equipo.codigos_referenciados())
+    mensaje = f"Manual {version} guardado como borrador con {len(secciones)} secciones."
+    if faltantes:
+        return _volver(mensaje + f" Ojo: faltan {len(faltantes)} secciones que usan las auditorías; revísalas antes de activarlo.")
+    return _volver(mensaje + " Revísalo y actívalo cuando quieras.", "success")
+
+
+@panel_auditorias_bp.route("/auditorias/manual/<version>/activar", methods=["POST"])
+def activar_manual(version):
+    store, error_store = _store_o_error()
+    if not store:
+        return _volver(error_store)
+    try:
+        if not any(v["version"] == version for v in store.listar_versiones_manual()):
+            return _volver(f"La versión {version} no existe.")
+        if not store.indice_manual(version):
+            return _volver(f"La versión {version} no tiene secciones cargadas.")
+        store.activar_version_manual(version)
+    except AuditoriaChatsError as exc:
+        return _volver(mensaje_error_publico(exc, "No se pudo activar el manual"))
+    return _volver(f"Manual {version} activo: lo usan los lotes nuevos de chats y la Auditoría CSAT.", "success")
+
+
+@panel_auditorias_bp.route("/auditorias/manual/<version>/borrar", methods=["POST"])
+def borrar_manual(version):
+    store, error_store = _store_o_error()
+    if not store:
+        return _volver(error_store)
+    try:
+        if store.version_manual_activa() == version:
+            return _volver("No se puede borrar el manual activo. Activa otra versión primero.")
+        if version in _versiones_en_uso(store):
+            return _volver(f"Hay lotes de chats en curso o con errores por reintentar que usan la versión {version}. Espera a que terminen o bórralos.")
+        store.borrar_version_manual(version)
+    except AuditoriaChatsError as exc:
+        return _volver(mensaje_error_publico(exc, "No se pudo borrar el manual"))
+    return _volver(f"Manual {version} borrado.", "success")

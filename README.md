@@ -94,7 +94,7 @@ Opcionales según funcionalidad:
 - `INCIDENCIAS_CHATS_AI_CUPO_DIARIO` (opcional, Incidencias de chats: máximo de chats confirmados con IA por día; 10 por defecto)
 - `AUDITORIA_CHATS_AI_RAZONAMIENTO` (opcional: `low`, `medium`, `high`; menos razonamiento = respuestas más rápidas. Vacío = no se envía)
 - `AUDITORIA_CHATS_AI_CUPO_DIARIO` (peticiones diarias que permite el plan de la IA; solo sirve para avisar en el selector; con la pauta QA-1.1 cada chat usa 2; por defecto `20`, `0` lo oculta)
-- `AUDITORIA_CHATS_MANUAL_VERSION` (versión del manual de procedimientos cargado en Supabase que usan los lotes nuevos; por defecto `3.0`)
+- `AUDITORIA_CHATS_MANUAL_VERSION` (respaldo: versión del manual que se usa solo si no hay ninguna activada en el Panel de auditorías; por defecto `3.0`)
 - `CSAT_AI_MAX_CASES` (negativos que la Auditoría CSAT revisa con IA en cada paso; el botón repite pasos hasta revisar todos los pendientes; por defecto `1`, igual que la Auditoría de chats, para que el modelo responda a tiempo y el respaldo alcance a intentarse. La Auditoría CSAT usa la misma IA que la Auditoría de chats: `AUDITORIA_CHATS_AI_*`)
 - `CHATWOOT_BASE_URL`
 - `CHATWOOT_ACCOUNT_ID`
@@ -253,7 +253,8 @@ Los lotes nuevos se evalúan con la rúbrica QA-1.1 de Compinche (17 criterios p
 - Cada chat usa **2 llamadas a la IA**: la primera identifica el motivo y los procedimientos (P01–P14); la segunda evalúa con la rúbrica y solo las secciones del manual que aplican (más las generales: 1.1.1, 1.1.3, 1.1.8 y 1.2.5). El selector muestra el cupo en chats por día (`AUDITORIA_CHATS_AI_CUPO_DIARIO` / 2).
 - El QA y el estado los calcula la app: cumple 100 %, parcial 50 %, no cumple 0 %; «no aplica» y «no verificable» no cuentan. ≥ 85 APROBADO, 70–84 NECESITA MEJORAR, < 70 NO APROBADO. Las fallas críticas que detecta la IA quedan como sospechosas (PENDIENTE DE REVISIÓN) hasta que una persona las confirma (NO APROBADO) o las descarta. El «% verificable» se muestra como indicador de confiabilidad.
 - Los tiempos (primera respuesta, esperas de más de 3 min, seguimiento y cierre) los calcula la app con los segundos de Chatwoot, separando lo atribuible al agente evaluado cuando hubo traspasos.
-- El manual es de uso interno: se guarda en la tabla `chat_audit_manual` de Supabase (sin acceso desde el navegador) y no está en el repositorio. Para cargar o actualizar una versión:
+- El manual es de uso interno: se guarda en la tabla `chat_audit_manual` de Supabase (sin acceso desde el navegador) y no está en el repositorio. Se gestiona desde el **Panel de auditorías** (`/auditorias/`): se sube el PDF con un número de versión, queda como borrador (el panel avisa si faltan secciones que usan las auditorías), se activa y desde ahí lo usan los lotes nuevos de chats y la Auditoría CSAT. Las versiones que no están activas se pueden borrar, salvo que un lote de chats en curso o con errores por reintentar las use. Los lotes ya creados siguen con su versión.
+- PDFs de más de 4 MB (límite de Vercel) se cargan con el script; quedan como borrador y se activan en el panel:
 
 ```bash
 pip install -r requirements-dev.txt
@@ -261,7 +262,13 @@ python scripts/cargar_manual_auditoria.py "Manual de Procedimientos.pdf" --versi
 python scripts/cargar_manual_auditoria.py "Manual de Procedimientos.pdf" --version 3.0
 ```
 
-- `AUDITORIA_CHATS_MANUAL_VERSION` (por defecto `3.0`) elige qué versión del manual usan los lotes nuevos. Sin manual cargado no se pueden crear lotes.
+- Sin manual activo (o el de respaldo `AUDITORIA_CHATS_MANUAL_VERSION`) no se pueden crear lotes.
+
+### Criterio único de las auditorías con IA
+
+- `utils/auditoria_criterios_equipo.py` tiene los tiempos oficiales (los del manual: primera respuesta < 120 s, ≤ 180 s sin actualizar, seguimiento a los 5 min y cierre 10 min después) y las reglas del equipo (PMF, ladesk/crisp, no confirmar fallas, presentación flexible). Lo reciben la rúbrica QA-1.1 y la Auditoría CSAT, y el panel lo muestra.
+- La Auditoría CSAT recibe además las secciones generales del manual activo (1.1.1, 1.1.3, 1.1.7) y las del motivo que se detecta en el comentario o la transcripción (hasta 12.000 caracteres). En Modo prueba no consulta Supabase y audita sin el manual. Cada período guarda la versión del manual que usó.
+- Base de datos: ejecuta la última parte de `supabase_chat_audits.sql` (tabla `chat_audit_manual_versions`) y de `supabase_csat_audits.sql` (columna `manual_version`).
 
 ### Llamadas de Multiadmin e informe PDF
 

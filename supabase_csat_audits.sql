@@ -49,3 +49,6 @@ create index if not exists csat_audit_periods_fin_idx on public.csat_audit_perio
 
 alter table public.csat_audit_periods enable row level security;
 alter table public.csat_audit_negatives enable row level security;
+
+-- Panel de auditorías (noviembre 2026): versión del manual de procedimientos que usó la IA.
+alter table public.csat_audit_periods add column if not exists manual_version text;

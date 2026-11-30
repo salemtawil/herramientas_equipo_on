@@ -1,5 +1,8 @@
 """Carga el Manual de Procedimientos en Supabase para la auditoría de chats.
 
+Lo normal es subirlo desde el Panel de auditorías; este script queda para PDFs de más de 4 MB.
+La versión queda como borrador: se activa desde el panel.
+
 Uso local (no se ejecuta en Vercel):
     pip install -r requirements-dev.txt
     python scripts/cargar_manual_auditoria.py "Manual.pdf" --version 3.0 [--dry-run]
@@ -13,15 +16,14 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from utils.auditoria_chats_manual import cortar_manual, version_manual  # noqa: E402
+from utils.auditoria_chats_manual import cortar_manual, leer_paginas_pdf, version_manual  # noqa: E402
 
 
 def leer_paginas(ruta_pdf):
     try:
-        from pypdf import PdfReader
+        return leer_paginas_pdf(ruta_pdf)
     except ImportError:
-        raise SystemExit("Instala pypdf: pip install -r requirements-dev.txt")
-    return [pagina.extract_text() or "" for pagina in PdfReader(ruta_pdf).pages]
+        raise SystemExit("Instala pypdf: pip install -r requirements.txt")
 
 
 def main():
@@ -46,8 +48,13 @@ def main():
         pass
     from utils.auditoria_chats_store import SupabaseAuditoriaStore
 
-    SupabaseAuditoriaStore.from_env().guardar_manual(args.version, secciones)
-    print("Manual guardado en Supabase.")
+    store = SupabaseAuditoriaStore.from_env()
+    store.guardar_manual(args.version, secciones)
+    if not any(v["version"] == args.version for v in store.listar_versiones_manual()):
+        store.registrar_version_manual(
+            args.version, os.path.basename(args.pdf), len(secciones), sum(len(s["texto"]) for s in secciones)
+        )
+    print("Manual guardado en Supabase como borrador. Actívalo en el Panel de auditorías.")
 
 
 if __name__ == "__main__":

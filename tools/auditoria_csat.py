@@ -34,6 +34,9 @@ from utils.estado_temporal import guardar_estado_temporal
 from utils.estado_temporal import guardar_json_temporal
 from utils.estado_temporal import limpiar_estados_temporales_expirados
 from utils.auditoria_csat_criterios import DEFINICIONES_MOTIVOS
+from utils.auditoria_chats_manual import expandir_codigos, version_activa
+from utils.auditoria_chats_store import obtener_store as obtener_store_manual
+from utils.auditoria_criterios_equipo import TOPE_MANUAL_CSAT, secciones_csat
 from utils.auditoria_csat_criterios import construir_instrucciones as construir_instrucciones_criterios
 from utils.ia_chat import IAConfigError, IARateLimitError, IARespuestaError, IATemporalError, completar_json
 from utils.ia_chat import obtener_config_ia as obtener_config_ia_compartida
@@ -529,17 +532,41 @@ def construir_caso_auditoria_ia(fila):
     return caso
 
 
-def construir_instrucciones_auditoria_ia():
-    return construir_instrucciones_criterios()
+def construir_instrucciones_auditoria_ia(secciones=None):
+    return construir_instrucciones_criterios(secciones)
 
 
-def construir_payload_lote_auditoria_ia(filas):
+def secciones_manual_para_lote(estado, filas):
+    """Secciones del manual activo para un lote CSAT y su versión. En modo prueba no se consulta Supabase."""
+    if estado.get("prueba"):
+        return [], ""
+    try:
+        store = obtener_store_manual()
+        version = version_activa(store)
+        disponibles = [s["codigo"] for s in store.indice_manual(version)]
+        textos = []
+        for fila in filas:
+            textos += [fila.get("comentario"), fila.get("transcripcion_conversacion")]
+        codigos = expandir_codigos(secciones_csat(textos), disponibles)
+        secciones, largo = [], 0
+        for seccion in store.secciones_manual(version, codigos):
+            largo += len(seccion.get("texto") or "")
+            if largo > TOPE_MANUAL_CSAT and secciones:
+                break
+            secciones.append(seccion)
+        return secciones, (version if secciones else "")
+    except Exception as exc:
+        logger.warning("Auditoría CSAT sin manual de procedimientos: %s", exc)
+        return [], ""
+
+
+def construir_payload_lote_auditoria_ia(filas, secciones=None):
     contenido = {
         "motivos_permitidos": MOTIVOS_INCONFORMIDAD,
         "definiciones_motivos": DEFINICIONES_MOTIVOS,
         "casos": [construir_caso_auditoria_ia(fila) for fila in filas],
     }
-    return construir_instrucciones_auditoria_ia() + "\n\nCasos:\n" + json.dumps(contenido, ensure_ascii=False, indent=2)
+    return construir_instrucciones_auditoria_ia(secciones) + "\n\nCasos:\n" + json.dumps(contenido, ensure_ascii=False, indent=2)
 
 
 def esquema_auditoria_ia():
@@ -609,7 +636,7 @@ def esquema_lote_auditoria_ia():
     }
 
 
-def mensajes_auditoria_ia(filas):
+def mensajes_auditoria_ia(filas, secciones=None):
     esquema = json.dumps(esquema_lote_auditoria_ia(), ensure_ascii=False)
     return [
         {
@@ -619,7 +646,7 @@ def mensajes_auditoria_ia(filas):
                 f"que cumpla este esquema: {esquema}"
             ),
         },
-        {"role": "user", "content": construir_payload_lote_auditoria_ia(filas)},
+        {"role": "user", "content": construir_payload_lote_auditoria_ia(filas, secciones)},
     ]
 
 
@@ -637,9 +664,9 @@ def motivo_fallo_ia(exc):
     return "no disponible"
 
 
-def auditar_lote_con_proveedor(filas, config):
+def auditar_lote_con_proveedor(filas, config, secciones=None):
     """Audita el lote con la IA compartida; si el modelo principal está saturado o sin cupo, usa el de respaldo."""
-    mensajes = mensajes_auditoria_ia(filas)
+    mensajes = mensajes_auditoria_ia(filas, secciones)
     modelos = [config["model"]]
     if config.get("model_respaldo") and config["model_respaldo"] != config["model"]:
         modelos.append(config["model_respaldo"])
@@ -774,8 +801,11 @@ def auditar_estado_con_ia(estado, info=None):
     auditadas = 0
     filas_por_id = {str(fila.get("row_id")): fila for fila in candidatos}
 
+    secciones, version_manual = secciones_manual_para_lote(estado, candidatos)
+    if version_manual:
+        estado["manual_version"] = version_manual
     try:
-        resultados = auditar_lote_con_proveedor(candidatos, config)
+        resultados = auditar_lote_con_proveedor(candidatos, config, secciones)
         for resultado in resultados:
             fila = filas_por_id.get(str(resultado.get("row_id")))
             if not fila:
@@ -1418,7 +1448,7 @@ def sincronizar_periodo(estado, retencion=True):
         estado.get("tipo_periodo") or "personalizado",
         _fecha_de_periodo(estado["fecha_inicio"]),
         _fecha_de_periodo(estado["fecha_fin"]),
-        resumen_para_guardar(filas),
+        dict(resumen_para_guardar(filas), **({"manual_version": estado["manual_version"]} if estado.get("manual_version") else {})),
     )
     store.reemplazar_negativos(periodo["id"], negativos_para_guardar(filas))
     estado["period_id"] = periodo["id"]

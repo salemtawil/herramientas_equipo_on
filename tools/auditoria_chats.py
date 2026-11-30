@@ -22,7 +22,7 @@ from utils.auditoria_chats_rubrica import (
     calcular_qa,
     resultados_criterios,
 )
-from utils.auditoria_chats_manual import version_manual
+from utils.auditoria_chats_manual import version_activa, version_manual
 from utils import multiadmin_llamadas
 from utils.auditoria_llamadas import resumen_llamadas_por_agente
 from utils.auditoria_chats_store import AuditoriaChatsConfigError, AuditoriaChatsError, obtener_store
@@ -204,9 +204,10 @@ def index():
             error_chatwoot = mensaje_error_publico(exc, "No se pudieron listar los agentes de Chatwoot")
 
     manual_cargado = True
+    version = version_activa(store) if store else version_manual()
     if store and PAUTA_LOTES_NUEVOS == PAUTA_VERSION_QA:
         try:
-            manual_cargado = bool(store.indice_manual(version_manual()))
+            manual_cargado = bool(store.indice_manual(version))
         except AuditoriaChatsError as exc:
             manual_cargado = False
             avisos.append(mensaje_error_publico(exc, "No se pudo leer el manual de procedimientos"))
@@ -223,7 +224,7 @@ def index():
         cupo_diario=_cupo_diario() // llamadas_por_chat,
         llamadas_por_chat=llamadas_por_chat,
         manual_cargado=manual_cargado,
-        version_manual=version_manual(),
+        version_manual=version,
         lotes=lotes,
         estados_lote=ESTADOS_LOTE,
         fecha_lote=_fecha_lote,

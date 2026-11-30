@@ -117,7 +117,7 @@ class AuditoriaCsatPropuestaIaTests(unittest.TestCase):
 
         llamadas = []
 
-        def falso(filas, config):
+        def falso(filas, config, secciones=None):
             llamadas.append(filas)
             return []
 

@@ -123,3 +123,25 @@ alter table public.chat_audit_batches add column if not exists feedback_llamadas
 alter table public.chat_audit_batches add column if not exists llamadas_sin_emparejar jsonb;
 
 alter table public.chat_audit_calls add column if not exists detalle_error text;
+
+-- Panel de auditorías (noviembre 2026): versiones del manual y cuál está activa para los lotes nuevos.
+create table if not exists public.chat_audit_manual_versions (
+  version text primary key,
+  activo boolean not null default false,
+  archivo text not null default '',
+  secciones integer not null default 0,
+  caracteres integer not null default 0,
+  cargado_en timestamptz not null default now()
+);
+alter table public.chat_audit_manual_versions enable row level security;
+create unique index if not exists chat_audit_manual_versions_un_activo
+  on public.chat_audit_manual_versions (activo) where activo;
+
+-- Registra las versiones ya cargadas con el script; la primera queda activa si no hay ninguna.
+insert into public.chat_audit_manual_versions (version, secciones, caracteres)
+select version, count(*), coalesce(sum(length(texto)), 0)
+from public.chat_audit_manual group by version
+on conflict (version) do nothing;
+update public.chat_audit_manual_versions set activo = true
+where version = (select min(version) from public.chat_audit_manual_versions)
+  and not exists (select 1 from public.chat_audit_manual_versions where activo);

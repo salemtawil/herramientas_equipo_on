@@ -269,7 +269,7 @@ def test_auditar_con_ia_carga_transcripcion_solo_de_candidatos(cliente, store, c
     monkeypatch.setenv("AUDITORIA_CHATS_AI_API_KEY", "clave-de-prueba")
     vistos = []
 
-    def ia_falsa(filas, config):
+    def ia_falsa(filas, config, secciones=None):
         vistos.extend((f["row_id"], bool(f.get("transcripcion_conversacion"))) for f in filas)
         return [{"row_id": f["row_id"], "justificable": "SÍ", "motivo_inconformidad": "OTRO", "confianza": 0.8} for f in filas]
 
@@ -304,7 +304,7 @@ def test_auditar_con_ia_no_deja_transcripciones_en_el_temporal(cliente, store, c
     monkeypatch.setenv("CSAT_AI_MAX_CASES", "2")
     vistos = []
 
-    def ia_falsa(filas, config):
+    def ia_falsa(filas, config, secciones=None):
         vistos.extend(bool(f.get("transcripcion_conversacion")) for f in filas)
         return [{"row_id": f["row_id"], "justificable": "SÍ", "motivo_inconformidad": "OTRO", "confianza": 0.8} for f in filas]
 
@@ -365,7 +365,7 @@ def test_csv_sigue_funcionando(cliente):
 # --- Auditar con IA: todos los negativos, por tandas ---------------------------------------
 
 
-def _ia_propone_si(filas, config):
+def _ia_propone_si(filas, config, secciones=None):
     return [{"row_id": f["row_id"], "justificable": "SÍ", "motivo_inconformidad": "OTRO", "confianza": 0.8} for f in filas]
 
 
@@ -405,7 +405,7 @@ def test_proveedor_saturado_pide_esperar_y_no_culpa_al_cupo(cliente, store, chat
     chatwoot.encuestas = [enc(1, rating=1), enc(2, rating=2)]
     monkeypatch.setenv("AUDITORIA_CHATS_AI_API_KEY", "clave-de-prueba")
 
-    def saturado(filas, config):
+    def saturado(filas, config, secciones=None):
         raise IATemporalError("El proveedor de IA está saturado o con fallos (503); se reintentará en 30 s.")
 
     monkeypatch.setattr(herramienta, "auditar_lote_con_proveedor", saturado)
@@ -422,7 +422,7 @@ def test_cupo_diario_agotado_detiene(cliente, store, chatwoot, monkeypatch):
     chatwoot.encuestas = [enc(1, rating=1)]
     monkeypatch.setenv("AUDITORIA_CHATS_AI_API_KEY", "clave-de-prueba")
 
-    def sin_cupo(filas, config):
+    def sin_cupo(filas, config, secciones=None):
         raise IARateLimitError("Límite diario de la IA alcanzado; retoma mañana.", diario=True)
 
     monkeypatch.setattr(herramienta, "auditar_lote_con_proveedor", sin_cupo)
@@ -774,7 +774,7 @@ def test_ficha_muestra_rubrica_y_reglas_incumplidas(cliente, store, chatwoot, mo
     monkeypatch.setenv("AUDITORIA_CHATS_AI_API_KEY", "clave-de-prueba")
     monkeypatch.setenv("CSAT_AI_MAX_CASES", "2")
 
-    def ia(filas, config):
+    def ia(filas, config, secciones=None):
         return [
             {"row_id": "1", "justificable": "NO", "motivo_inconformidad": "OTRO", "confianza": 0.8,
              "puntaje": 58, "reglas_incumplidas": ["primera respuesta de 7 min", "cerró sin despedida"]},

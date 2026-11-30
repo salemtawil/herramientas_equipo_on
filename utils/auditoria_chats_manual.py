@@ -24,6 +24,27 @@ def version_manual():
     return (os.getenv("AUDITORIA_CHATS_MANUAL_VERSION") or "").strip() or VERSION_MANUAL_DEFAULT
 
 
+def version_activa(store):
+    """Versión que usan los lotes nuevos: la activada en el Panel de auditorías o, si no hay, la de respaldo."""
+    try:
+        activa = store.version_manual_activa()
+    except Exception:
+        activa = None
+    return activa or version_manual()
+
+
+def leer_paginas_pdf(origen):
+    """Texto de cada página de un PDF (ruta o archivo abierto)."""
+    from pypdf import PdfReader
+
+    return [pagina.extract_text() or "" for pagina in PdfReader(origen).pages]
+
+
+def codigos_faltantes(codigos_manual, referenciados):
+    """Códigos que usan las auditorías y que el manual no trae (ni como sección ni con subsecciones)."""
+    return [c for c in referenciados if not expandir_codigos([c], codigos_manual)]
+
+
 def _normalizar(texto):
     return " ".join(str(texto or "").split())
 

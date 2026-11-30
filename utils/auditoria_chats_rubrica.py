@@ -2,6 +2,7 @@
 
 import json
 
+from utils import auditoria_criterios_equipo as equipo
 from utils.auditoria_chats_pauta import SATISFACCION, _lista_textos, _normalizar_clave
 
 PAUTA_VERSION_QA = "QA-1.1"
@@ -161,18 +162,18 @@ D4. Redacción — 3 puntos
 Evaluar coherencia, ortografía y legibilidad, sin penalizar errores menores que no dificulten la comprensión.
 E. Tiempos — 10 puntos
 E1. Primera respuesta — 4 puntos
-El SLA general del manual es inferior a 120 segundos.
+El SLA general del manual es inferior a {PRIMERA_RESPUESTA_SEG} segundos.
 Medir el tiempo oficial desde el mensaje inicial del usuario y, separadamente, la porción atribuible al agente según los eventos de asignación.
 E2. Continuidad — 4 puntos
-En un chat activo que ya fue visto, o donde el usuario espera respuesta, no deben transcurrir más de 180 segundos sin una actualización.
+En un chat activo que ya fue visto, o donde el usuario espera respuesta, no deben transcurrir más de {CONTINUIDAD_SEG} segundos sin una actualización.
 Las actualizaciones deben ser pertinentes. No considerar automáticamente satisfactorio el envío repetido de mensajes vacíos.
 E3. Eficiencia — 2 puntos
 Verificar que el agente evite preguntas repetidas y demoras innecesarias sin sacrificar exactitud.
 F. Cierre y documentación — 5 puntos
 F1. Protocolo de cierre — 3 puntos
 Ante inactividad del usuario después de la primera respuesta o una vez resuelto el problema:
-* A los 5 minutos: enviar mensaje de seguimiento.
-* Si transcurren otros 10 minutos sin respuesta: despedirse y cerrar.
+* A los {SEGUIMIENTO_INACTIVIDAD_MIN} minutos: enviar mensaje de seguimiento.
+* Si transcurren otros {CIERRE_TRAS_SEGUIMIENTO_MIN} minutos sin respuesta: despedirse y cerrar.
 * No cerrar sin realizar el seguimiento y la despedida requeridos cuando corresponda el protocolo.
 * No dejar una conversación indefinidamente abierta por inactividad del usuario.
 No penalizar por cierres realizados directamente por el cliente o el sistema cuando el agente no tuvo oportunidad de intervenir.
@@ -329,7 +330,12 @@ IX. PRINCIPIO FINAL
 La IA debe evaluar lo que el agente hizo realmente y si sus acciones fueron adecuadas, seguras y conformes con las políticas autorizadas.
 Ninguna puntuación debe sustentarse únicamente en una impresión subjetiva.
 Las dudas importantes sobre evidencia, seguridad o contradicciones entre políticas deben resolverse antes de emitir una evaluación definitiva.
-"""
+""".format(
+    PRIMERA_RESPUESTA_SEG=equipo.PRIMERA_RESPUESTA_SEG,
+    CONTINUIDAD_SEG=equipo.CONTINUIDAD_SEG,
+    SEGUIMIENTO_INACTIVIDAD_MIN=equipo.SEGUIMIENTO_INACTIVIDAD_MIN,
+    CIERRE_TRAS_SEGUIMIENTO_MIN=equipo.CIERRE_TRAS_SEGUIMIENTO_MIN,
+)
 
 
 def calcular_qa(criterios, fallas_confirmadas=0, fallas_sospechosas=0):
@@ -512,6 +518,7 @@ def construir_mensajes_evaluacion(*, transcripcion, agente_nombre, canal, clasif
     sistema = (
         f"{RUBRICA_TEXTO}\n\n"
         f"{AJUSTES_COMPINCHE}\n"
+        f"{equipo.texto_criterios_equipo()}\n"
         "INSTRUCCIONES DE RESPUESTA\n"
         f"Evalúa cada uno de estos criterios con cumple, parcial, no_cumple, no_aplica o no_verificable:\n{criterios}\n"
         "No calcules el puntaje: lo calcula el sistema con los pesos.\n"

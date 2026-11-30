@@ -21,6 +21,7 @@ CAMPOS_RESUMEN = (
     "negativos_total",
     "negativos_excluidos",
     "negativos_pendientes",
+    "manual_version",
 )
 
 

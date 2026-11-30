@@ -8,6 +8,9 @@ from datetime import datetime, timezone
 TABLA_LOTES = "chat_audit_batches"
 TABLA_CHATS = "chat_audits"
 TABLA_MANUAL = "chat_audit_manual"
+TABLA_VERSIONES_MANUAL = "chat_audit_manual_versions"
+# Lotes que todavía pueden llamar a la IA (los «con_errores» se pueden reintentar).
+ESTADOS_LOTE_EN_CURSO = ("muestreando", "auditando", "limite_diario", "con_errores")
 TABLA_LLAMADAS = "chat_audit_calls"
 TABLA_EMPAREJAMIENTOS = "chat_audit_agentes_llamadas"
 
@@ -166,6 +169,32 @@ class SupabaseAuditoriaStore:
         for desde in range(0, len(filas), 50):
             self._execute(self.client.table(TABLA_MANUAL).upsert(filas[desde : desde + 50], on_conflict="version,codigo"))
 
+    def listar_versiones_manual(self):
+        return self._execute(self.client.table(TABLA_VERSIONES_MANUAL).select("*").order("cargado_en", desc=True))
+
+    def version_manual_activa(self):
+        fila = self._uno(self.client.table(TABLA_VERSIONES_MANUAL).select("version").eq("activo", True).limit(1))
+        return fila["version"] if fila else None
+
+    def registrar_version_manual(self, version, archivo, secciones, caracteres):
+        fila = {"version": version, "archivo": archivo, "secciones": secciones, "caracteres": caracteres,
+                "activo": False, "cargado_en": _ahora_iso()}
+        return self._uno(self.client.table(TABLA_VERSIONES_MANUAL).insert(fila))
+
+    def activar_version_manual(self, version):
+        # El índice único parcial impide dos activas: primero se apaga la actual.
+        self._execute(self.client.table(TABLA_VERSIONES_MANUAL).update({"activo": False}).eq("activo", True))
+        self._execute(self.client.table(TABLA_VERSIONES_MANUAL).update({"activo": True}).eq("version", version))
+
+    def borrar_version_manual(self, version):
+        self._execute(self.client.table(TABLA_MANUAL).delete().eq("version", version))
+        self._execute(self.client.table(TABLA_VERSIONES_MANUAL).delete().eq("version", version))
+
+    def lotes_en_curso(self):
+        return self._execute(
+            self.client.table(TABLA_LOTES).select("id,etiqueta,estado,alcance_detalle").in_("estado", list(ESTADOS_LOTE_EN_CURSO))
+        )
+
     # Llamadas de Multiadmin
     def guardar_llamadas(self, lote_id, filas):
         filas = [dict(f, batch_id=lote_id) for f in filas]
@@ -222,6 +251,7 @@ class MemoriaAuditoriaStore:
         self.lotes = {}
         self.chats = {}
         self.manual = {}
+        self.versiones_manual = {}
         self.llamadas = {}
         self.emparejados = {}
         self._contador = 0
@@ -315,6 +345,31 @@ class MemoriaAuditoriaStore:
         destino = self.manual.setdefault(version, {})
         for seccion in secciones:
             destino[seccion["codigo"]] = dict(seccion, version=version)
+
+    def listar_versiones_manual(self):
+        return copy.deepcopy(sorted(self.versiones_manual.values(), key=lambda v: v["cargado_en"], reverse=True))
+
+    def version_manual_activa(self):
+        return next((v["version"] for v in self.versiones_manual.values() if v["activo"]), None)
+
+    def registrar_version_manual(self, version, archivo, secciones, caracteres):
+        if version in self.versiones_manual:
+            raise AuditoriaChatsError(f"La versión {version} del manual ya existe.")
+        fila = {"version": version, "archivo": archivo, "secciones": secciones, "caracteres": caracteres,
+                "activo": False, "cargado_en": _ahora_iso()}
+        self.versiones_manual[version] = fila
+        return copy.deepcopy(fila)
+
+    def activar_version_manual(self, version):
+        for fila in self.versiones_manual.values():
+            fila["activo"] = fila["version"] == version
+
+    def borrar_version_manual(self, version):
+        self.manual.pop(version, None)
+        self.versiones_manual.pop(version, None)
+
+    def lotes_en_curso(self):
+        return copy.deepcopy([l for l in self.lotes.values() if l.get("estado") in ESTADOS_LOTE_EN_CURSO])
 
     def guardar_llamadas(self, lote_id, filas):
         for fila in filas:

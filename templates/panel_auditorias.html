@@ -1,0 +1,146 @@
+{% extends "base.html" %}
+
+{% block title %}Panel de auditorías{% endblock %}
+{% block page_name %}Panel de auditorías{% endblock %}
+
+{% block content %}
+<div class="page-stack panel-auditorias-page">
+  <section class="card page-hero">
+    <div class="page-section-title">
+      <div>
+        <h1>Panel de auditorías</h1>
+        <p>Resumen de las auditorías y el criterio único con el que la IA evalúa: el Manual de procedimientos activo más los criterios del equipo.</p>
+      </div>
+      <span class="hero-badge">Calidad</span>
+    </div>
+
+    {% with mensajes = get_flashed_messages(with_categories=true) %}
+      {% for categoria, texto in mensajes %}
+        <div class="{% if categoria == 'success' %}success{% else %}warning{% endif %} top-space">{{ texto }}</div>
+      {% endfor %}
+    {% endwith %}
+    {% if error_store %}<div class="warning top-space">{{ error_store }}</div>{% endif %}
+    {% for aviso in avisos %}<div class="warning top-space">{{ aviso }}</div>{% endfor %}
+
+    <div class="grid top-space pa-resumen">
+      <article class="metric">
+        <div class="label">Manual activo</div>
+        <div class="value pa-resumen__valor">{{ activa or respaldo or "Ninguno" }}</div>
+        <div class="small">{% if activa %}Lo usan los lotes nuevos de chats y CSAT.{% elif respaldo %}Versión de respaldo (variable de entorno).{% else %}Sube y activa un manual.{% endif %}</div>
+      </article>
+      <article class="metric">
+        <div class="label">Auditoría de chats</div>
+        {% if lote %}
+          <div class="value pa-resumen__valor">{{ estados_lote.get(lote.estado, lote.estado) }}</div>
+          <div class="small">Último lote: {{ lote.etiqueta }}{% if (lote.alcance_detalle or {}).manual_version %} · manual {{ lote.alcance_detalle.manual_version }}{% endif %}</div>
+        {% else %}
+          <div class="value pa-resumen__valor">Sin lotes</div>
+        {% endif %}
+        <a class="small" href="{{ url_for('auditoria_chats.index') }}">Abrir Auditoría de chats</a>
+      </article>
+      <article class="metric">
+        <div class="label">Auditoría CSAT</div>
+        {% if periodo %}
+          {% set resumen = periodo %}
+          <div class="value pa-resumen__valor">{{ resumen.negativos_excluidos or 0 }} / {{ resumen.negativos_total or 0 }} excluidos</div>
+          <div class="small">Período {{ periodo.fecha_inicio }} – {{ periodo.fecha_fin }} · {{ resumen.negativos_pendientes or 0 }} pendientes{% if resumen.manual_version %} · manual {{ resumen.manual_version }}{% endif %}</div>
+        {% else %}
+          <div class="value pa-resumen__valor">Sin períodos</div>
+        {% endif %}
+        <a class="small" href="{{ url_for('auditoria_csat.auditoria_csat') }}">Abrir Auditoría CSAT</a>
+      </article>
+    </div>
+  </section>
+
+  <section class="card" aria-labelledby="pa-manual-titulo">
+    <div class="page-section-title">
+      <div>
+        <h2 id="pa-manual-titulo">Manual de procedimientos</h2>
+        <p class="small">Al subir un PDF se corta en secciones (Customer Service y Finanzas) y queda como borrador. Al activarlo, los lotes nuevos lo usan; los lotes ya creados siguen con su versión.</p>
+      </div>
+    </div>
+
+    <form method="post" action="{{ url_for('panel_auditorias.subir_manual') }}" enctype="multipart/form-data" class="pa-subir" data-processing-message="Leyendo el manual...">
+      <div class="pa-subir__campo">
+        <label class="small" for="pa-version">Versión</label>
+        <input type="text" id="pa-version" name="version" placeholder="Ej. 3.1" maxlength="20" required pattern="[0-9A-Za-z][0-9A-Za-z._\-]{0,19}">
+      </div>
+      <div class="pa-subir__campo pa-subir__archivo">
+        <label class="small" for="pa-manual">PDF del manual (máx. {{ max_mb }} MB)</label>
+        <input type="file" id="pa-manual" name="manual" accept=".pdf,application/pdf" required>
+      </div>
+      <button type="submit"{% if error_store %} disabled{% endif %}>Subir como borrador</button>
+    </form>
+
+    {% if versiones %}
+      <div class="table-wrap top-space">
+        <table>
+          <thead>
+            <tr><th>Versión</th><th>Estado</th><th>Archivo</th><th>Secciones</th><th>Cargado</th><th>Revisión</th><th></th></tr>
+          </thead>
+          <tbody>
+            {% for v in versiones %}
+              <tr>
+                <td><strong>{{ v.version }}</strong></td>
+                <td>{% if v.activo %}<span class="chip pa-chip--activo">Activo</span>{% else %}<span class="chip">Borrador</span>{% endif %}{% if v.en_uso %} <span class="small">· en uso</span>{% endif %}</td>
+                <td class="pa-archivo">{{ v.archivo or "—" }}</td>
+                <td>{{ v.secciones }} · {{ "{:,}".format(v.caracteres or 0).replace(",", ".") }} car.</td>
+                <td>{{ (v.cargado_en or "")[:10] }}</td>
+                <td class="pa-revision">
+                  {% if v.faltantes %}
+                    <span class="pa-faltan">Faltan {{ v.faltantes|length }}: {{ v.faltantes|join(", ") }}</span>
+                  {% else %}
+                    <span class="small">Trae todas las secciones que usan las auditorías.</span>
+                  {% endif %}
+                  <details class="pa-indice">
+                    <summary class="small">Ver secciones</summary>
+                    <ul class="small">
+                      {% for s in v.indice %}<li><code>{{ s.codigo }}</code> {{ s.titulo }}</li>{% endfor %}
+                    </ul>
+                  </details>
+                </td>
+                <td>
+                  <div class="pa-acciones">
+                    {% if not v.activo %}
+                      <form method="post" action="{{ url_for('panel_auditorias.activar_manual', version=v.version) }}" data-confirm="Los lotes nuevos de chats y la Auditoría CSAT usarán el manual {{ v.version }}." data-confirm-accept="Activar">
+                        <button type="submit" class="btn secondary">Activar</button>
+                      </form>
+                      {% if not v.en_uso %}
+                        <form method="post" action="{{ url_for('panel_auditorias.borrar_manual', version=v.version) }}" data-confirm="Se borrará el manual {{ v.version }} con todas sus secciones. Las auditorías ya hechas no cambian. No se puede deshacer." data-confirm-accept="Borrar manual">
+                          <button type="submit" class="btn secondary pa-borrar">Borrar</button>
+                        </form>
+                      {% endif %}
+                    {% endif %}
+                  </div>
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% elif not error_store %}
+      <p class="small top-space">Todavía no hay versiones registradas.</p>
+    {% endif %}
+    <p class="small top-space">Secciones que usan las auditorías: {{ referenciados|join(", ") }}. Si un manual nuevo cambia la numeración, hay que ajustar la tabla de procedimientos en el código.</p>
+  </section>
+
+  <section class="card" aria-labelledby="pa-reglas-titulo">
+    <div class="page-section-title">
+      <div>
+        <h2 id="pa-reglas-titulo">Criterios del equipo</h2>
+        <p class="small">Los reciben las dos IA (chats y CSAT) junto con las secciones del manual. Se editan en <code>utils/auditoria_criterios_equipo.py</code>.</p>
+      </div>
+    </div>
+    <div class="row-2">
+      <div>
+        <h3>Tiempos oficiales</h3>
+        <ul class="pa-lista">{% for t in tiempos %}<li>{{ t }}</li>{% endfor %}</ul>
+      </div>
+      <div>
+        <h3>Reglas</h3>
+        <ul class="pa-lista">{% for r in reglas %}<li>{{ r }}</li>{% endfor %}</ul>
+      </div>
+    </div>
+  </section>
+</div>
+{% endblock %}

@@ -29,6 +29,15 @@ HERRAMIENTAS = [
         "destacada": False,
     },
     {
+        "endpoint": "panel_auditorias.index",
+        "prefijo": "panel_auditorias.",
+        "grupo": "Calidad",
+        "titulo": "Panel de auditorías",
+        "icono": "calidad",
+        "descripcion": "Resumen de las auditorías y el manual de procedimientos que usa la IA: subir, activar y borrar versiones.",
+        "destacada": False,
+    },
+    {
         "endpoint": "auditoria_csat.auditoria_csat",
         "prefijo": None,
         "grupo": "Calidad",
