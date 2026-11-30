@@ -51,6 +51,25 @@ class ResolverColumnasTests(unittest.TestCase):
         self.assertIn("malo.csv", str(ctx.exception))
 
 
+class LinkPerfilTests(unittest.TestCase):
+    def test_link_multiadmin_por_sistema(self):
+        from tools.usuarios_a_sheets import SISTEMAS_PERFIL, construir_link_perfil
+
+        self.assertEqual(
+            ["compinche", "paripe", "ready4drive", "complice", "camarada", "secuaz", "chispita", "offersflow"],
+            list(SISTEMAS_PERFIL),
+        )
+        self.assertEqual(
+            "https://admin.compi.sh/paripe/users/%2B15614679953",
+            construir_link_perfil("+1 (561) 467-9953", "paripe"),
+        )
+        self.assertEqual(
+            "https://admin.compi.sh/offersflow/users/%2B15614679953",
+            construir_link_perfil("+15614679953", "offersflow"),
+        )
+        self.assertEqual("", construir_link_perfil("", "secuaz"))
+
+
 class UnificarCsvTests(unittest.TestCase):
     def test_preferido_vacio_no_agrega_cero(self):
         df = leer(
@@ -61,6 +80,10 @@ class UnificarCsvTests(unittest.TestCase):
         final, _, _ = preparar_dataframe_usuarios(df)
         self.assertEqual("15614679953", final.loc[0, "Preferido"])
         self.assertEqual("", final.loc[1, "Preferido"])
+        self.assertEqual(
+            "https://admin.compi.sh/compinche/users/%2B15614679953",
+            final.loc[0, "Perfil"],
+        )
 
     def test_varios_csv_se_unifican_y_deduplican(self):
         a = leer(

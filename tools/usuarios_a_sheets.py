@@ -25,19 +25,22 @@ FORM_KEY_SISTEMA = "sistema"
 STATE_NAMESPACE = "usuarios_a_sheets"
 STATE_TTL_HOURS = 24
 
+# Perfiles en el multiadmin: admin.compi.sh/<sistema>/users/%2B<dígitos>.
+# El "+" va codificado como %2B y el teléfono pegado, solo dígitos.
+# El segmento de la URL es el nombre visible en minúsculas.
+MULTIADMIN_PERFIL_URL = "https://admin.compi.sh/{}/users/%2B{{}}"
 SISTEMAS_PERFIL = {
-    "compinche": {
-        "label": "Compinche",
-        "base_url": "https://old.compinche.io/admin/users/{}",
-    },
-    "ready4drive": {
-        "label": "Ready4Drive",
-        "base_url": "https://ready4drive.com/admin/users/{}",
-    },
-    "paripe": {
-        "label": "Paripe",
-        "base_url": "https://paripe.io/admin/users/{}",
-    },
+    label.lower(): {"label": label, "base_url": MULTIADMIN_PERFIL_URL.format(label.lower())}
+    for label in (
+        "Compinche",
+        "Paripe",
+        "Ready4Drive",
+        "Complice",
+        "Camarada",
+        "Secuaz",
+        "Chispita",
+        "OffersFlow",
+    )
 }
 
 SISTEMA_DEFAULT = "compinche"
@@ -379,23 +382,6 @@ def solo_digitos(valor):
     return re.sub(r"\D+", "", limpiar_valor(valor))
 
 
-def normalizar_identificador_paripe(valor):
-    valor_limpio = limpiar_valor(valor)
-    if not valor_limpio:
-        return ""
-
-    mantener_prefijo = valor_limpio.startswith("+")
-    digitos = re.sub(r"\D+", "", valor_limpio)
-
-    if not digitos:
-        return ""
-
-    if mantener_prefijo:
-        return f"+{digitos}"
-
-    return digitos
-
-
 def nombre_columna_normalizado(columna):
     columna = normalizar_texto(columna)
     columna = re.sub(r"\s+", " ", columna)
@@ -503,10 +489,7 @@ def resolver_sistema_perfil(sistema):
 
 def construir_link_perfil(identificador, sistema=SISTEMA_DEFAULT):
     sistema_resuelto = resolver_sistema_perfil(sistema)
-    if sistema_resuelto == "paripe":
-        identificador_final = normalizar_identificador_paripe(identificador)
-    else:
-        identificador_final = solo_digitos(identificador)
+    identificador_final = solo_digitos(identificador)
 
     if not identificador_final:
         return ""
