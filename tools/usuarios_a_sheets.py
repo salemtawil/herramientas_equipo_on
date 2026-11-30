@@ -851,3 +851,29 @@ def usuarios_a_sheets():
         sistema_seleccionado=sistema_seleccionado,
         sistemas_perfil=SISTEMAS_PERFIL,
     )
+
+
+def mostrar_vista_previa_externa(df_final, resumen, sistema, mensaje, sistema_etiqueta="", nombre_hoja_sugerido=""):
+    """Muestra la vista previa de Usuarios a Sheets con filas armadas por otra herramienta (p. ej. NPS).
+
+    `df_final` debe tener exactamente COLUMNAS_FINALES. Desde ahí el flujo sigue igual: crear el Google
+    Sheet con el mismo webhook o descargar el CSV.
+    """
+    df_final = df_final[COLUMNAS_FINALES].reset_index(drop=True)
+    return render_template(
+        "usuarios_a_sheets.html",
+        mensaje=mensaje,
+        advertencia="",
+        tabla_previa=df_final.head(80).to_dict(orient="records"),
+        columnas_previa=COLUMNAS_FINALES,
+        resumen=resumen,
+        spreadsheet_url="",
+        spreadsheet_title="",
+        apps_script_configurado=bool((os.getenv("APPS_SCRIPT_WEBHOOK_URL") or "").strip()),
+        regiones_sin_tz=[],
+        payload_cache=serializar_resultado(df_final, resumen, [], sistema=sistema),
+        sistema_seleccionado=resolver_sistema_perfil(sistema),
+        sistemas_perfil=SISTEMAS_PERFIL,
+        sistema_etiqueta=sistema_etiqueta,
+        nombre_hoja_sugerido=nombre_hoja_sugerido,
+    )

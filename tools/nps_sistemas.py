@@ -107,14 +107,11 @@ def _detractores(por_sistema, lunes, filtros):
     return filas
 
 
-@nps_sistemas_bp.route("/nps-sistemas/", methods=["GET"])
-def index():
-    filtros = _filtros(request.args)
-    lunes = nps_calculo.semanas(filtros["semanas"])
-    desde_ms, hasta_ms = nps_calculo.rango_ms(lunes)
-    por_sistema = multiadmin_nps.listar_todos(desde_ms, hasta_ms)
-    tabla = nps_calculo.tabla(por_sistema, lunes, multiadmin_nps.NOMBRES)
+def _detractores_con_seguimiento(por_sistema, lunes, filtros):
+    """Detractores del periodo con su estado guardado, ya filtrados por estado.
 
+    Devuelve (detractores, conteo_por_estado, avisos, error_store).
+    """
     store, error_store = _store(filtros["prueba"])
     avisos = []
     detractores = _detractores(por_sistema, lunes, filtros)
@@ -134,6 +131,18 @@ def index():
     conteo_estados = {e: sum(1 for d in detractores if d["estado"] == e) for e in ESTADOS}
     if filtros["estado"] != "todos":
         detractores = [d for d in detractores if d["estado"] == filtros["estado"]]
+    return detractores, conteo_estados, avisos, error_store
+
+
+@nps_sistemas_bp.route("/nps-sistemas/", methods=["GET"])
+def index():
+    filtros = _filtros(request.args)
+    lunes = nps_calculo.semanas(filtros["semanas"])
+    desde_ms, hasta_ms = nps_calculo.rango_ms(lunes)
+    por_sistema = multiadmin_nps.listar_todos(desde_ms, hasta_ms)
+    tabla = nps_calculo.tabla(por_sistema, lunes, multiadmin_nps.NOMBRES)
+
+    detractores, conteo_estados, avisos, error_store = _detractores_con_seguimiento(por_sistema, lunes, filtros)
 
     store_inf, error_store_informes = _store_informes(filtros["prueba"])
     informes = []
@@ -533,4 +542,82 @@ def comentarios_csv():
         "\ufeff" + salida.getvalue(),
         mimetype="text/csv",
         headers={"Content-Disposition": f'attachment; filename="{nombre}"'},
+    )
+
+
+# ---------------------------------------------------------------------------
+# Detractores a Google Sheets (vía Usuarios a Sheets)
+# ---------------------------------------------------------------------------
+
+
+def _filas_para_sheets(detractores):
+    """Filas con las columnas de Usuarios a Sheets; el puntaje y el comentario van en la Nota."""
+    from tools.usuarios_a_sheets import construir_link_perfil, solo_digitos, timezone_desde_region
+
+    filas, vistos = [], set()
+    for d in detractores:  # ya vienen de la respuesta más reciente a la más antigua
+        telefono = solo_digitos(d.get("telefono"))
+        clave = (d["sistema"], telefono or d["id"])
+        if clave in vistos:
+            continue
+        vistos.add(clave)
+        puntaje = "—" if d.get("puntaje") is None else int(d["puntaje"])
+        fecha = datetime.fromtimestamp(d["creado_ms"] / 1000, nps_calculo.ZONA).strftime("%d/%m")
+        comentario = (d.get("comentario") or "").strip()
+        nota = f"NPS {puntaje}/10 · {d['sistema_nombre']} · {fecha}: " + (f"«{comentario}»" if comentario else "sin comentario")
+        region = d.get("region") or ""
+        filas.append({
+            "Nombre": d.get("nombre") or "",
+            "Telefono": telefono,
+            "Preferido": "",
+            "Perfil": construir_link_perfil(telefono, sistema=d["sistema_nombre"].lower()),
+            "Region": region,
+            "TZ": timezone_desde_region(region),
+            "Agente": "",
+            "Contesto": False,
+            "SMS": False,
+            "Ticket": "",
+            "Nota": nota,
+        })
+    return filas, len(detractores) - len(filas)
+
+
+@nps_sistemas_bp.route("/nps-sistemas/detractores/sheets", methods=["POST"])
+def detractores_a_sheets():
+    import pandas as pd
+
+    from tools.usuarios_a_sheets import COLUMNAS_FINALES, mostrar_vista_previa_externa
+
+    form = request.form
+    filtros = _filtros({
+        "semanas": form.get("f_semanas"), "sistema": form.get("f_sistema"), "estado": form.get("f_estado"),
+        "semana": form.get("f_semana"), "prueba": form.get("prueba"),
+    })
+    lunes = nps_calculo.semanas(filtros["semanas"])
+    por_sistema = multiadmin_nps.listar_todos(*nps_calculo.rango_ms(lunes))
+    detractores, _, _, _ = _detractores_con_seguimiento(por_sistema, lunes, filtros)
+    if not detractores:
+        flash("No hay detractores con estos filtros para enviar a Google Sheets.", "warning")
+        return redirect(_url_vista(filtros, ancla="detractores"))
+
+    filas, duplicados = _filas_para_sheets(detractores)
+    sistemas_en_lista = sorted({d["sistema"] for d in detractores})
+    un_sistema = len(sistemas_en_lista) == 1
+    nombre_sistema = multiadmin_nps.NOMBRES[sistemas_en_lista[0]] if un_sistema else "Varios sistemas"
+    resumen = {
+        "Origen": "Detractores de NPS por sistema",
+        "Estado": FILTROS_ESTADO[filtros["estado"]],
+        "Detractores": len(detractores),
+        "Usuarios en la lista": len(filas),
+        "Con comentario": sum(1 for d in detractores if (d.get("comentario") or "").strip()),
+        "Sistemas": ", ".join(multiadmin_nps.NOMBRES[c] for c in sistemas_en_lista),
+        "Duplicados eliminados": duplicados,
+    }
+    return mostrar_vista_previa_externa(
+        pd.DataFrame(filas, columns=COLUMNAS_FINALES),
+        resumen,
+        sistema=nombre_sistema.lower() if un_sistema else "",
+        mensaje=f"{len(filas)} detractores listos. Revisa la vista previa y crea el Google Sheet para los agentes.",
+        sistema_etiqueta="" if un_sistema else "Varios sistemas (NPS)",
+        nombre_hoja_sugerido=f"Detractores NPS · {nombre_sistema} · {nps_calculo.hoy().strftime('%d-%m-%Y')}",
     )

@@ -149,6 +149,18 @@
     </form>
 
     {% if detractores %}
+      <form method="post" action="{{ url_for('nps_sistemas.detractores_a_sheets') }}" class="top-space nps-a-sheets">
+        <input type="hidden" name="f_semanas" value="{{ filtros.semanas }}">
+        <input type="hidden" name="f_sistema" value="{{ filtros.sistema }}">
+        <input type="hidden" name="f_semana" value="{{ filtros.semana.isoformat() if filtros.semana else '' }}">
+        <input type="hidden" name="f_estado" value="{{ filtros.estado }}">
+        {% if filtros.prueba %}<input type="hidden" name="prueba" value="1">{% endif %}
+        <button type="submit" class="btn secondary">Crear lista en Google Sheets</button>
+        <span class="small">Lleva estos {{ detractores|length }} detractores a Usuarios a Sheets para repartirlos entre los agentes. El puntaje y el comentario van en la columna Nota.</span>
+      </form>
+    {% endif %}
+
+    {% if detractores %}
       <div class="table-wrap top-space">
         <table class="nps-det-tabla">
           <thead>

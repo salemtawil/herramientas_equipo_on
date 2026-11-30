@@ -81,6 +81,12 @@ def test_normalizar_fechas_en_segundos_y_id_de_respaldo():
     assert multiadmin_nps.normalizar({"score": ""})["puntaje"] is None
 
 
+def test_normalizar_toma_la_region():
+    assert multiadmin_nps.normalizar({"region": " Houston, TX "})["region"] == "Houston, TX"
+    assert multiadmin_nps.normalizar({"humanRegion": "Miami"})["region"] == "Miami"
+    assert multiadmin_nps.normalizar({})["region"] == ""
+
+
 def test_normalizar_usa_timestamp_antes_que_created_at():
     r = multiadmin_nps.normalizar({"phoneNumber": "+1", "timestamp": 1764500000000, "createdAt": 1})
     assert r["creado_ms"] == 1764500000000
@@ -258,3 +264,75 @@ def test_modo_prueba_no_toca_supabase(monkeypatch):
                                                    "prueba": "1"})
     assert ("compinche", "d1") in nps_sistemas.STORE_PRUEBA.filas
     assert "Modo prueba" in client.get("/nps-sistemas/?prueba=1").get_data(as_text=True)
+
+
+# ---------------------------------------------------------------------------
+# Detractores a Google Sheets (vía Usuarios a Sheets)
+# ---------------------------------------------------------------------------
+
+import html as html_lib  # noqa: E402
+import re  # noqa: E402
+
+
+def _form_sheets(**extra):
+    return dict({"f_semanas": "8", "f_estado": "pendiente"}, **extra)
+
+
+def test_detractores_van_a_la_vista_previa_de_usuarios_a_sheets(cliente, monkeypatch):
+    client, _ = cliente
+    r = client.post("/nps-sistemas/detractores/sheets", data=_form_sheets())
+    assert r.status_code == 200
+    html = r.get_data(as_text=True)
+    assert "Erick" in html and "Promotor" not in html
+    assert "NPS 5/10 · Compinche" in html and "«tardó»" in html
+    assert "admin.compi.sh/compinche/users/%2B1317" in html
+    assert 'action="/usuarios-a-sheets"' in html  # las acciones siguen en Usuarios a Sheets
+    assert "Detractores NPS · Compinche" in html  # nombre de hoja sugerido
+
+    # Crear la hoja usa el mismo webhook de Usuarios a Sheets, con sus columnas de siempre.
+    from tools import usuarios_a_sheets
+
+    payload = html_lib.unescape(re.search(r'name="usuarios_a_sheets_payload" hidden>([^<]*)<', html).group(1))
+    enviado = {}
+
+    class _Resp:
+        status_code = 200
+
+        def json(self):
+            return {"ok": True, "spreadsheet_url": "https://docs.google.com/spreadsheets/d/x", "spreadsheet_name": "Hoja"}
+
+    def post(url, json=None, timeout=None):
+        enviado.update(json)
+        return _Resp()
+
+    monkeypatch.setenv("APPS_SCRIPT_WEBHOOK_URL", "https://script.google.com/macros/s/x/exec")
+    monkeypatch.setenv("APPS_SCRIPT_WEBHOOK_TOKEN", "token-prueba")
+    monkeypatch.setattr(usuarios_a_sheets.requests, "post", post)
+    monkeypatch.setattr(usuarios_a_sheets, "obtener_agentes_configurados", lambda: ["", "Ana"])
+    r = client.post("/usuarios-a-sheets", data={"accion": "crear_sheet", "nombre_hoja": "Detractores",
+                                                "usuarios_a_sheets_payload": payload, "sistema": "compinche"})
+    assert "Google Sheet creado correctamente" in r.get_data(as_text=True)
+    assert enviado["headers"] == usuarios_a_sheets.COLUMNAS_FINALES
+    fila = dict(zip(enviado["headers"], enviado["rows"][0]))
+    assert fila["Telefono"] == "1317" and fila["Agente"] == "" and fila["Contesto"] is False
+    assert fila["Nota"].startswith("NPS 5/10 · Compinche")
+
+
+def test_sin_detractores_vuelve_con_aviso(cliente):
+    client, _ = cliente
+    r = client.post("/nps-sistemas/detractores/sheets", data=_form_sheets(f_estado="resuelto"), follow_redirects=True)
+    assert "No hay detractores con estos filtros" in r.get_data(as_text=True)
+
+
+def test_filas_para_sheets_sin_duplicados_y_con_zona_horaria():
+    detractores = [
+        {"id": "a", "sistema": "thunder", "sistema_nombre": "OffersFlow", "telefono": "+1 (305) 555-0000",
+         "nombre": "Ana", "puntaje": 2.0, "comentario": "", "creado_ms": 1764500000000, "region": "Miami, FL"},
+        {"id": "b", "sistema": "thunder", "sistema_nombre": "OffersFlow", "telefono": "13055550000",
+         "nombre": "Ana", "puntaje": 4.0, "comentario": "viejo", "creado_ms": 1764400000000, "region": ""},
+    ]
+    filas, duplicados = nps_sistemas._filas_para_sheets(detractores)
+    assert duplicados == 1 and len(filas) == 1
+    assert filas[0]["Perfil"].endswith("/offersflow/users/%2B13055550000")
+    assert filas[0]["Nota"].endswith("sin comentario")
+    assert filas[0]["TZ"] != "Sin asignar"

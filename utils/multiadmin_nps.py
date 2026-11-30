@@ -66,6 +66,8 @@ def normalizar(item):
         "nombre": _texto(item.get("name")),
         "puntaje": _numero(item.get("score")),
         "comentario": _texto(item.get("comment")),
+        # Compinche y OffersFlow traen la región del usuario (sirve para la zona horaria al llamar).
+        "region": _texto(item.get("region")) or _texto(item.get("humanRegion")),
         "creado_ms": _a_ms(creado),
     }
 

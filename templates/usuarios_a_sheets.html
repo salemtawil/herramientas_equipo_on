@@ -51,6 +51,7 @@
     <form
       id="analizar-form"
       method="post"
+      action="{{ url_for('usuarios_a_sheets.usuarios_a_sheets') }}"
       enctype="multipart/form-data"
       data-processing-message="Analizando el CSV y preparando la vista previa..."
     >
@@ -92,19 +93,19 @@
       <span class="hero-badge hero-badge-soft">Paso 2</span>
     </div>
 
-    <form id="acciones-form" method="post" data-processing-message="Preparando la accion solicitada...">
+    <form id="acciones-form" method="post" action="{{ url_for('usuarios_a_sheets.usuarios_a_sheets') }}" data-processing-message="Preparando la accion solicitada...">
       <textarea name="usuarios_a_sheets_payload" hidden>{{ payload_cache }}</textarea>
       <input type="hidden" name="sistema" value="{{ sistema_seleccionado }}">
 
       <div class="sheet-action-grid">
         <div>
           <label class="small">Nombre del Google Sheet</label>
-          <input type="text" name="nombre_hoja" placeholder="Ej. Seguimiento usuarios abril">
+          <input type="text" name="nombre_hoja" placeholder="Ej. Seguimiento usuarios abril" value="{{ nombre_hoja_sugerido|default('') }}">
         </div>
 
         <div>
           <label class="small">Sistema</label>
-          <input type="text" value="{{ sistemas_perfil[sistema_seleccionado].label }}" readonly>
+          <input type="text" value="{{ sistema_etiqueta|default('', true) or sistemas_perfil[sistema_seleccionado].label }}" readonly>
         </div>
 
         <div class="acciones-columna">
