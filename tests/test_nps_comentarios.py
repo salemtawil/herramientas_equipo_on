@@ -57,40 +57,41 @@ def test_paginar_corrige_paginas_fuera_de_rango(pedida, esperada):
     assert len(filas) == (20 if esperada == 3 else 50)
 
 
-def test_anexo_separa_por_puntaje_anonimiza_y_aplica_tope_por_parte():
+def test_voz_del_usuario_separa_0_7_y_8_10_anonimiza_y_aplica_tope_por_parte():
     ms = _ms(2026, 10, 5)
     por_sistema = {"compinche": {"respuestas": [
         _r(10.0, ms + 1, "genial"),
-        _r(9.0, ms + 4, "muy bien"),
+        _r(8.0, ms + 4, "bien"),
         _r(7.0, ms + 2, "regular"),
         _r(2.0, ms, "llamen al +1 305 555 1234"),
-        _r(1.0, ms + 3, "pésimo"),
         _r(0.0, ms + 5, "horrible"),
         _r(5.0, _ms(2026, 9, 5), "fuera del periodo"),
     ]}}
     partes = nps_comentarios.anexo_por_puntaje(por_sistema, _ms(2026, 10, 1, 0), _ms(2026, 10, 31, 23), NOMBRES, tope=2)
-    assert [p["grupo"] for p in partes] == ["detractor", "pasivo", "promotor"]
-    bajo, medio, alto = partes
-    assert bajo["titulo"] == "Puntaje bajo (0–6)" and bajo["comentarios"] == 3
+    assert [(p["grupo"], p["titulo"]) for p in partes] == [("bajo", "Puntaje bajo (0–7)"), ("alto", "Puntaje alto (8–10)")]
+    bajo, alto = partes
+    assert bajo["comentarios"] == 3  # 0, 2 y 7
     bloque = bajo["bloques"][0]
-    assert [f["puntaje"] for f in bloque["filas"]] == [0, 1]  # los más bajos primero
+    assert [f["puntaje"] for f in bloque["filas"]] == [0, 2]  # los más bajos primero
     assert bloque["omitidos"] == 1
-    assert [f["texto"] for f in medio["bloques"][0]["filas"]] == ["regular"]
-    assert alto["comentarios"] == 2 and alto["bloques"][0]["omitidos"] == 0  # el tope es por parte
-    assert set(bloque["filas"][0]) == {"puntaje", "texto", "fecha"}  # sin nombre ni teléfono
-    todos = nps_comentarios.anexo_por_puntaje(por_sistema, _ms(2026, 10, 1, 0), _ms(2026, 10, 31, 23), NOMBRES)
-    assert "555" not in " ".join(f["texto"] for f in todos[0]["bloques"][0]["filas"])
+    assert [f["puntaje"] for f in alto["bloques"][0]["filas"]] == [8, 10]  # el 8 va con los altos
+    assert alto["bloques"][0]["omitidos"] == 0  # el tope es por parte
+    assert set(bloque["filas"][0]) == {"puntaje", "categoria", "texto", "fecha"}  # sin nombre ni teléfono
+    assert "555" not in bloque["filas"][1]["texto"]
 
 
-def test_anexo_parte_sin_comentarios_queda_vacia():
+def test_voz_del_usuario_parte_sin_comentarios_queda_vacia():
     partes = nps_comentarios.anexo_por_puntaje({"paripe": {"respuestas": [_r(9.0, 5)]}}, 0, 10, NOMBRES)
-    assert [p["comentarios"] for p in partes] == [0, 0, 0]
-    assert all(p["bloques"] == [] for p in partes)
+    assert [p["comentarios"] for p in partes] == [0, 0]
+
+
+def test_grupo_de():
+    assert [nps_comentarios.grupo_de(p) for p in (0, 7, 8, 10, None)] == ["bajo", "bajo", "alto", "alto", None]
 
 
 def test_conteo_por_grupo():
     filas = nps_comentarios.con_comentario(POR_SISTEMA, NOMBRES)
-    assert nps_comentarios.conteo_por_grupo(filas) == {"detractor": 1, "pasivo": 0, "promotor": 1}
+    assert nps_comentarios.conteo_por_grupo(filas) == {"bajo": 1, "alto": 1}
 
 
 # ---------------------------------------------------------------------------
@@ -128,8 +129,8 @@ def cliente(monkeypatch):
 def test_pagina_abre_en_puntaje_bajo_con_pestanas_y_aviso_por_sistema(cliente):
     html = cliente.get("/nps-sistemas/comentarios").get_data(as_text=True)
     assert "Erick" in html and "Excelente" not in html  # abre en puntaje bajo
-    assert "Puntaje bajo (0–6)" in html and "Puntaje alto (9–10)" in html
-    html_alto = cliente.get("/nps-sistemas/comentarios?tipo=promotor").get_data(as_text=True)
+    assert "Puntaje bajo (0–7)" in html and "Puntaje alto (8–10)" in html
+    html_alto = cliente.get("/nps-sistemas/comentarios?tipo=alto").get_data(as_text=True)
     assert "Excelente" in html_alto and "Erick" not in html_alto
     assert "2 de 3" in html  # Compinche: 2 comentarios de 3 respuestas
     assert "no se pudo consultar" in html
@@ -139,14 +140,14 @@ def test_pagina_abre_en_puntaje_bajo_con_pestanas_y_aviso_por_sistema(cliente):
 def test_busqueda_y_tipo_invalido(cliente):
     html = cliente.get("/nps-sistemas/comentarios?q=COBRO").get_data(as_text=True)
     assert "Erick" in html
-    html = cliente.get("/nps-sistemas/comentarios?q=excelente&tipo=promotor").get_data(as_text=True)
+    html = cliente.get("/nps-sistemas/comentarios?q=excelente&tipo=alto").get_data(as_text=True)
     assert "Excelente" in html
     html = cliente.get("/nps-sistemas/comentarios?tipo=todos").get_data(as_text=True)
     assert "Erick" in html and "Excelente" not in html  # un tipo inválido vuelve a puntaje bajo
 
 
 def test_csv_escapa_comas_comillas_y_saltos(cliente):
-    r = cliente.get("/nps-sistemas/comentarios.csv?tipo=detractor")
+    r = cliente.get("/nps-sistemas/comentarios.csv?tipo=bajo")
     assert r.mimetype == "text/csv"
     filas = list(csv.reader(io.StringIO(r.get_data(as_text=True).lstrip("\ufeff"))))
     assert filas[0][0] == "Sistema"
@@ -174,9 +175,10 @@ def test_informe_guarda_y_muestra_anexo_sin_datos_personales(monkeypatch):
     informe = store.listar_informes()[0]
     assert informe["datos"]["anexo_por_puntaje"][0]["comentarios"] == 1
     html = client.get(r.headers["Location"]).get_data(as_text=True)
-    assert "Anexo A · Comentarios de puntaje bajo (0–6)" in html
-    assert "Anexo C · Comentarios de puntaje alto (9–10)" in html
+    assert "Voz del usuario · Puntaje bajo (0–7)" in html
+    assert "Voz del usuario · Puntaje alto (8–10)" in html
     assert "No hubo comentarios de puntaje alto" in html
+    assert "Anexo" not in html
     assert "me cobraron doble" in html
     assert "555" not in html and "Erick" not in html and "+13170000000" not in html
 
@@ -194,7 +196,7 @@ def test_informe_con_anexo_del_formato_anterior_se_sigue_viendo(monkeypatch):
                                      "modelo": "m", "criterio_version": None, "created_at": ""})
     monkeypatch.setattr(nps_sistemas, "obtener_store_informes", lambda: store)
     html = app_module.app.test_client().get(f"/nps-sistemas/informes/{informe['id']}").get_data(as_text=True)
-    assert "Anexo · Comentarios del periodo" in html and "comentario viejo" in html
+    assert "Voz del usuario · Comentarios del periodo" in html and "comentario viejo" in html
 
 
 def test_informe_viejo_sin_anexo_se_muestra(monkeypatch):
@@ -208,4 +210,4 @@ def test_informe_viejo_sin_anexo_se_muestra(monkeypatch):
     monkeypatch.setattr(nps_sistemas, "obtener_store_informes", lambda: store)
     r = app_module.app.test_client().get(f"/nps-sistemas/informes/{informe['id']}")
     assert r.status_code == 200
-    assert "Anexo" not in r.get_data(as_text=True)
+    assert "Voz del usuario" not in r.get_data(as_text=True)

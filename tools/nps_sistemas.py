@@ -486,7 +486,7 @@ def _comentarios_filtrados(filtros):
     filas = nps_comentarios.con_comentario(por_sistema, multiadmin_nps.NOMBRES)
     semana = filtros["semana"] if filtros["semana"] in lunes else None
     con_filtros = nps_comentarios.filtrar(filas, filtros["sistema"], semana, "todos", filtros["q"])
-    filtradas = [f for f in con_filtros if f["categoria"] == filtros["tipo"]]
+    filtradas = [f for f in con_filtros if f["grupo"] == filtros["tipo"]]
     return lunes, por_sistema, filtradas, nps_comentarios.conteo_por_grupo(con_filtros)
 
 
@@ -540,7 +540,7 @@ def comentarios_csv():
         puntaje = "" if f["puntaje"] is None else int(f["puntaje"])
         escritor.writerow([f["sistema_nombre"], puntaje, nps_comentarios.CATEGORIAS.get(f["categoria"], ""),
                            f["comentario"], f["nombre"], f["telefono"], f["fecha"]])
-    sufijo = {"detractor": "puntaje-bajo", "pasivo": "puntaje-medio", "promotor": "puntaje-alto"}[filtros["tipo"]]
+    sufijo = {"bajo": "puntaje-bajo", "alto": "puntaje-alto"}[filtros["tipo"]]
     nombre = f"comentarios-nps-{sufijo}-{nps_calculo.hoy().isoformat()}.csv"
     return Response(
         "\ufeff" + salida.getvalue(),

@@ -1,4 +1,4 @@
-"""Comentarios de NPS: lista filtrable por sistema y anexo anonimizado del informe ejecutivo."""
+"""Comentarios de NPS: lista filtrable por sistema y sección «Voz del usuario» del informe ejecutivo."""
 
 import unicodedata
 from datetime import datetime
@@ -9,13 +9,14 @@ from utils.auditoria_chats_transcripcion import anonimizar
 TAMANO_PAGINA = 50
 TOPE_ANEXO = 150
 CATEGORIAS = {"detractor": "Detractor", "pasivo": "Pasivo", "promotor": "Promotor"}
-# Pestañas de la página y partes del anexo: siempre separadas por puntaje.
+# Pestañas de la página y partes de «Voz del usuario» en el informe. Es solo una forma de leer los
+# comentarios: no cambia el cálculo del NPS (detractor 0–6, pasivo 7–8, promotor 9–10).
 GRUPOS_PUNTAJE = {
-    "detractor": "Puntaje bajo (0–6)",
-    "pasivo": "Puntaje medio (7–8)",
-    "promotor": "Puntaje alto (9–10)",
+    "bajo": "Puntaje bajo (0–7)",
+    "alto": "Puntaje alto (8–10)",
 }
-TIPO_DEFECTO = "detractor"
+PUNTAJE_ALTO_DESDE = 8
+TIPO_DEFECTO = "bajo"
 ORDEN_CATEGORIA = {"detractor": 0, "pasivo": 1, "promotor": 2}
 
 
@@ -23,6 +24,13 @@ def normalizar_texto(texto):
     """Minúsculas y sin acentos, para buscar «cobro» y encontrar «Cobró»."""
     descompuesto = unicodedata.normalize("NFKD", str(texto or ""))
     return "".join(c for c in descompuesto if not unicodedata.combining(c)).casefold()
+
+
+def grupo_de(puntaje):
+    """«bajo» (0–7) o «alto» (8–10); None si no hay puntaje."""
+    if puntaje is None:
+        return None
+    return "alto" if puntaje >= PUNTAJE_ALTO_DESDE else "bajo"
 
 
 def _comentario(respuesta):
@@ -47,6 +55,7 @@ def con_comentario(por_sistema, nombres):
                 "sistema_nombre": nombres.get(clave, clave),
                 "puntaje": r.get("puntaje"),
                 "categoria": nps_calculo.categoria(r.get("puntaje")) or "",
+                "grupo": grupo_de(r.get("puntaje")) or "",
                 "comentario": texto,
                 "nombre": r.get("nombre") or "",
                 "telefono": r.get("telefono") or "",
@@ -102,11 +111,11 @@ def paginar(filas, pagina, tamano=TAMANO_PAGINA):
 
 def conteo_por_grupo(filas):
     """Cuántos comentarios hay de cada grupo de puntaje (para el contador de cada pestaña)."""
-    return {grupo: sum(1 for f in filas if f["categoria"] == grupo) for grupo in GRUPOS_PUNTAJE}
+    return {grupo: sum(1 for f in filas if f["grupo"] == grupo) for grupo in GRUPOS_PUNTAJE}
 
 
 def anexo_por_puntaje(por_sistema, desde_ms, hasta_ms, nombres, tope=TOPE_ANEXO):
-    """Comentarios del periodo separados en puntaje bajo, medio y alto, y dentro de cada parte por sistema.
+    """Comentarios del periodo separados en puntaje bajo (0–7) y alto (8–10), y dentro de cada parte por sistema.
 
     Sin datos personales; se guarda con el informe. El tope aplica por sistema dentro de cada parte, así
     los comentarios de puntaje alto no le quitan espacio a los de puntaje bajo.
@@ -119,7 +128,7 @@ def anexo_por_puntaje(por_sistema, desde_ms, hasta_ms, nombres, tope=TOPE_ANEXO)
                 r for r in datos.get("respuestas") or []
                 if r.get("creado_ms") is not None and desde_ms <= r["creado_ms"] <= hasta_ms
             ]
-            del_grupo = [r for r in en_periodo if _comentario(r) and nps_calculo.categoria(r.get("puntaje")) == grupo]
+            del_grupo = [r for r in en_periodo if _comentario(r) and grupo_de(r.get("puntaje")) == grupo]
             if not del_grupo:
                 continue
             del_grupo.sort(key=lambda r: (r["puntaje"], -r["creado_ms"]))  # los más bajos primero
@@ -131,6 +140,7 @@ def anexo_por_puntaje(por_sistema, desde_ms, hasta_ms, nombres, tope=TOPE_ANEXO)
                 "filas": [
                     {
                         "puntaje": int(r["puntaje"]),
+                        "categoria": nps_calculo.categoria(r["puntaje"]),
                         "texto": anonimizar(_comentario(r)),
                         "fecha": datetime.fromtimestamp(r["creado_ms"] / 1000, nps_calculo.ZONA).strftime("%d/%m"),
                     }

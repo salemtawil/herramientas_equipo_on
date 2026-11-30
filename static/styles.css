@@ -6373,14 +6373,10 @@ a.nps-resumen-sistemas__item:hover,
   font-variant-numeric: tabular-nums;
 }
 
-.nps-pestanas__item--detractor.activo .nps-pestanas__cuenta {
+.nps-pestanas__item--bajo.activo .nps-pestanas__cuenta {
   color: var(--danger-text);
 }
 
-.nps-pestanas__item--pasivo.activo .nps-pestanas__cuenta {
-  color: var(--warning-text);
-}
-
-.nps-pestanas__item--promotor.activo .nps-pestanas__cuenta {
+.nps-pestanas__item--alto.activo .nps-pestanas__cuenta {
   color: var(--success-text);
 }
