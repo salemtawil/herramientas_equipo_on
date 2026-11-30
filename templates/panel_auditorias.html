@@ -22,35 +22,175 @@
     {% if error_store %}<div class="warning top-space">{{ error_store }}</div>{% endif %}
     {% for aviso in avisos %}<div class="warning top-space">{{ aviso }}</div>{% endfor %}
 
-    <div class="grid top-space pa-resumen">
-      <article class="metric">
-        <div class="label">Manual activo</div>
-        <div class="value pa-resumen__valor">{{ activa or respaldo or "Ninguno" }}</div>
-        <div class="small">{% if activa %}Lo usan los lotes nuevos de chats y CSAT.{% elif respaldo %}Versión de respaldo (variable de entorno).{% else %}Sube y activa un manual.{% endif %}</div>
+    {% set k = dashboard.kpis %}
+    {% set ultimo = dashboard.csat_ultimo %}
+    <div class="pa-kpis top-space">
+      <article class="pa-kpi">
+        <span class="pa-kpi__label">QA promedio</span>
+        <strong class="pa-kpi__valor">{{ k.qa_media if k.qa_media is not none else "—" }}</strong>
+        <span class="pa-kpi__nota">{{ k.chats }} chats auditados · últimas {{ semanas_dashboard }} semanas</span>
       </article>
-      <article class="metric">
-        <div class="label">Auditoría de chats</div>
-        {% if lote %}
-          <div class="value pa-resumen__valor">{{ estados_lote.get(lote.estado, lote.estado) }}</div>
-          <div class="small">Último lote: {{ lote.etiqueta }}{% if (lote.alcance_detalle or {}).manual_version %} · manual {{ lote.alcance_detalle.manual_version }}{% endif %}</div>
-        {% else %}
-          <div class="value pa-resumen__valor">Sin lotes</div>
-        {% endif %}
-        <a class="small" href="{{ url_for('auditoria_chats.index') }}">Abrir Auditoría de chats</a>
+      <article class="pa-kpi">
+        <span class="pa-kpi__label">Chats aprobados</span>
+        <strong class="pa-kpi__valor">{{ (k.pct_aprobados ~ "%") if k.pct_aprobados is not none else "—" }}</strong>
+        <span class="pa-kpi__nota">QA de 85 o más, sin fallas críticas</span>
       </article>
-      <article class="metric">
-        <div class="label">Auditoría CSAT</div>
-        {% if periodo %}
-          {% set resumen = periodo %}
-          <div class="value pa-resumen__valor">{{ resumen.negativos_excluidos or 0 }} / {{ resumen.negativos_total or 0 }} excluidos</div>
-          <div class="small">Período {{ periodo.fecha_inicio }} – {{ periodo.fecha_fin }} · {{ resumen.negativos_pendientes or 0 }} pendientes{% if resumen.manual_version %} · manual {{ resumen.manual_version }}{% endif %}</div>
-        {% else %}
-          <div class="value pa-resumen__valor">Sin períodos</div>
-        {% endif %}
-        <a class="small" href="{{ url_for('auditoria_csat.auditoria_csat') }}">Abrir Auditoría CSAT</a>
+      <article class="pa-kpi">
+        <span class="pa-kpi__label">CSAT ajustado</span>
+        <strong class="pa-kpi__valor">{{ (ultimo.csat_ajustado ~ "%") if ultimo and ultimo.csat_ajustado is not none else "—" }}</strong>
+        <span class="pa-kpi__nota">{% if ultimo %}Real {{ ultimo.csat_real }}% · período {{ ultimo.rango }}{% else %}Sin períodos guardados{% endif %}</span>
+      </article>
+      <article class="pa-kpi">
+        <span class="pa-kpi__label">Manual activo</span>
+        <strong class="pa-kpi__valor">{{ activa or respaldo or "—" }}</strong>
+        <span class="pa-kpi__nota">{% if activa %}Lo usan chats y CSAT{% elif respaldo %}Versión de respaldo{% else %}Sube y activa un manual{% endif %}</span>
       </article>
     </div>
+
+    <p class="small top-space pa-enlaces">
+      {% if lote %}Último lote de chats: {{ lote.etiqueta }} · {{ estados_lote.get(lote.estado, lote.estado) }}. {% endif %}
+      <a href="{{ url_for('auditoria_chats.index') }}">Auditoría de chats</a> ·
+      <a href="{{ url_for('auditoria_chats.historial') }}">Historial semanal</a> ·
+      <a href="{{ url_for('auditoria_csat.auditoria_csat') }}">Auditoría CSAT</a>
+    </p>
   </section>
+
+  {% macro grafico_lineas(g, titulo_id, unidad) %}
+    <div class="pa-svg-wrap">
+    <svg class="pa-svg" viewBox="0 0 {{ g.ancho }} {{ g.alto }}" role="img" aria-labelledby="{{ titulo_id }}" preserveAspectRatio="xMidYMid meet">
+      {% for m in g.marcas_y %}
+        <line class="pa-svg__grid{% if loop.first %} pa-svg__base{% endif %}" x1="{{ g.izq }}" x2="{{ g.der }}" y1="{{ m.y }}" y2="{{ m.y }}"></line>
+        <text class="pa-svg__eje" x="{{ g.izq - 8 }}" y="{{ m.y + 4 }}" text-anchor="end">{{ m.valor }}</text>
+      {% endfor %}
+      {% for m in g.marcas_x %}
+        <text class="pa-svg__eje" x="{{ m.x }}" y="{{ g.base + 20 }}" text-anchor="middle">{{ m.texto }}</text>
+      {% endfor %}
+      {% for linea in g.lineas %}
+        <path class="pa-svg__linea pa-serie--{{ linea.clave }}" d="{{ linea.trazo }}"></path>
+        {% for p in linea.puntos %}
+          <circle class="pa-svg__punto pa-serie--{{ linea.clave }}" cx="{{ p.x }}" cy="{{ p.y }}" r="4.5"></circle>
+          <circle class="pa-svg__hit" cx="{{ p.x }}" cy="{{ p.y }}" r="12" tabindex="0"
+                  data-tip="{{ linea.nombre }} · {{ p.etiqueta }}: {{ p.valor }}{{ unidad }}" aria-label="{{ linea.nombre }} {{ p.etiqueta }}: {{ p.valor }}{{ unidad }}"></circle>
+        {% endfor %}
+        {% if linea.ultimo %}
+          <text class="pa-svg__valor" x="{{ linea.ultimo.x }}" y="{{ linea.ultimo.y_texto }}" text-anchor="end">{{ linea.ultimo.valor }}{{ unidad }}</text>
+        {% endif %}
+      {% endfor %}
+    </svg>
+    </div>
+  {% endmacro %}
+
+  <section class="card" aria-labelledby="pa-chats-titulo">
+    <div class="page-section-title">
+      <div>
+        <h2 id="pa-chats-titulo">Calidad de chats</h2>
+        <p class="small">Chats auditados con la pauta QA-1.1 en las últimas {{ semanas_dashboard }} semanas. Si una persona revisó el chat, cuenta su QA.</p>
+      </div>
+    </div>
+
+    {% if k.chats %}
+      <div class="pa-graficos">
+        <article class="pa-grafico pa-grafico--ancho">
+          <h3 id="pa-g-qa">QA promedio por semana</h3>
+          <p class="small">Semana que empieza el lunes indicado.</p>
+          {{ grafico_lineas(dashboard.grafico_qa, "pa-g-qa", "") }}
+          <details class="pa-datos">
+            <summary class="small">Ver datos</summary>
+            <div class="table-wrap"><table>
+              <thead><tr><th>Semana</th><th>QA promedio</th><th>Chats</th></tr></thead>
+              <tbody>{% for s in dashboard.semanas %}<tr><td>{{ s.etiqueta }}</td><td>{{ s.valor }}</td><td>{{ s.chats }}</td></tr>{% endfor %}</tbody>
+            </table></div>
+          </details>
+        </article>
+
+        <article class="pa-grafico">
+          <h3>Resultado de los chats</h3>
+          <p class="small">{{ k.chats }} chats auditados.</p>
+          <div class="pa-apilada" role="img" aria-label="{% for e in k.estados %}{{ e.etiqueta }} {{ e.valor }}; {% endfor %}">
+            {% for e in k.estados if e.valor %}
+              <span class="pa-apilada__seg pa-estado--{{ e.clave }}" style="flex-grow: {{ e.valor }}" tabindex="0" data-tip="{{ e.etiqueta }}: {{ e.valor }} ({{ e.pct }}%)"></span>
+            {% endfor %}
+          </div>
+          <ul class="pa-leyenda pa-leyenda--lista">
+            {% for e in k.estados %}
+              <li><span class="pa-leyenda__marca pa-estado--{{ e.clave }}" aria-hidden="true"></span><span>{{ e.etiqueta|capitalize }}</span><strong>{{ e.valor }}</strong><span class="small">{{ e.pct }}%</span></li>
+            {% endfor %}
+          </ul>
+        </article>
+
+        <article class="pa-grafico">
+          <h3>QA promedio por agente</h3>
+          <p class="small">Los {{ dashboard.agentes|length }} con más puntaje. La línea marca el corte de aprobado (85).</p>
+          <div class="pa-barras">
+            {% for a in dashboard.agentes %}
+              <div class="pa-barra" tabindex="0" data-tip="{{ a.nombre }}: QA {{ a.valor }} en {{ a.chats }} chats">
+                <span class="pa-barra__nombre">{{ a.nombre }}</span>
+                <span class="pa-barra__pista"><span class="pa-barra__relleno" style="width: {{ a.pct }}%"></span><span class="pa-barra__corte" aria-hidden="true"></span></span>
+                <strong class="pa-barra__valor">{{ a.valor }}</strong>
+              </div>
+            {% endfor %}
+          </div>
+        </article>
+      </div>
+    {% else %}
+      <p class="small empty-state">Todavía no hay chats auditados en las últimas {{ semanas_dashboard }} semanas.</p>
+    {% endif %}
+  </section>
+
+  <section class="card" aria-labelledby="pa-csat-titulo">
+    <div class="page-section-title">
+      <div>
+        <h2 id="pa-csat-titulo">CSAT</h2>
+        <p class="small">Últimos {{ dashboard.csat|length }} períodos guardados de la Auditoría CSAT. El ajustado excluye los negativos que no fueron culpa del agente.</p>
+      </div>
+    </div>
+
+    {% if dashboard.csat %}
+      <div class="pa-graficos">
+        <article class="pa-grafico pa-grafico--ancho">
+          <h3 id="pa-g-csat">CSAT real y ajustado</h3>
+          <ul class="pa-leyenda">
+            <li><span class="pa-leyenda__marca pa-serie--real" aria-hidden="true"></span>CSAT real</li>
+            <li><span class="pa-leyenda__marca pa-serie--ajustado" aria-hidden="true"></span>CSAT ajustado</li>
+          </ul>
+          {{ grafico_lineas(dashboard.grafico_csat, "pa-g-csat", "%") }}
+          <details class="pa-datos">
+            <summary class="small">Ver datos</summary>
+            <div class="table-wrap"><table>
+              <thead><tr><th>Período</th><th>CSAT real</th><th>CSAT ajustado</th><th>Negativos</th><th>Excluidos</th><th>Pendientes</th></tr></thead>
+              <tbody>{% for p in dashboard.csat %}<tr><td>{{ p.rango }}</td><td>{{ p.csat_real }}%</td><td>{{ p.csat_ajustado }}%</td><td>{{ p.total }}</td><td>{{ p.excluidos }}</td><td>{{ p.pendientes }}</td></tr>{% endfor %}</tbody>
+            </table></div>
+          </details>
+        </article>
+
+        <article class="pa-grafico pa-grafico--ancho">
+          <h3>Negativos por decisión</h3>
+          <ul class="pa-leyenda">
+            <li><span class="pa-leyenda__marca pa-neg--cuentan" aria-hidden="true"></span>Cuentan para el agente</li>
+            <li><span class="pa-leyenda__marca pa-neg--excluidos" aria-hidden="true"></span>Excluidos (no fue culpa del agente)</li>
+            <li><span class="pa-leyenda__marca pa-neg--pendientes" aria-hidden="true"></span>Pendientes de revisar</li>
+          </ul>
+          <div class="pa-barras">
+            {% for p in dashboard.csat %}
+              <div class="pa-barra pa-barra--apilada">
+                <span class="pa-barra__nombre">{{ p.rango }}</span>
+                <span class="pa-barra__pista pa-barra__pista--libre">
+                  {% for s in p.segmentos %}
+                    <span class="pa-apilada__seg pa-neg--{{ s.clave }}" style="width: {{ s.ancho }}%" tabindex="0" data-tip="{{ p.rango }} · {{ s.etiqueta }}: {{ s.valor }}"></span>
+                  {% endfor %}
+                </span>
+                <strong class="pa-barra__valor">{{ p.total }}</strong>
+              </div>
+            {% endfor %}
+          </div>
+        </article>
+      </div>
+    {% else %}
+      <p class="small empty-state">Todavía no hay períodos de CSAT guardados. Se guardan al traer encuestas de Chatwoot fuera de Modo prueba.</p>
+    {% endif %}
+  </section>
+
+  <div class="pa-tooltip" role="tooltip" hidden></div>
 
   <section class="card" aria-labelledby="pa-manual-titulo">
     <div class="page-section-title">
@@ -143,4 +283,8 @@
     </div>
   </section>
 </div>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='panel_auditorias.js', v=asset_version('panel_auditorias.js')) }}" defer></script>
 {% endblock %}

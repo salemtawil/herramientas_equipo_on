@@ -22,7 +22,7 @@ SECCIONES = [{"codigo": "1.1.1", "titulo": "Atención por chat", "texto": "Salud
 def store(monkeypatch):
     store = MemoriaAuditoriaStore()
     monkeypatch.setattr(panel, "obtener_store", lambda: store)
-    monkeypatch.setattr(panel, "_ultimo_periodo_csat", lambda: (None, ""))
+    monkeypatch.setattr(panel, "_periodos_csat", lambda: ([], ""))
     app.config["TESTING"] = True
     return store
 
@@ -139,3 +139,58 @@ def test_csat_recibe_secciones_del_manual(monkeypatch):
     assert "Validar perfil." in csat.construir_payload_lote_auditoria_ia([], secciones)
 
     assert csat.secciones_manual_para_lote({"prueba": True}, [fila]) == ([], "")
+
+
+# --- Gráficos del dashboard ---------------------------------------------------
+
+from utils import panel_auditorias_graficos as graficos  # noqa: E402
+
+
+def _chat(n, qa, estado, fecha, agente="A"):
+    return {"id": str(n), "agente_id": agente, "agente_nombre": agente, "estado": "auditado", "ia_qa": qa,
+            "ia_estado": estado, "conversacion_fecha": fecha}
+
+
+def test_kpis_y_semanas_de_chats():
+    chats = [_chat(1, 90, "aprobado", "2026-11-17T15:00:00+00:00"),
+             _chat(2, 70, "necesita_mejorar", "2026-11-18T15:00:00+00:00", "B"),
+             _chat(3, 60, "no_aprobado", "2026-11-25T15:00:00+00:00"),
+             dict(_chat(4, 99, "aprobado", "2026-11-25T15:00:00+00:00"), estado="descartado")]
+    datos = graficos.construir_dashboard(chats, [], "America/Caracas")
+    assert datos["kpis"]["chats"] == 3 and datos["kpis"]["qa_media"] == 73.3
+    assert datos["kpis"]["pct_aprobados"] == 33.3
+    assert [s["valor"] for s in datos["semanas"]] == [80.0, 60.0]
+    assert [a["nombre"] for a in datos["agentes"]] == ["A", "B"]
+    linea = datos["grafico_qa"]["lineas"][0]
+    assert len(linea["puntos"]) == 2 and linea["trazo"].startswith("M")
+    assert datos["grafico_csat"] is None
+
+
+def test_periodos_csat_ordenados_y_segmentos():
+    periodos = [{"fecha_inicio": "2026-11-23", "fecha_fin": "2026-11-29", "csat_real": 88, "csat_ajustado": 92,
+                 "negativos_total": 10, "negativos_excluidos": 4, "negativos_pendientes": 1},
+                {"fecha_inicio": "2026-11-16", "fecha_fin": "2026-11-22", "csat_real": "85.5", "csat_ajustado": None,
+                 "negativos_total": 5, "negativos_excluidos": 0, "negativos_pendientes": 0}]
+    filas = graficos.periodos_csat(periodos)
+    assert [f["etiqueta"] for f in filas] == ["16/11", "23/11"]
+    assert filas[1]["cuentan"] == 5
+    assert [s["clave"] for s in filas[1]["segmentos"]] == ["cuentan", "excluidos", "pendientes"]
+    assert filas[1]["segmentos"][0]["ancho"] == 50.0
+    g = graficos.grafico_lineas([f["etiqueta"] for f in filas],
+                                [{"clave": "real", "nombre": "R", "valores": [f["csat_real"] for f in filas]},
+                                 {"clave": "aj", "nombre": "A", "valores": [f["csat_ajustado"] for f in filas]}])
+    assert [len(l["puntos"]) for l in g["lineas"]] == [2, 1]
+
+
+def test_etiquetas_finales_no_se_enciman():
+    g = graficos.grafico_lineas(["a", "b"], [{"clave": "x", "nombre": "X", "valores": [80, 90]},
+                                             {"clave": "y", "nombre": "Y", "valores": [80, 89.5]}])
+    a, b = (l["ultimo"]["y_texto"] for l in g["lineas"])
+    assert abs(a - b) >= 16
+
+
+def test_panel_dibuja_graficos(store, monkeypatch):
+    store.chats["1"] = _chat(1, 88, "aprobado", "2026-11-25T15:00:00+00:00")
+    monkeypatch.setattr(panel, "_chats_recientes", lambda s: list(s.chats.values()))
+    html = app.test_client().get("/auditorias/").get_data(as_text=True)
+    assert "QA promedio por semana" in html and "pa-svg__linea" in html and "panel_auditorias.js" in html

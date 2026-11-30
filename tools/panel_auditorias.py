@@ -7,6 +7,7 @@ los lotes nuevos de la Auditoría de chats y la Auditoría CSAT.
 import io
 import logging
 import re
+from datetime import datetime, timedelta, timezone
 
 from flask import Blueprint, flash, redirect, render_template, request, url_for
 
@@ -14,6 +15,8 @@ from utils import auditoria_criterios_equipo as equipo
 from utils.auditoria_chats_manual import codigos_faltantes, cortar_manual, leer_paginas_pdf, version_manual
 from utils.auditoria_chats_store import AuditoriaChatsConfigError, AuditoriaChatsError, obtener_store
 from utils.auditoria_csat_store import obtener_store_csat
+from utils.chatwoot_reportes import _timezone
+from utils.panel_auditorias_graficos import construir_dashboard
 from utils.errores import mensaje_error_publico
 
 logger = logging.getLogger(__name__)
@@ -23,6 +26,7 @@ panel_auditorias_bp = Blueprint("panel_auditorias", __name__)
 # Vercel corta los cuerpos de más de ~4,5 MB; más grande se carga con scripts/cargar_manual_auditoria.py.
 MAX_PDF_BYTES = 4 * 1024 * 1024
 RE_VERSION = re.compile(r"^[0-9A-Za-z][0-9A-Za-z._-]{0,19}$")
+SEMANAS_DASHBOARD = 8
 
 ESTADOS_LOTE = {
     "muestreando": "Eligiendo chats",
@@ -69,20 +73,24 @@ def _ultimo_lote(store):
     return lotes[0] if lotes else None
 
 
-def _ultimo_periodo_csat():
+def _periodos_csat():
     try:
-        periodos = obtener_store_csat().listar_periodos(limite=1)
+        return obtener_store_csat().listar_periodos(limite=SEMANAS_DASHBOARD), ""
     except Exception as exc:
         logger.warning("Panel de auditorías sin datos de CSAT: %s", exc)
-        return None, mensaje_error_publico(exc, "No se pudo leer la Auditoría CSAT")
-    return (periodos[0] if periodos else None), ""
+        return [], mensaje_error_publico(exc, "No se pudo leer la Auditoría CSAT")
+
+
+def _chats_recientes(store):
+    desde = (datetime.now(timezone.utc) - timedelta(weeks=SEMANAS_DASHBOARD)).isoformat()
+    return store.chats_para_historial(desde)
 
 
 @panel_auditorias_bp.route("/auditorias/", methods=["GET"])
 def index():
     store, error_store = _store_o_error()
     avisos = []
-    versiones, activa, respaldo, lote = [], None, None, None
+    versiones, activa, respaldo, lote, chats = [], None, None, None, []
     if store:
         try:
             versiones, activa, respaldo = _datos_manual(store)
@@ -95,9 +103,14 @@ def index():
             lote = _ultimo_lote(store)
         except AuditoriaChatsError as exc:
             avisos.append(mensaje_error_publico(exc, "No se pudo leer la Auditoría de chats"))
-    periodo, error_csat = _ultimo_periodo_csat()
+        try:
+            chats = _chats_recientes(store)
+        except AuditoriaChatsError as exc:
+            avisos.append(mensaje_error_publico(exc, "No se pudieron leer los chats auditados"))
+    periodos, error_csat = _periodos_csat()
     if error_csat:
         avisos.append(error_csat)
+    dashboard = construir_dashboard(chats, periodos, _timezone())
 
     return render_template(
         "panel_auditorias.html",
@@ -108,7 +121,8 @@ def index():
         respaldo=respaldo,
         lote=lote,
         estados_lote=ESTADOS_LOTE,
-        periodo=periodo,
+        dashboard=dashboard,
+        semanas_dashboard=SEMANAS_DASHBOARD,
         tiempos=equipo.TIEMPOS,
         reglas=equipo.REGLAS,
         referenciados=equipo.codigos_referenciados(),
