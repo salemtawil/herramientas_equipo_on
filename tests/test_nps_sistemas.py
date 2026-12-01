@@ -34,6 +34,14 @@ def test_resumen_ignora_respuestas_sin_puntaje():
     assert r["nps"] == 25
 
 
+def test_resumen_nps_con_dos_decimales_como_mixpanel():
+    # 5 promotores, 1 pasivo, 1 detractor: (5 - 1) / 7 = 57.142857...
+    respuestas = [{"puntaje": 10}] * 5 + [{"puntaje": 8}, {"puntaje": 2}]
+    r = nps_calculo.resumen(respuestas)
+    assert r["nps_decimal"] == 57.14 and r["nps"] == 57
+    assert nps_calculo.resumen([])["nps_decimal"] is None
+
+
 def test_resumen_vacio_no_tiene_nps():
     assert nps_calculo.resumen([])["nps"] is None
 
@@ -206,6 +214,7 @@ def test_vista_muestra_nps_error_por_sistema_y_detractor_pendiente(cliente):
     client, _ = cliente
     html = client.get("/nps-sistemas/").get_data(as_text=True)
     assert "NPS por sistema" in html
+    assert ">0.00<" in html  # NPS general con 2 decimales (1 promotor y 1 detractor)
     assert "No se pudo consultar: Multiadmin respondió 500" in html
     assert "Erick" in html and "tardó" in html
     assert "Promotor" not in html  # solo detractores en la lista

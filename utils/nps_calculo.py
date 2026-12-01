@@ -28,8 +28,11 @@ def resumen(respuestas):
         if cat:
             conteo[cat] += 1
     con_puntaje = sum(conteo.values())
-    nps = round((conteo["promotor"] - conteo["detractor"]) / con_puntaje * 100) if con_puntaje else None
+    exacto = (conteo["promotor"] - conteo["detractor"]) / con_puntaje * 100 if con_puntaje else None
+    nps = round(exacto) if exacto is not None else None
     return {
+        # Con 2 decimales, como lo muestra Mixpanel (p. ej. 71.43); `nps` queda entero para tablas y gráficos.
+        "nps_decimal": round(exacto, 2) if exacto is not None else None,
         "respuestas": len(respuestas),
         "con_puntaje": con_puntaje,
         "promotores": conteo["promotor"],

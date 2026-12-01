@@ -33,7 +33,7 @@
 <section class="seccion">
   <h2>Resumen ejecutivo</h2>
   <div class="kpis">
-    <div class="kpi"><span class="kpi__valor">{{ nps(total.actual.nps) }}</span><span class="kpi__etiqueta">NPS general · {{ variacion(total.variacion)|safe }} vs. periodo anterior</span></div>
+    <div class="kpi"><span class="kpi__valor">{% if total.actual.nps_decimal is defined and total.actual.nps_decimal is not none %}{{ "%.2f"|format(total.actual.nps_decimal) }}{% else %}{{ nps(total.actual.nps) }}{% endif %}</span><span class="kpi__etiqueta">NPS general · {{ variacion(total.variacion)|safe }} vs. periodo anterior</span></div>
     <div class="kpi"><span class="kpi__valor">{{ total.actual.con_puntaje }}</span><span class="kpi__etiqueta">Respuestas ({{ total.anterior.con_puntaje }} en el periodo anterior)</span></div>
     <div class="kpi"><span class="kpi__valor">{{ total.actual.detractores }}</span><span class="kpi__etiqueta">Detractores ({{ total.anterior.detractores }} en el periodo anterior)</span></div>
   </div>

@@ -42,7 +42,7 @@
     <div class="pa-kpis top-space">
       <article class="pa-kpi">
         <span class="pa-kpi__label">NPS general</span>
-        <strong class="pa-kpi__valor">{{ ("%+d"|format(total.nps) if total.nps else "0") if total.nps is not none else "—" }}</strong>
+        <strong class="pa-kpi__valor">{{ "%.2f"|format(total.nps_decimal) if total.nps_decimal is not none else "—" }}</strong>
         <span class="pa-kpi__nota">{{ etiqueta_sistemas }} · {{ etiqueta_periodo }}</span>
       </article>
       <article class="pa-kpi">
