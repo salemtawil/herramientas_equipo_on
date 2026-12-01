@@ -7,8 +7,11 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='auditoria_informe.css', v=asset_version('auditoria_informe.css')) }}">
 </head>
 <body class="informe">
-{% macro nps(valor) %}{% if valor is none %}—{% elif valor > 0 %}+{{ valor }}{% else %}{{ valor }}{% endif %}{% endmacro %}
-{% macro variacion(valor) %}{% if valor is none %}<span class="nota">—</span>{% elif valor > 0 %}<span class="nps-var nps-var--sube">▲ {{ valor }}</span>{% elif valor < 0 %}<span class="nps-var nps-var--baja">▼ {{ -valor }}</span>{% else %}<span class="nps-var">= 0</span>{% endif %}{% endmacro %}
+{# Los informes nuevos guardan el NPS con 2 decimales; los anteriores, en enteros (se muestran tal cual). #}
+{% macro num(valor) %}{% if valor is float %}{{ "%.2f"|format(valor) }}{% else %}{{ valor }}{% endif %}{% endmacro %}
+{% macro nps(valor) %}{% if valor is none %}—{% else %}{{ num(valor) }}{% endif %}{% endmacro %}
+{% macro nps_de(r) %}{{ nps(r.nps_decimal if r.nps_decimal is defined else r.nps) }}{% endmacro %}
+{% macro variacion(valor) %}{% if valor is none %}<span class="nota">—</span>{% elif valor > 0 %}<span class="nps-var nps-var--sube">▲ {{ num(valor) }}</span>{% elif valor < 0 %}<span class="nps-var nps-var--baja">▼ {{ num(-valor) }}</span>{% else %}<span class="nps-var">= 0</span>{% endif %}{% endmacro %}
 {% set total = datos.total %}
 
 <nav class="informe-barra" aria-label="Acciones del informe">
@@ -33,7 +36,7 @@
 <section class="seccion">
   <h2>Resumen ejecutivo</h2>
   <div class="kpis">
-    <div class="kpi"><span class="kpi__valor">{% if total.actual.nps_decimal is defined and total.actual.nps_decimal is not none %}{{ "%.2f"|format(total.actual.nps_decimal) }}{% else %}{{ nps(total.actual.nps) }}{% endif %}</span><span class="kpi__etiqueta">NPS general · {{ variacion(total.variacion)|safe }} vs. periodo anterior</span></div>
+    <div class="kpi"><span class="kpi__valor">{{ nps_de(total.actual) }}</span><span class="kpi__etiqueta">NPS general · {{ variacion(total.variacion)|safe }} vs. periodo anterior</span></div>
     <div class="kpi"><span class="kpi__valor">{{ total.actual.con_puntaje }}</span><span class="kpi__etiqueta">Respuestas ({{ total.anterior.con_puntaje }} en el periodo anterior)</span></div>
     <div class="kpi"><span class="kpi__valor">{{ total.actual.detractores }}</span><span class="kpi__etiqueta">Detractores ({{ total.anterior.detractores }} en el periodo anterior)</span></div>
   </div>
@@ -58,8 +61,8 @@
           {% if s.error %}
             <td colspan="7" class="nota">Sin datos: {{ s.error }}</td>
           {% else %}
-            <td class="nps-num"><strong>{{ nps(s.actual.nps) }}</strong>{% if s.actual.con_puntaje and s.actual.con_puntaje < minimo_confiable %}<span class="nota"> *</span>{% endif %}</td>
-            <td class="nps-num">{{ nps(s.anterior.nps) }}</td>
+            <td class="nps-num"><strong>{{ nps_de(s.actual) }}</strong>{% if s.actual.con_puntaje and s.actual.con_puntaje < minimo_confiable %}<span class="nota"> *</span>{% endif %}</td>
+            <td class="nps-num">{{ nps_de(s.anterior) }}</td>
             <td class="nps-num">{{ variacion(s.variacion)|safe }}</td>
             <td class="nps-num">{{ s.actual.con_puntaje }}</td>
             <td class="nps-num">{{ s.actual.detractores }}</td>
@@ -86,7 +89,7 @@
     {% endfor %}
     {% for linea in grafico.lineas %}
       <path d="{{ linea.trazo }}" fill="none" stroke="{{ linea.color }}" stroke-width="2.5"></path>
-      {% for p in linea.puntos %}<circle cx="{{ p.x }}" cy="{{ p.y }}" r="3.5" fill="{{ linea.color }}"><title>{{ linea.nombre }} · {{ p.etiqueta }}: {{ p.valor }}</title></circle>{% endfor %}
+      {% for p in linea.puntos %}<circle cx="{{ p.x }}" cy="{{ p.y }}" r="3.5" fill="{{ linea.color }}"><title>{{ linea.nombre }} · {{ p.etiqueta }}: {{ num(p.valor) }}</title></circle>{% endfor %}
     {% endfor %}
   </svg>
   <ul class="nps-leyenda">

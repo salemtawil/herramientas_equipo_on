@@ -6424,3 +6424,57 @@ a.nps-resumen-sistemas__item:hover,
 .nps-generar__sistemas {
   flex: 1 1 100%;
 }
+
+/* Gráfico de NPS por semana */
+.nps-grafico {
+  margin: 0;
+  min-width: 0;
+}
+
+.nps-grafico__svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 340px;
+}
+
+.nps-grafico__grid {
+  stroke: var(--border);
+  stroke-width: 1;
+}
+
+.nps-grafico__cero {
+  stroke: var(--muted);
+  stroke-dasharray: 4 3;
+}
+
+.nps-grafico__eje {
+  fill: var(--muted);
+  font-size: 12px;
+}
+
+.nps-grafico__total {
+  color: var(--title);
+}
+
+.nps-grafico__leyenda {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1, 4px) var(--space-3);
+  margin: var(--space-2) 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.85rem;
+}
+
+.nps-grafico__marca {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 6px;
+  border-radius: 50%;
+}
+
+.nps-grafico__marca.nps-grafico__total {
+  background: var(--title) !important;
+}

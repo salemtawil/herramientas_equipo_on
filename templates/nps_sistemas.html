@@ -4,12 +4,12 @@
 {% block page_name %}NPS por sistema{% endblock %}
 
 {% macro celda_nps(r, parcial=false) %}
-  {% if r.nps is none %}
+  {% if r.nps_decimal is none %}
     <span class="nps-celda nps-celda--vacia">—</span>
   {% else %}
     <span class="nps-celda{% if not r.confiable %} nps-celda--poca{% endif %}"
           title="{{ r.promotores }} promotores · {{ r.pasivos }} pasivos · {{ r.detractores }} detractores{% if not r.confiable %} · menos de {{ minimo_confiable }} respuestas, poco confiable{% endif %}{% if parcial %} · semana parcial{% endif %}">
-      <strong class="nps-valor nps-valor--{{ 'pos' if r.nps > 0 else ('neg' if r.nps < 0 else 'cero') }}">{{ "%+d"|format(r.nps) if r.nps else "0" }}</strong>
+      <strong class="nps-valor nps-valor--{{ 'pos' if r.nps_decimal > 0 else ('neg' if r.nps_decimal < 0 else 'cero') }}">{{ "%.2f"|format(r.nps_decimal) }}</strong>
       <span class="small">{{ r.con_puntaje }} resp.</span>
     </span>
   {% endif %}
@@ -98,6 +98,30 @@
         </tfoot>
       </table>
     </div>
+
+    {% if grafico %}
+      <figure class="nps-grafico top-space">
+        <figcaption class="small">NPS por semana de cada sistema (−100 a 100). Se omiten los puntos con menos de {{ minimo_confiable }} respuestas.</figcaption>
+        <svg class="nps-grafico__svg" viewBox="0 0 {{ grafico.ancho }} {{ grafico.alto }}" role="img" aria-label="Gráfico del NPS por semana de cada sistema" preserveAspectRatio="xMidYMid meet">
+          {% for m in grafico.marcas_y %}
+            <line x1="{{ grafico.izq }}" x2="{{ grafico.der }}" y1="{{ m.y }}" y2="{{ m.y }}" class="nps-grafico__grid{% if m.valor == 0 %} nps-grafico__cero{% endif %}"></line>
+            <text x="{{ grafico.izq - 8 }}" y="{{ m.y + 4 }}" text-anchor="end" class="nps-grafico__eje">{{ m.valor }}</text>
+          {% endfor %}
+          {% for m in grafico.marcas_x %}
+            <text x="{{ m.x }}" y="{{ grafico.base + 20 }}" text-anchor="middle" class="nps-grafico__eje">{{ m.texto }}</text>
+          {% endfor %}
+          {% for linea in grafico.lineas %}
+            <path d="{{ linea.trazo }}" fill="none" stroke="{{ linea.color }}" stroke-width="{{ 3 if linea.total else 2.5 }}"{% if linea.total %} stroke-dasharray="6 4" class="nps-grafico__total"{% endif %}></path>
+            {% for p in linea.puntos %}
+              <circle cx="{{ p.x }}" cy="{{ p.y }}" r="4" fill="{{ linea.color }}"{% if linea.total %} class="nps-grafico__total"{% endif %}><title>{{ linea.nombre }} · semana del {{ p.etiqueta }}: {{ "%.2f"|format(p.valor) }}</title></circle>
+            {% endfor %}
+          {% endfor %}
+        </svg>
+        <ul class="nps-grafico__leyenda">
+          {% for linea in grafico.lineas %}<li><span class="nps-grafico__marca{% if linea.total %} nps-grafico__total{% endif %}" style="background: {{ linea.color }}"></span>{{ linea.nombre }}</li>{% endfor %}
+        </ul>
+      </figure>
+    {% endif %}
   </section>
 
   <section class="card" id="detractores" aria-labelledby="nps-det-titulo">

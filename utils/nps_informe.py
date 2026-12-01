@@ -140,9 +140,9 @@ def _en_rango(respuestas, desde_ms, hasta_ms):
 
 
 def _variacion(actual, anterior):
-    if actual["nps"] is None or anterior["nps"] is None:
+    if actual["nps_decimal"] is None or anterior["nps_decimal"] is None:
         return None
-    return actual["nps"] - anterior["nps"]
+    return round(actual["nps_decimal"] - anterior["nps_decimal"], 2)
 
 
 def _bloque(respuestas, tipo, inicio, serie, fin=None):
@@ -153,7 +153,7 @@ def _bloque(respuestas, tipo, inicio, serie, fin=None):
         "actual": actual,
         "anterior": anterior,
         "variacion": _variacion(actual, anterior),
-        "tendencia": [r["nps"] for r in resumenes],
+        "tendencia": [r["nps_decimal"] for r in resumenes],
         "tendencia_respuestas": [r["con_puntaje"] for r in resumenes],
     }
 
@@ -205,7 +205,8 @@ def seleccionar_comentarios(por_sistema, desde_ms, hasta_ms, nombres):
 def _numeros_para_ia(datos):
     def bloque(b):
         return {
-            "nps_actual": b["actual"]["nps"], "nps_anterior": b["anterior"]["nps"], "variacion": b["variacion"],
+            "nps_actual": b["actual"]["nps_decimal"], "nps_anterior": b["anterior"]["nps_decimal"],
+            "variacion": b["variacion"],
             "respuestas": b["actual"]["con_puntaje"], "promotores": b["actual"]["promotores"],
             "pasivos": b["actual"]["pasivos"], "detractores": b["actual"]["detractores"],
             "detractores_anterior": b["anterior"]["detractores"], "tendencia_nps": b["tendencia"],

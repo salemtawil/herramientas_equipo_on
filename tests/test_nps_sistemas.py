@@ -377,3 +377,33 @@ def test_comentarios_clic_en_sistema_deja_solo_ese(cliente):
     client, _ = cliente
     html = client.get("/nps-sistemas/comentarios").get_data(as_text=True)
     assert "sistemas=compinche" in html
+
+
+def test_tabla_por_semana_con_decimales_y_grafico():
+    from datetime import timedelta
+
+    lunes = [date(2026, 11, 23)]
+    ms = _ms(2026, 11, 24)
+    respuestas = [{"puntaje": 10, "creado_ms": ms}] * 5 + [{"puntaje": 8, "creado_ms": ms}, {"puntaje": 2, "creado_ms": ms}]
+    tabla = nps_calculo.tabla({"compinche": {"respuestas": respuestas, "error": ""},
+                               "paripe": {"respuestas": [{"puntaje": 10, "creado_ms": ms}], "error": ""}},
+                              lunes, {"compinche": "Compinche", "paripe": "Paripe"})
+    assert tabla["filas"][0]["celdas"][0]["nps_decimal"] == 57.14
+    grafico = nps_sistemas._grafico_semanas(tabla, ["23 nov"])
+    nombres = [l["nombre"] for l in grafico["lineas"]]
+    assert nombres == ["Compinche", "Total"]  # Paripe (1 respuesta) no es confiable y se omite
+    assert grafico["lineas"][0]["puntos"][0]["valor"] == 57.14
+
+
+def test_vista_muestra_grafico_y_nps_con_decimales(cliente, monkeypatch):
+    client, _ = cliente
+    ms = int(datetime.now(NY).timestamp() * 1000) - 3600_000
+    todos = {c: {"respuestas": [], "error": ""} for c, _ in multiadmin_nps.SISTEMAS}
+    todos["compinche"]["respuestas"] = [
+        {"id": str(i), "telefono": "", "nombre": "", "puntaje": 10.0 if i < 5 else 2.0, "comentario": "", "creado_ms": ms}
+        for i in range(7)
+    ]
+    monkeypatch.setattr(multiadmin_nps, "listar_todos", lambda d, h, claves=None: todos)
+    html = client.get("/nps-sistemas/").get_data(as_text=True)
+    assert "42.86" in html  # (5 - 2) / 7
+    assert "nps-grafico__svg" in html

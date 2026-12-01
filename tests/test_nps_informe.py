@@ -387,3 +387,19 @@ def test_periodo_personalizado_anterior_y_tendencia():
         (date(2026, 11, 16), date(2026, 11, 20)),
     ]
     assert nps_informe.etiqueta("personalizado", inicio, fin) == "3 nov – 20 nov 2026"
+
+
+def test_informe_muestra_nps_y_variacion_con_decimales(app_informe):
+    client, store, _ = app_informe
+    periodo, _ = _todos()
+    r = client.post("/nps-sistemas/informes", data=_form(periodo))
+    datos = store.listar_informes()[0]["datos"]
+    assert isinstance(datos["total"]["tendencia"][-1], float)
+    html = client.get(r.headers["Location"]).get_data(as_text=True)
+    assert "0.00" in html  # 1 promotor y 1 detractor
+
+
+def test_variacion_con_decimales():
+    a = {"nps_decimal": 71.43}
+    b = {"nps_decimal": 75.72}
+    assert nps_informe._variacion(a, b) == -4.29

@@ -23,9 +23,10 @@ COOKIE_POR = "nps_por"
 DIAS_COOKIE_POR = 180
 
 MAX_CRITERIO = 8000
+# Tonos medios: se leen tanto sobre el fondo oscuro de la consola como en el PDF blanco del informe.
 COLORES_SISTEMAS = {
-    "compinche": "#0f5fa8", "paripe": "#d9480f", "ready4drive": "#2b8a3e", "veho": "#862e9c",
-    "shipt": "#c2255c", "zifty": "#5c7cfa", "chispita": "#0c8599", "thunder": "#495057",
+    "compinche": "#3b8fe0", "paripe": "#f0803c", "ready4drive": "#3fb950", "veho": "#c06ee0",
+    "shipt": "#e8508a", "zifty": "#7b8ff5", "chispita": "#1fb5c9", "thunder": "#9aa5b1",
 }
 
 # Modo prueba: seguimiento, criterios e informes viven solo en la memoria del proceso; nunca tocan Supabase.
@@ -84,6 +85,29 @@ def _params_vista(filtros, **cambios):
 
 def _url_vista(filtros, ancla=""):
     return url_for("nps_sistemas.index", **_params_vista(filtros)) + (f"#{ancla}" if ancla else "")
+
+
+def _grafico_semanas(tabla, etiquetas):
+    """Gráfico de la tabla «NPS por semana»: una línea por sistema y la del total.
+
+    Omite los puntos con menos respuestas que el mínimo confiable, que saltan demasiado.
+    """
+    def valores(celdas):
+        return [c["nps_decimal"] if c["confiable"] else None for c in celdas]
+
+    series = [
+        {"clave": f["clave"], "nombre": f["nombre"], "valores": valores(f["celdas"]),
+         "color": COLORES_SISTEMAS.get(f["clave"], "#495057")}
+        for f in tabla["filas"] if not f["error"]
+    ]
+    series = [s for s in series if any(v is not None for v in s["valores"])]
+    con_respuestas = sum(1 for f in tabla["filas"] if not f["error"] and f["rango"]["con_puntaje"])
+    if con_respuestas > 1:  # con un solo sistema, el total sería la misma línea
+        series.append({"clave": "total", "nombre": "Total", "valores": valores(tabla["total"]["celdas"]),
+                       "color": "currentColor", "total": True})
+    if not series:
+        return None
+    return grafico_lineas(etiquetas, series, y_min=-100, y_max=100)
 
 
 def _contexto_periodo(filtros):
@@ -155,6 +179,7 @@ def index():
         *nps_periodo.rango_ms(filtros["desde"], filtros["hasta"]), claves=filtros["sistemas"]
     )
     tabla = nps_calculo.tabla(por_sistema, lunes, multiadmin_nps.NOMBRES)
+    grafico = _grafico_semanas(tabla, [nps_calculo.etiqueta_semana(l) for l in lunes])
 
     detractores, conteo_estados, avisos, error_store = _detractores_con_seguimiento(por_sistema, lunes, filtros)
 
@@ -177,6 +202,7 @@ def index():
         filtros=filtros,
         lunes=lunes,
         semanas_etiquetas=[nps_calculo.etiqueta_semana(l) for l in lunes],
+        grafico=grafico,
         semana_parcial=[nps_periodo.es_semana_parcial(l, filtros["desde"], filtros["hasta"]) for l in lunes],
         params_vista=_params_vista,
         **_contexto_periodo(filtros),
