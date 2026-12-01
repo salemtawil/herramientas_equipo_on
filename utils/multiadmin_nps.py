@@ -110,8 +110,9 @@ def listar_nps(clave, desde_ms, hasta_ms, sesion=None):
     return respuestas
 
 
-def listar_todos(desde_ms, hasta_ms):
-    """NPS de los 8 sistemas en paralelo; el error de uno no afecta a los demás."""
+def listar_todos(desde_ms, hasta_ms, claves=None):
+    """NPS de los sistemas pedidos (por defecto, los 8) en paralelo; el error de uno no afecta a los demás."""
+    claves = [c for c, _ in SISTEMAS if claves is None or c in claves]
 
     def uno(clave):
         try:
@@ -119,5 +120,7 @@ def listar_todos(desde_ms, hasta_ms):
         except MultiadminNpsError as exc:
             return clave, {"respuestas": [], "error": str(exc)}
 
-    with ThreadPoolExecutor(max_workers=len(SISTEMAS)) as pool:
-        return dict(pool.map(uno, [c for c, _ in SISTEMAS]))
+    if not claves:
+        return {}
+    with ThreadPoolExecutor(max_workers=len(claves)) as pool:
+        return dict(pool.map(uno, claves))

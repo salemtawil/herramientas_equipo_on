@@ -16,7 +16,7 @@ create unique index if not exists nps_ai_criteria_un_activo_idx
 
 create table if not exists public.nps_ai_reports (
   id uuid primary key default gen_random_uuid(),
-  tipo text not null check (tipo in ('semanal', 'mensual')),
+  tipo text not null check (tipo in ('semanal', 'mensual', 'personalizado')),
   periodo_inicio date not null,
   periodo_fin date not null,
   etiqueta text not null default '',
@@ -29,6 +29,11 @@ create table if not exists public.nps_ai_reports (
 );
 
 create index if not exists nps_ai_reports_created_idx on public.nps_ai_reports (created_at desc);
+
+-- Si la tabla ya existía (antes del informe personalizado), esto actualiza el check del tipo.
+alter table public.nps_ai_reports drop constraint if exists nps_ai_reports_tipo_check;
+alter table public.nps_ai_reports
+  add constraint nps_ai_reports_tipo_check check (tipo in ('semanal', 'mensual', 'personalizado'));
 
 alter table public.nps_ai_criteria enable row level security;
 alter table public.nps_ai_reports enable row level security;

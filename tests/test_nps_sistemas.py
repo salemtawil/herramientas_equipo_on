@@ -195,7 +195,7 @@ def _respuestas_falsas():
 def cliente(monkeypatch):
     import app as app_module
 
-    monkeypatch.setattr(multiadmin_nps, "listar_todos", lambda desde, hasta: _respuestas_falsas())
+    monkeypatch.setattr(multiadmin_nps, "listar_todos", lambda desde, hasta, claves=None: _respuestas_falsas())
     store = MemoriaNpsStore()
     monkeypatch.setattr(nps_sistemas, "obtener_store", lambda: store)
     app_module.app.config["TESTING"] = True
@@ -235,7 +235,7 @@ def test_estado_o_sistema_invalido_no_se_guarda(cliente):
 def test_sin_supabase_muestra_aviso_y_no_guarda(monkeypatch):
     import app as app_module
 
-    monkeypatch.setattr(multiadmin_nps, "listar_todos", lambda desde, hasta: _respuestas_falsas())
+    monkeypatch.setattr(multiadmin_nps, "listar_todos", lambda desde, hasta, claves=None: _respuestas_falsas())
 
     def sin_config():
         raise NpsConfigError("Configura SUPABASE_URL y SUPABASE_SERVICE_ROLE_KEY para guardar el seguimiento de detractores.")
@@ -252,7 +252,7 @@ def test_sin_supabase_muestra_aviso_y_no_guarda(monkeypatch):
 def test_modo_prueba_no_toca_supabase(monkeypatch):
     import app as app_module
 
-    monkeypatch.setattr(multiadmin_nps, "listar_todos", lambda desde, hasta: _respuestas_falsas())
+    monkeypatch.setattr(multiadmin_nps, "listar_todos", lambda desde, hasta, claves=None: _respuestas_falsas())
 
     def prohibido():
         raise AssertionError("Modo prueba no debe usar Supabase")
@@ -336,3 +336,35 @@ def test_filas_para_sheets_sin_duplicados_y_con_zona_horaria():
     assert filas[0]["Perfil"].endswith("/offersflow/users/%2B13055550000")
     assert filas[0]["Nota"].endswith("sin comentario")
     assert filas[0]["TZ"] != "Sin asignar"
+
+
+# ---------------------------------------------------------------------------
+# Rango de fechas y sistemas elegidos
+# ---------------------------------------------------------------------------
+
+
+def test_vista_con_rango_y_sistemas_solo_consulta_los_elegidos(monkeypatch):
+    import app as app_module
+
+    pedidos = {}
+
+    def falso(desde, hasta, claves=None):
+        pedidos.update(desde=desde, hasta=hasta, claves=claves)
+        return {c: {"respuestas": [], "error": ""} for c in claves}
+
+    monkeypatch.setattr(multiadmin_nps, "listar_todos", falso)
+    monkeypatch.setattr(nps_sistemas, "obtener_store", lambda: MemoriaNpsStore())
+    html = app_module.app.test_client().get(
+        "/nps-sistemas/?desde=2026-11-03&hasta=2026-11-20&sistemas=paripe&sistemas=chispita"
+    ).get_data(as_text=True)
+    assert pedidos["claves"] == ["paripe", "chispita"]
+    assert pedidos["desde"] == _ms(2026, 11, 3, 0)
+    assert "Paripe, Chispita" in html and "3 nov – 20 nov 2026" in html
+    assert "<th scope=\"row\">Compinche</th>" not in html
+    assert "parcial" in html  # la semana del 2 nov queda cortada por el 3
+
+
+def test_comentarios_clic_en_sistema_deja_solo_ese(cliente):
+    client, _ = cliente
+    html = client.get("/nps-sistemas/comentarios").get_data(as_text=True)
+    assert "sistemas=compinche" in html

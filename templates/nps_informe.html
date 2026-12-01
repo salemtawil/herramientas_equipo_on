@@ -156,17 +156,18 @@
 {% for parte in datos.anexo_por_puntaje %}
 <section class="seccion anexo">
   <h2>Voz del usuario · {{ parte.titulo }}</h2>
-  {% if loop.first %}<p class="nota">Todos los comentarios del periodo, separados por puntaje y, dentro de cada parte, por sistema. Las respuestas sin comentario no aparecen aquí, pero sí cuentan en el NPS. Sin nombres ni teléfonos; los datos de contacto escritos en el comentario se ocultan.</p>{% endif %}
+  {% if loop.first %}<p class="nota">Todos los comentarios del periodo, separados por puntaje y, dentro de cada parte, por sistema. Las respuestas sin comentario no aparecen aquí, pero sí cuentan en el NPS. Incluye el teléfono de cada usuario; los datos de contacto escritos dentro del comentario se ocultan.</p>{% endif %}
   {% if parte.bloques %}
     <p class="nota">{{ parte.comentarios }} comentario{{ "s" if parte.comentarios != 1 }} en el periodo.</p>
     {% for bloque in parte.bloques %}
       <h3 class="nps-anexo__sistema">{{ bloque.nombre }} <span class="nota">· {{ bloque.comentarios }} comentario{{ "s" if bloque.comentarios != 1 }}</span></h3>
       <table class="tabla tabla--compacta nps-anexo">
-        <thead><tr><th class="nps-num">Puntaje</th><th>Comentario</th><th class="nps-num">Fecha</th></tr></thead>
+        <thead><tr><th class="nps-num">Puntaje</th><th>Teléfono</th><th>Comentario</th><th class="nps-num">Fecha</th></tr></thead>
         <tbody>
           {% for f in bloque.filas %}
             <tr>
               <td class="nps-num"><strong class="nps-anexo__puntaje--{{ f.categoria or parte.grupo }}">{{ f.puntaje }}/10</strong></td>
+              <td class="nps-anexo__telefono">{{ f.telefono or "—" }}</td>
               <td>{{ f.texto }}</td>
               <td class="nps-num">{{ f.fecha }}</td>
             </tr>

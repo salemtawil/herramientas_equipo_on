@@ -7,10 +7,12 @@ import calendar
 import json
 from datetime import date, datetime, timedelta
 
-from utils import nps_calculo
+from utils import nps_calculo, nps_periodo
 from utils.auditoria_chats_transcripcion import anonimizar
 
-TIPOS = {"semanal": "Semanal", "mensual": "Mensual"}
+TIPOS = {"semanal": "Semanal", "mensual": "Mensual", "personalizado": "Personalizado"}
+TIPOS_FIJOS = ("semanal", "mensual")
+MAX_SEMANAS_TENDENCIA_PERSONALIZADO = 26
 PERIODOS_ELEGIBLES = {"semanal": 12, "mensual": 6}
 PERIODOS_TENDENCIA = {"semanal": 8, "mensual": 6}
 MAX_COMENTARIOS = 400
@@ -50,7 +52,9 @@ def _hoy(ahora=None):
     return (ahora or datetime.now(nps_calculo.ZONA)).astimezone(nps_calculo.ZONA).date()
 
 
-def _fin(tipo, inicio):
+def _fin(tipo, inicio, fin=None):
+    if tipo == "personalizado":
+        return fin
     if tipo == "semanal":
         return inicio + timedelta(days=6)
     return date(inicio.year, inicio.month, calendar.monthrange(inicio.year, inicio.month)[1])
@@ -60,7 +64,9 @@ def _mes_anterior(inicio):
     return date(inicio.year - 1, 12, 1) if inicio.month == 1 else date(inicio.year, inicio.month - 1, 1)
 
 
-def etiqueta(tipo, inicio):
+def etiqueta(tipo, inicio, fin=None):
+    if tipo == "personalizado":
+        return nps_periodo.etiqueta(inicio, fin)
     if tipo == "semanal":
         fin = _fin(tipo, inicio)
         return f"Semana del {inicio.day} {MESES[inicio.month - 1][:3]} al {fin.day} {MESES[fin.month - 1][:3]} {fin.year}"
@@ -71,7 +77,10 @@ def etiqueta_corta(tipo, inicio):
     return nps_calculo.etiqueta_semana(inicio) if tipo == "semanal" else f"{MESES[inicio.month - 1][:3]} {inicio.year % 100:02d}"
 
 
-def periodo_anterior(tipo, inicio):
+def periodo_anterior(tipo, inicio, fin=None):
+    if tipo == "personalizado":  # mismo largo, justo antes
+        dias = (fin - inicio).days + 1
+        return inicio - timedelta(days=dias), inicio - timedelta(days=1)
     previo = inicio - timedelta(weeks=1) if tipo == "semanal" else _mes_anterior(inicio)
     return previo, _fin(tipo, previo)
 
@@ -90,8 +99,17 @@ def periodos_disponibles(tipo, ahora=None):
     return periodos
 
 
-def serie_tendencia(tipo, inicio):
-    """Periodos de la tendencia, del más antiguo al actual (incluido)."""
+def serie_tendencia(tipo, inicio, fin=None):
+    """Periodos de la tendencia, del más antiguo al actual (incluido).
+
+    Personalizado: las semanas del rango, recortadas a sus bordes (como máximo las últimas 26).
+    """
+    if tipo == "personalizado":
+        semanas = nps_periodo.lunes_del_rango(inicio, fin)[-MAX_SEMANAS_TENDENCIA_PERSONALIZADO:]
+        return [
+            (max(l, inicio), min(l + timedelta(days=6), fin), nps_calculo.etiqueta_semana(max(l, inicio)))
+            for l in semanas
+        ]
     serie, actual = [], inicio
     for _ in range(PERIODOS_TENDENCIA[tipo]):
         serie.append((actual, _fin(tipo, actual), etiqueta_corta(tipo, actual)))
@@ -105,9 +123,11 @@ def rango_ms(inicio, fin):
     return int(desde.timestamp() * 1000), int(hasta.timestamp() * 1000) - 1
 
 
-def rango_total_ms(tipo, inicio):
-    serie = serie_tendencia(tipo, inicio)
-    return rango_ms(serie[0][0], serie[-1][1])
+def rango_total_ms(tipo, inicio, fin=None):
+    """Rango a pedir al multiadmin: cubre la tendencia, el periodo y su periodo anterior."""
+    serie = serie_tendencia(tipo, inicio, fin)
+    desde = min(serie[0][0], periodo_anterior(tipo, inicio, fin)[0])
+    return rango_ms(desde, serie[-1][1])
 
 
 # ---------------------------------------------------------------------------
@@ -125,9 +145,9 @@ def _variacion(actual, anterior):
     return actual["nps"] - anterior["nps"]
 
 
-def _bloque(respuestas, tipo, inicio, serie):
-    actual = nps_calculo.resumen(_en_rango(respuestas, *rango_ms(inicio, _fin(tipo, inicio))))
-    anterior = nps_calculo.resumen(_en_rango(respuestas, *rango_ms(*periodo_anterior(tipo, inicio))))
+def _bloque(respuestas, tipo, inicio, serie, fin=None):
+    actual = nps_calculo.resumen(_en_rango(respuestas, *rango_ms(inicio, _fin(tipo, inicio, fin))))
+    anterior = nps_calculo.resumen(_en_rango(respuestas, *rango_ms(*periodo_anterior(tipo, inicio, fin))))
     resumenes = [nps_calculo.resumen(_en_rango(respuestas, *rango_ms(i, f))) for i, f, _ in serie]
     return {
         "actual": actual,
@@ -138,21 +158,23 @@ def _bloque(respuestas, tipo, inicio, serie):
     }
 
 
-def construir_datos(tipo, inicio, por_sistema, nombres):
-    serie = serie_tendencia(tipo, inicio)
+def construir_datos(tipo, inicio, por_sistema, nombres, fin=None):
+    fin = _fin(tipo, inicio, fin)
+    serie = serie_tendencia(tipo, inicio, fin)
     sistemas, todas = [], []
     for clave, datos in por_sistema.items():
         respuestas = datos.get("respuestas") or []
         todas.extend(respuestas)
-        sistemas.append(dict(_bloque(respuestas, tipo, inicio, serie), clave=clave, nombre=nombres.get(clave, clave),
+        sistemas.append(dict(_bloque(respuestas, tipo, inicio, serie, fin), clave=clave, nombre=nombres.get(clave, clave),
                              error=datos.get("error") or ""))
     return {
         "tipo": tipo,
-        "periodo": {"inicio": inicio.isoformat(), "fin": _fin(tipo, inicio).isoformat(), "etiqueta": etiqueta(tipo, inicio)},
-        "periodo_anterior": etiqueta(tipo, periodo_anterior(tipo, inicio)[0]),
+        "periodo": {"inicio": inicio.isoformat(), "fin": fin.isoformat(), "etiqueta": etiqueta(tipo, inicio, fin)},
+        "periodo_anterior": etiqueta(tipo, *periodo_anterior(tipo, inicio, fin))
+        if tipo == "personalizado" else etiqueta(tipo, periodo_anterior(tipo, inicio)[0]),
         "etiquetas_tendencia": [e for _, _, e in serie],
         "sistemas": sistemas,
-        "total": _bloque(todas, tipo, inicio, serie),
+        "total": _bloque(todas, tipo, inicio, serie, fin),
     }
 
 

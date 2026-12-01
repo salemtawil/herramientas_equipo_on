@@ -461,6 +461,12 @@ li {
   overflow-wrap: anywhere;
 }
 
+.nps-anexo .nps-anexo__telefono {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: normal;
+}
+
 .nps-anexo__puntaje--detractor {
   color: var(--mal-texto);
 }

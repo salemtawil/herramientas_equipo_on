@@ -7,7 +7,6 @@ from utils import nps_calculo
 from utils.auditoria_chats_transcripcion import anonimizar
 
 TAMANO_PAGINA = 50
-TOPE_ANEXO = 150
 CATEGORIAS = {"detractor": "Detractor", "pasivo": "Pasivo", "promotor": "Promotor"}
 # Pestañas de la página y partes de «Voz del usuario» en el informe. Es solo una forma de leer los
 # comentarios: no cambia el cálculo del NPS (detractor 0–6, pasivo 7–8, promotor 9–10).
@@ -114,11 +113,11 @@ def conteo_por_grupo(filas):
     return {grupo: sum(1 for f in filas if f["grupo"] == grupo) for grupo in GRUPOS_PUNTAJE}
 
 
-def anexo_por_puntaje(por_sistema, desde_ms, hasta_ms, nombres, tope=TOPE_ANEXO):
-    """Comentarios del periodo separados en puntaje bajo (0–7) y alto (8–10), y dentro de cada parte por sistema.
+def anexo_por_puntaje(por_sistema, desde_ms, hasta_ms, nombres):
+    """Todos los comentarios del periodo, separados en puntaje bajo (0–7) y alto (8–10), y por sistema.
 
-    Sin datos personales; se guarda con el informe. El tope aplica por sistema dentro de cada parte, así
-    los comentarios de puntaje alto no le quitan espacio a los de puntaje bajo.
+    Se guarda con el informe. Incluye el teléfono de cada usuario (no su nombre); los datos de contacto
+    escritos dentro del comentario se ocultan. Sin tope: aparecen todos los comentarios del periodo.
     """
     partes = []
     for grupo, titulo in GRUPOS_PUNTAJE.items():
@@ -136,15 +135,15 @@ def anexo_por_puntaje(por_sistema, desde_ms, hasta_ms, nombres, tope=TOPE_ANEXO)
                 "clave": clave,
                 "nombre": nombres.get(clave, clave),
                 "comentarios": len(del_grupo),
-                "omitidos": max(0, len(del_grupo) - tope),
                 "filas": [
                     {
                         "puntaje": int(r["puntaje"]),
                         "categoria": nps_calculo.categoria(r["puntaje"]),
+                        "telefono": r.get("telefono") or "",
                         "texto": anonimizar(_comentario(r)),
                         "fecha": datetime.fromtimestamp(r["creado_ms"] / 1000, nps_calculo.ZONA).strftime("%d/%m"),
                     }
-                    for r in del_grupo[:tope]
+                    for r in del_grupo
                 ],
             })
         bloques.sort(key=lambda b: b["comentarios"], reverse=True)

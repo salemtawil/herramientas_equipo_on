@@ -1,4 +1,4 @@
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -253,7 +253,7 @@ def app_informe(monkeypatch):
 
     store = MemoriaNpsInformeStore()
     monkeypatch.setattr(nps_sistemas, "obtener_store_informes", lambda: store)
-    monkeypatch.setattr(nps_sistemas.multiadmin_nps, "listar_todos", lambda d, h: _todos()[1])
+    monkeypatch.setattr(nps_sistemas.multiadmin_nps, "listar_todos", lambda d, h, claves=None: _todos()[1])
     llamadas = []
 
     def gemini_falso(prompt, sistema):
@@ -298,7 +298,7 @@ def test_error_de_gemini_no_guarda(app_informe, monkeypatch):
 
 def test_si_fallan_todos_los_sistemas_no_llama_a_gemini(app_informe, monkeypatch):
     client, store, llamadas = app_informe
-    monkeypatch.setattr(nps_sistemas.multiadmin_nps, "listar_todos", lambda d, h: _todos(errores=True)[1])
+    monkeypatch.setattr(nps_sistemas.multiadmin_nps, "listar_todos", lambda d, h, claves=None: _todos(errores=True)[1])
     r = client.post("/nps-sistemas/informes", data=_form(_todos()[0]), follow_redirects=True)
     assert "No se pudo leer el NPS de ningún sistema" in r.get_data(as_text=True)
     assert llamadas == [] and store.listar_informes() == []
@@ -342,3 +342,48 @@ def test_modo_prueba_no_toca_supabase(app_informe, monkeypatch):
     assert "prueba=1" in r.headers["Location"]
     assert len(nps_sistemas.STORE_INFORMES_PRUEBA.listar_informes()) == 1
     assert "Modo prueba" in client.get(r.headers["Location"]).get_data(as_text=True)
+
+
+def test_informe_personalizado_con_sistemas_elegidos(app_informe, monkeypatch):
+    client, store, llamadas = app_informe
+    pedidos = {}
+
+    def falso(desde, hasta, claves=None):
+        pedidos.update(desde=desde, hasta=hasta, claves=claves)
+        return {c: v for c, v in _todos()[1].items() if c in claves}
+
+    monkeypatch.setattr(nps_sistemas.multiadmin_nps, "listar_todos", falso)
+    hoy = nps_informe._hoy()
+    desde = hoy.replace(day=1) if hoy.day > 3 else hoy
+    r = client.post("/nps-sistemas/informes", data={
+        "tipo": "personalizado", "inf_desde": desde.isoformat(), "inf_hasta": hoy.isoformat(),
+        "inf_sistemas": ["compinche", "paripe"],
+    })
+    assert r.status_code == 302 and "/nps-sistemas/informes/" in r.headers["Location"]
+    informe = store.listar_informes()[0]
+    assert informe["tipo"] == "personalizado"
+    assert pedidos["claves"] == ["compinche", "paripe"]
+    assert [s["clave"] for s in informe["datos"]["sistemas"]] == ["compinche", "paripe"]
+    assert informe["datos"]["sistemas_elegidos"] == ["compinche", "paripe"]
+    # El periodo anterior tiene la misma duración y se pidió al multiadmin.
+    dias = (hoy - desde).days + 1
+    assert pedidos["desde"] <= nps_informe.rango_ms(desde - timedelta(days=dias), desde)[0]
+
+
+def test_informe_personalizado_sin_fechas_no_genera(app_informe):
+    client, store, llamadas = app_informe
+    r = client.post("/nps-sistemas/informes", data={"tipo": "personalizado"}, follow_redirects=True)
+    assert "Elige las fechas Desde y Hasta" in r.get_data(as_text=True)
+    assert llamadas == [] and store.listar_informes() == []
+
+
+def test_periodo_personalizado_anterior_y_tendencia():
+    inicio, fin = date(2026, 11, 3), date(2026, 11, 20)
+    assert nps_informe.periodo_anterior("personalizado", inicio, fin) == (date(2026, 10, 16), date(2026, 11, 2))
+    serie = nps_informe.serie_tendencia("personalizado", inicio, fin)
+    assert [(i, f) for i, f, _ in serie] == [
+        (date(2026, 11, 3), date(2026, 11, 8)),
+        (date(2026, 11, 9), date(2026, 11, 15)),
+        (date(2026, 11, 16), date(2026, 11, 20)),
+    ]
+    assert nps_informe.etiqueta("personalizado", inicio, fin) == "3 nov – 20 nov 2026"

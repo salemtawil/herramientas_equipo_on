@@ -8,7 +8,7 @@
     <span class="nps-celda nps-celda--vacia">—</span>
   {% else %}
     <span class="nps-celda{% if not r.confiable %} nps-celda--poca{% endif %}"
-          title="{{ r.promotores }} promotores · {{ r.pasivos }} pasivos · {{ r.detractores }} detractores{% if not r.confiable %} · menos de {{ minimo_confiable }} respuestas, poco confiable{% endif %}{% if parcial %} · semana en curso{% endif %}">
+          title="{{ r.promotores }} promotores · {{ r.pasivos }} pasivos · {{ r.detractores }} detractores{% if not r.confiable %} · menos de {{ minimo_confiable }} respuestas, poco confiable{% endif %}{% if parcial %} · semana parcial{% endif %}">
       <strong class="nps-valor nps-valor--{{ 'pos' if r.nps > 0 else ('neg' if r.nps < 0 else 'cero') }}">{{ "%+d"|format(r.nps) if r.nps else "0" }}</strong>
       <span class="small">{{ r.con_puntaje }} resp.</span>
     </span>
@@ -16,15 +16,16 @@
 {% endmacro %}
 
 {% block content %}
+{% from "_nps_periodo.html" import selector, ocultos with context %}
 {% set total = tabla.total.rango %}
 <div class="page-stack nps-page">
   <section class="card page-hero">
     <div class="page-section-title">
       <div>
         <h1>NPS por sistema</h1>
-        <p>NPS semanal de cada sistema según las valoraciones que dejan los usuarios al pagar, y seguimiento de los detractores (puntaje 0–6).</p>
+        <p>NPS por semana de los sistemas y el periodo que elijas, según las valoraciones que dejan los usuarios al pagar, y seguimiento de los detractores (puntaje 0–6).</p>
       </div>
-      <a class="btn secondary" href="{{ url_for('nps_sistemas.comentarios', semanas=filtros.semanas, **({'prueba': '1'} if filtros.prueba else {})) }}">Ver comentarios</a>
+      <a class="btn secondary" href="{{ url_for('nps_sistemas.comentarios', **params_vista(filtros, estado=None)) }}">Ver comentarios</a>
     </div>
 
     {% with mensajes = get_flashed_messages(with_categories=true) %}
@@ -36,27 +37,13 @@
     {% for aviso in avisos %}<div class="warning top-space">{{ aviso }}</div>{% endfor %}
     {% if filtros.prueba %}<div class="warning top-space">Modo prueba: el NPS es real, pero el seguimiento que guardes no se escribe en Supabase y se pierde al reiniciar.</div>{% endif %}
 
-    <form method="get" action="{{ url_for('nps_sistemas.index') }}" class="ic-filtros top-space">
-      <label>
-        <span class="small">Periodo</span>
-        <select name="semanas">
-          {% for n in opciones_semanas %}<option value="{{ n }}"{% if n == filtros.semanas %} selected{% endif %}>Últimas {{ n }} semanas</option>{% endfor %}
-        </select>
-      </label>
-      <input type="hidden" name="estado" value="{{ filtros.estado }}">
-      {% if filtros.sistema %}<input type="hidden" name="sistema" value="{{ filtros.sistema }}">{% endif %}
-      <label class="ac-agente">
-        <input type="checkbox" name="prueba" value="1"{% if filtros.prueba %} checked{% endif %}>
-        <span>Modo prueba <span class="small">· el seguimiento no se guarda</span></span>
-      </label>
-      <button type="submit">Actualizar</button>
-    </form>
+    {{ selector(filtros, url_for('nps_sistemas.index'), ocultos={'estado': filtros.estado}) }}
 
     <div class="pa-kpis top-space">
       <article class="pa-kpi">
         <span class="pa-kpi__label">NPS general</span>
         <strong class="pa-kpi__valor">{{ ("%+d"|format(total.nps) if total.nps else "0") if total.nps is not none else "—" }}</strong>
-        <span class="pa-kpi__nota">Los 8 sistemas · desde el {{ semanas_etiquetas[0] }}</span>
+        <span class="pa-kpi__nota">{{ etiqueta_sistemas }} · {{ etiqueta_periodo }}</span>
       </article>
       <article class="pa-kpi">
         <span class="pa-kpi__label">Respuestas</span>
@@ -66,7 +53,7 @@
       <article class="pa-kpi">
         <span class="pa-kpi__label">Detractores pendientes</span>
         <strong class="pa-kpi__valor">{{ conteo_estados.pendiente }}</strong>
-        <span class="pa-kpi__nota">{{ conteo_estados.contactado }} contactados · {{ conteo_estados.resuelto }} resueltos{% if filtros.sistema or filtros.semana %} · con los filtros actuales{% endif %}</span>
+        <span class="pa-kpi__nota">{{ conteo_estados.contactado }} contactados · {{ conteo_estados.resuelto }} resueltos{% if filtros.semana %} · en la semana elegida{% endif %}</span>
       </article>
     </div>
   </section>
@@ -75,7 +62,7 @@
     <div class="page-section-title">
       <div>
         <h2 id="nps-semanas-titulo">NPS por semana</h2>
-        <p class="small">Semanas de lunes a domingo (hora de Nueva York). NPS = % promotores (9–10) − % detractores (0–6). En gris, celdas con menos de {{ minimo_confiable }} respuestas.</p>
+        <p class="small">Semanas de lunes a domingo (hora de Nueva York); «parcial» = la semana queda cortada por el periodo o aún no termina. NPS = % promotores (9–10) − % detractores (0–6). En gris, celdas con menos de {{ minimo_confiable }} respuestas.</p>
       </div>
     </div>
     <div class="table-wrap">
@@ -84,7 +71,7 @@
           <tr>
             <th scope="col">Sistema</th>
             {% for etiqueta in semanas_etiquetas %}
-              <th scope="col" class="nps-num">{{ etiqueta }}{% if semana_en_curso[loop.index0] %}<span class="small nps-parcial"> · en curso</span>{% endif %}</th>
+              <th scope="col" class="nps-num">{{ etiqueta }}{% if semana_parcial[loop.index0] %}<span class="small nps-parcial"> · parcial</span>{% endif %}</th>
             {% endfor %}
             <th scope="col" class="nps-num">Periodo</th>
           </tr>
@@ -96,7 +83,7 @@
               {% if fila.error %}
                 <td colspan="{{ lunes|length + 1 }}"><span class="nps-error">No se pudo consultar: {{ fila.error }}</span></td>
               {% else %}
-                {% for celda in fila.celdas %}<td class="nps-num">{{ celda_nps(celda, semana_en_curso[loop.index0]) }}</td>{% endfor %}
+                {% for celda in fila.celdas %}<td class="nps-num">{{ celda_nps(celda, semana_parcial[loop.index0]) }}</td>{% endfor %}
                 <td class="nps-num nps-periodo">{{ celda_nps(fila.rango) }}</td>
               {% endif %}
             </tr>
@@ -105,7 +92,7 @@
         <tfoot>
           <tr>
             <th scope="row">Total</th>
-            {% for celda in tabla.total.celdas %}<td class="nps-num">{{ celda_nps(celda, semana_en_curso[loop.index0]) }}</td>{% endfor %}
+            {% for celda in tabla.total.celdas %}<td class="nps-num">{{ celda_nps(celda, semana_parcial[loop.index0]) }}</td>{% endfor %}
             <td class="nps-num nps-periodo">{{ celda_nps(tabla.total.rango) }}</td>
           </tr>
         </tfoot>
@@ -123,15 +110,8 @@
     </div>
 
     <form method="get" action="{{ url_for('nps_sistemas.index') }}#detractores" class="ic-filtros">
-      <input type="hidden" name="semanas" value="{{ filtros.semanas }}">
+      {{ ocultos(filtros) }}
       {% if filtros.prueba %}<input type="hidden" name="prueba" value="1">{% endif %}
-      <label>
-        <span class="small">Sistema</span>
-        <select name="sistema">
-          <option value="">Todos</option>
-          {% for clave, nombre in sistemas %}<option value="{{ clave }}"{% if clave == filtros.sistema %} selected{% endif %}>{{ nombre }}</option>{% endfor %}
-        </select>
-      </label>
       <label>
         <span class="small">Semana</span>
         <select name="semana">
@@ -150,8 +130,7 @@
 
     {% if detractores %}
       <form method="post" action="{{ url_for('nps_sistemas.detractores_a_sheets') }}" class="top-space nps-a-sheets">
-        <input type="hidden" name="f_semanas" value="{{ filtros.semanas }}">
-        <input type="hidden" name="f_sistema" value="{{ filtros.sistema }}">
+        {{ ocultos(filtros, "f_") }}
         <input type="hidden" name="f_semana" value="{{ filtros.semana.isoformat() if filtros.semana else '' }}">
         <input type="hidden" name="f_estado" value="{{ filtros.estado }}">
         {% if filtros.prueba %}<input type="hidden" name="prueba" value="1">{% endif %}
@@ -193,8 +172,7 @@
                     <input type="hidden" name="puntaje" value="{{ d.puntaje if d.puntaje is not none else '' }}">
                     <input type="hidden" name="comentario" value="{{ d.comentario }}">
                     <input type="hidden" name="respondido_ms" value="{{ d.creado_ms }}">
-                    <input type="hidden" name="f_semanas" value="{{ filtros.semanas }}">
-                    <input type="hidden" name="f_sistema" value="{{ filtros.sistema }}">
+                    {{ ocultos(filtros, "f_") }}
                     <input type="hidden" name="f_semana" value="{{ filtros.semana.isoformat() if filtros.semana else '' }}">
                     <input type="hidden" name="f_estado" value="{{ filtros.estado }}">
                     {% if filtros.prueba %}<input type="hidden" name="prueba" value="1">{% endif %}
@@ -258,12 +236,29 @@
         </select>
       </label>
       <label>
+        <span class="small">Desde (si es personalizado)</span>
+        <input type="date" name="inf_desde" value="{{ filtros.desde.isoformat() }}" max="{{ hoy_iso }}">
+      </label>
+      <label>
+        <span class="small">Hasta (si es personalizado)</span>
+        <input type="date" name="inf_hasta" value="{{ filtros.hasta.isoformat() }}" max="{{ hoy_iso }}">
+      </label>
+      <fieldset class="nps-periodo__sistemas nps-generar__sistemas">
+        <legend class="small">Sistemas del informe <span class="nps-periodo__ayuda">(sin marcar ninguno = los 8)</span></legend>
+        {% for clave, nombre in sistemas %}
+          <label class="ac-agente">
+            <input type="checkbox" name="inf_sistemas" value="{{ clave }}"{% if not filtros.todos and clave in filtros.sistemas %} checked{% endif %}>
+            <span>{{ nombre }}</span>
+          </label>
+        {% endfor %}
+      </fieldset>
+      <label>
         <span class="small">Generado por</span>
         <input type="text" name="creado_por" maxlength="80" value="{{ atendido_por_defecto }}">
       </label>
       <button type="submit"{% if not ia_activa or error_store_informes %} disabled{% endif %}>Generar informe</button>
     </form>
-    <p class="small top-space">Tarda hasta un minuto. A la IA se envían los números y hasta 400 comentarios sin nombres ni teléfonos.{% if filtros.prueba %} En Modo prueba el informe no se guarda en Supabase.{% endif %}</p>
+    <p class="small top-space">Tarda hasta un minuto. El personalizado se compara con el periodo anterior de la misma duración (máximo {{ max_dias }} días). A la IA se envían los números y hasta 400 comentarios sin nombres ni teléfonos.{% if filtros.prueba %} En Modo prueba el informe no se guarda en Supabase.{% endif %}</p>
 
     {% if informes %}
       <div class="table-wrap top-space">

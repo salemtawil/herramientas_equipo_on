@@ -7,7 +7,7 @@ from datetime import date, datetime
 
 from flask import Blueprint, Response, abort, flash, redirect, render_template, request, url_for
 
-from utils import multiadmin_nps, nps_calculo, nps_comentarios, nps_ia, nps_informe
+from utils import multiadmin_nps, nps_calculo, nps_comentarios, nps_ia, nps_informe, nps_periodo
 from utils.nps_informe_store import MemoriaNpsInformeStore, NpsInformeConfigError, NpsInformeError
 from utils.nps_informe_store import obtener_store as obtener_store_informes
 from utils.nps_seguimiento_store import ESTADOS, MemoriaNpsStore, NpsConfigError, NpsError, obtener_store
@@ -16,8 +16,6 @@ from utils.panel_auditorias_graficos import grafico_lineas
 nps_sistemas_bp = Blueprint("nps_sistemas", __name__)
 logger = logging.getLogger(__name__)
 
-OPCIONES_SEMANAS = (4, 8, 12)
-SEMANAS_DEFECTO = 8
 FILTROS_ESTADO = {"pendiente": "Pendientes", "contactado": "Contactados", "resuelto": "Resueltos", "todos": "Todos"}
 MAX_NOTA = 500
 MAX_POR = 80
@@ -53,36 +51,51 @@ def _store(prueba):
         return None, str(exc)
 
 
-def _filtros(fuente):
+def _filtros(fuente, prefijo=""):
+    """Periodo y sistemas elegidos (ver utils/nps_periodo.py), más la semana y el estado de detractores.
+
+    `prefijo` («f_») se usa en los formularios POST que llevan los filtros de la vista como campos ocultos.
+    """
+    filtros = nps_periodo.leer(fuente, prefijo)
+    estado = fuente.get(f"{prefijo}estado") or "pendiente"
     try:
-        semanas = int(fuente.get("semanas") or SEMANAS_DEFECTO)
-    except ValueError:
-        semanas = SEMANAS_DEFECTO
-    if semanas not in OPCIONES_SEMANAS:
-        semanas = SEMANAS_DEFECTO
-    sistema = fuente.get("sistema") or ""
-    if sistema not in multiadmin_nps.NOMBRES:
-        sistema = ""
-    estado = fuente.get("estado") or "pendiente"
-    if estado not in FILTROS_ESTADO:
-        estado = "pendiente"
-    try:
-        semana = date.fromisoformat(fuente.get("semana") or "")
+        semana = date.fromisoformat(fuente.get(f"{prefijo}semana") or "")
     except ValueError:
         semana = None
-    return {"semanas": semanas, "sistema": sistema, "estado": estado, "semana": semana,
-            "prueba": fuente.get("prueba") == "1"}
+    if semana and not (nps_periodo._lunes(filtros["desde"]) <= semana <= filtros["hasta"]):
+        semana = None
+    filtros.update(
+        estado=estado if estado in FILTROS_ESTADO else "pendiente",
+        semana=semana,
+        prueba=fuente.get("prueba") == "1",
+    )
+    return filtros
 
 
-def _url_vista(filtros, ancla=""):
-    params = {"semanas": filtros["semanas"], "estado": filtros["estado"]}
-    if filtros["sistema"]:
-        params["sistema"] = filtros["sistema"]
+def _params_vista(filtros, **cambios):
+    params = dict(nps_periodo.params(filtros), estado=filtros["estado"])
     if filtros["semana"]:
         params["semana"] = filtros["semana"].isoformat()
     if filtros["prueba"]:
         params["prueba"] = "1"
-    return url_for("nps_sistemas.index", **params) + (f"#{ancla}" if ancla else "")
+    params.update(cambios)
+    return {k: v for k, v in params.items() if v not in (None, "")}
+
+
+def _url_vista(filtros, ancla=""):
+    return url_for("nps_sistemas.index", **_params_vista(filtros)) + (f"#{ancla}" if ancla else "")
+
+
+def _contexto_periodo(filtros):
+    """Variables que usa el selector de periodo y sistemas en las plantillas."""
+    return {
+        "atajos": nps_periodo.ATAJOS,
+        "hoy_iso": nps_calculo.hoy().isoformat(),
+        "max_dias": nps_periodo.MAX_DIAS,
+        "etiqueta_periodo": nps_periodo.etiqueta(filtros["desde"], filtros["hasta"]),
+        "etiqueta_sistemas": nps_periodo.etiqueta_sistemas(filtros),
+        "sistemas": multiadmin_nps.SISTEMAS,
+    }
 
 
 def _fecha(creado_ms):
@@ -94,7 +107,7 @@ def _fecha(creado_ms):
 def _detractores(por_sistema, lunes, filtros):
     filas = []
     for clave, datos in por_sistema.items():
-        if filtros["sistema"] and clave != filtros["sistema"]:
+        if clave not in filtros["sistemas"]:
             continue
         for r in datos.get("respuestas") or []:
             if not nps_calculo.es_detractor(r) or r.get("creado_ms") is None:
@@ -137,9 +150,10 @@ def _detractores_con_seguimiento(por_sistema, lunes, filtros):
 @nps_sistemas_bp.route("/nps-sistemas/", methods=["GET"])
 def index():
     filtros = _filtros(request.args)
-    lunes = nps_calculo.semanas(filtros["semanas"])
-    desde_ms, hasta_ms = nps_calculo.rango_ms(lunes)
-    por_sistema = multiadmin_nps.listar_todos(desde_ms, hasta_ms)
+    lunes = nps_periodo.lunes_del_rango(filtros["desde"], filtros["hasta"])
+    por_sistema = multiadmin_nps.listar_todos(
+        *nps_periodo.rango_ms(filtros["desde"], filtros["hasta"]), claves=filtros["sistemas"]
+    )
     tabla = nps_calculo.tabla(por_sistema, lunes, multiadmin_nps.NOMBRES)
 
     detractores, conteo_estados, avisos, error_store = _detractores_con_seguimiento(por_sistema, lunes, filtros)
@@ -156,21 +170,21 @@ def index():
         "nps_sistemas.html",
         informes=informes,
         error_store_informes=error_store_informes,
-        periodos_informe={t: nps_informe.periodos_disponibles(t) for t in nps_informe.TIPOS},
+        periodos_informe={t: nps_informe.periodos_disponibles(t) for t in nps_informe.TIPOS_FIJOS},
         tipos_informe=nps_informe.TIPOS,
         ia_activa=nps_ia.config()["activa"],
         fecha_generado=_fecha_generado,
         filtros=filtros,
         lunes=lunes,
         semanas_etiquetas=[nps_calculo.etiqueta_semana(l) for l in lunes],
-        semana_en_curso=[nps_calculo.es_semana_en_curso(l) for l in lunes],
+        semana_parcial=[nps_periodo.es_semana_parcial(l, filtros["desde"], filtros["hasta"]) for l in lunes],
+        params_vista=_params_vista,
+        **_contexto_periodo(filtros),
         tabla=tabla,
         detractores=detractores,
         conteo_estados=conteo_estados,
         estados=ESTADOS,
         filtros_estado=FILTROS_ESTADO,
-        opciones_semanas=OPCIONES_SEMANAS,
-        sistemas=multiadmin_nps.SISTEMAS,
         error_store=error_store,
         avisos=avisos,
         atendido_por_defecto=request.cookies.get(COOKIE_POR, "")[:MAX_POR],
@@ -182,10 +196,7 @@ def index():
 @nps_sistemas_bp.route("/nps-sistemas/seguimiento", methods=["POST"])
 def guardar_seguimiento():
     form = request.form
-    filtros = _filtros({
-        "semanas": form.get("f_semanas"), "sistema": form.get("f_sistema"), "estado": form.get("f_estado"),
-        "semana": form.get("f_semana"), "prueba": form.get("prueba"),
-    })
+    filtros = _filtros(form, prefijo="f_")
     sistema = form.get("sistema") or ""
     respuesta_id = (form.get("respuesta_id") or "").strip()
     estado = form.get("estado") or ""
@@ -345,9 +356,20 @@ def generar_informe():
     tipo = request.form.get("tipo") or ""
     creado_por = (request.form.get("creado_por") or "").strip()[:MAX_POR]
     if tipo not in nps_informe.TIPOS:
-        return _volver_informes(prueba, "Elige si el informe es semanal o mensual.")
-    disponibles = {p["inicio"].isoformat(): p for p in nps_informe.periodos_disponibles(tipo)}
-    periodo = disponibles.get(request.form.get(f"periodo_{tipo}") or "")
+        return _volver_informes(prueba, "Elige si el informe es semanal, mensual o personalizado.")
+    # Los sistemas (y, si es personalizado, el rango) vienen con el prefijo «inf_».
+    elegido = nps_periodo.leer(request.form, prefijo="inf_")
+    if tipo == "personalizado":
+        if not (request.form.get("inf_desde") and request.form.get("inf_hasta")):
+            return _volver_informes(prueba, "Elige las fechas Desde y Hasta del informe personalizado.")
+        periodo = {
+            "inicio": elegido["desde"],
+            "fin": elegido["hasta"],
+            "etiqueta": nps_informe.etiqueta(tipo, elegido["desde"], elegido["hasta"]),
+        }
+    else:
+        disponibles = {p["inicio"].isoformat(): p for p in nps_informe.periodos_disponibles(tipo)}
+        periodo = disponibles.get(request.form.get(f"periodo_{tipo}") or "")
     if not periodo:
         return _volver_informes(prueba, "Elige un periodo válido para el informe.")
 
@@ -356,7 +378,9 @@ def generar_informe():
         return _volver_informes(prueba, f"{error_store} Usa el Modo prueba para generar sin guardar.")
 
     inicio = periodo["inicio"]
-    por_sistema = multiadmin_nps.listar_todos(*nps_informe.rango_total_ms(tipo, inicio))
+    por_sistema = multiadmin_nps.listar_todos(
+        *nps_informe.rango_total_ms(tipo, inicio, periodo["fin"]), claves=elegido["sistemas"]
+    )
     if all(d["error"] for d in por_sistema.values()):
         primero = next(iter(por_sistema.values()))["error"]
         return _volver_informes(prueba, f"No se pudo leer el NPS de ningún sistema: {primero}")
@@ -365,7 +389,8 @@ def generar_informe():
         criterio_texto, criterio_version = _criterio_vigente(store)
     except NpsInformeError as exc:
         return _volver_informes(prueba, str(exc))
-    datos = nps_informe.construir_datos(tipo, inicio, por_sistema, multiadmin_nps.NOMBRES)
+    datos = nps_informe.construir_datos(tipo, inicio, por_sistema, multiadmin_nps.NOMBRES, fin=periodo["fin"])
+    datos["sistemas_elegidos"] = None if elegido["todos"] else list(elegido["sistemas"])
     comentarios = nps_informe.seleccionar_comentarios(
         por_sistema, *nps_informe.rango_ms(inicio, periodo["fin"]), multiadmin_nps.NOMBRES
     )
@@ -481,19 +506,19 @@ def _filtros_comentarios(args):
 
 def _comentarios_filtrados(filtros):
     """(lunes, por_sistema, comentarios de la pestaña elegida, contador de cada pestaña)."""
-    lunes = nps_calculo.semanas(filtros["semanas"])
-    por_sistema = multiadmin_nps.listar_todos(*nps_calculo.rango_ms(lunes))
+    lunes = nps_periodo.lunes_del_rango(filtros["desde"], filtros["hasta"])
+    por_sistema = multiadmin_nps.listar_todos(
+        *nps_periodo.rango_ms(filtros["desde"], filtros["hasta"]), claves=filtros["sistemas"]
+    )
     filas = nps_comentarios.con_comentario(por_sistema, multiadmin_nps.NOMBRES)
     semana = filtros["semana"] if filtros["semana"] in lunes else None
-    con_filtros = nps_comentarios.filtrar(filas, filtros["sistema"], semana, "todos", filtros["q"])
+    con_filtros = nps_comentarios.filtrar(filas, "", semana, "todos", filtros["q"])
     filtradas = [f for f in con_filtros if f["grupo"] == filtros["tipo"]]
     return lunes, por_sistema, filtradas, nps_comentarios.conteo_por_grupo(con_filtros)
 
 
 def _params_comentarios(filtros, **cambios):
-    params = {"semanas": filtros["semanas"], "tipo": filtros["tipo"]}
-    if filtros["sistema"]:
-        params["sistema"] = filtros["sistema"]
+    params = dict(nps_periodo.params(filtros), tipo=filtros["tipo"])
     if filtros["semana"]:
         params["semana"] = filtros["semana"].isoformat()
     if filtros["q"]:
@@ -519,11 +544,11 @@ def comentarios():
         total=len(filtradas),
         pagina=pagina,
         total_paginas=total_paginas,
-        sistemas=multiadmin_nps.SISTEMAS,
         grupos_puntaje=nps_comentarios.GRUPOS_PUNTAJE,
         conteo_grupos=conteo_grupos,
         categorias=nps_comentarios.CATEGORIAS,
-        opciones_semanas=OPCIONES_SEMANAS,
+        params_comentarios=lambda **cambios: _params_comentarios(filtros, **cambios),
+        **_contexto_periodo(filtros),
         url_comentarios=lambda **cambios: url_for("nps_sistemas.comentarios", **_params_comentarios(filtros, **cambios)),
         url_csv=url_for("nps_sistemas.comentarios_csv", **_params_comentarios(filtros)),
     )
@@ -593,12 +618,11 @@ def detractores_a_sheets():
     from tools.usuarios_a_sheets import COLUMNAS_FINALES, mostrar_vista_previa_externa
 
     form = request.form
-    filtros = _filtros({
-        "semanas": form.get("f_semanas"), "sistema": form.get("f_sistema"), "estado": form.get("f_estado"),
-        "semana": form.get("f_semana"), "prueba": form.get("prueba"),
-    })
-    lunes = nps_calculo.semanas(filtros["semanas"])
-    por_sistema = multiadmin_nps.listar_todos(*nps_calculo.rango_ms(lunes))
+    filtros = _filtros(form, prefijo="f_")
+    lunes = nps_periodo.lunes_del_rango(filtros["desde"], filtros["hasta"])
+    por_sistema = multiadmin_nps.listar_todos(
+        *nps_periodo.rango_ms(filtros["desde"], filtros["hasta"]), claves=filtros["sistemas"]
+    )
     detractores, _, _, _ = _detractores_con_seguimiento(por_sistema, lunes, filtros)
     if not detractores:
         flash("No hay detractores con estos filtros para enviar a Google Sheets.", "warning")

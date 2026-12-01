@@ -4,6 +4,7 @@
 {% block page_name %}NPS por sistema{% endblock %}
 
 {% block content %}
+{% from "_nps_periodo.html" import selector, ocultos with context %}
 <div class="page-stack nps-page">
   <section class="card page-hero">
     <div class="page-section-title">
@@ -11,24 +12,15 @@
         <h1>Comentarios de NPS</h1>
         <p>Solo las respuestas que traen comentario, para leer qué dicen los usuarios de cada sistema.</p>
       </div>
-      <a class="btn secondary" href="{{ url_for('nps_sistemas.index', **({'prueba': '1'} if filtros.prueba else {})) }}">Volver a NPS</a>
+      <a class="btn secondary" href="{{ url_for('nps_sistemas.index', **params_comentarios(tipo=None, q=None, semana=None)) }}">Volver a NPS</a>
     </div>
 
+    {{ selector(filtros, url_for('nps_sistemas.comentarios'), ocultos={'tipo': filtros.tipo, 'q': filtros.q}, con_prueba=false) }}
+
     <form method="get" action="{{ url_for('nps_sistemas.comentarios') }}" class="ic-filtros top-space">
+      {{ ocultos(filtros) }}
       {% if filtros.prueba %}<input type="hidden" name="prueba" value="1">{% endif %}
-      <label>
-        <span class="small">Periodo</span>
-        <select name="semanas">
-          {% for n in opciones_semanas %}<option value="{{ n }}"{% if n == filtros.semanas %} selected{% endif %}>Últimas {{ n }} semanas</option>{% endfor %}
-        </select>
-      </label>
-      <label>
-        <span class="small">Sistema</span>
-        <select name="sistema">
-          <option value="">Todos</option>
-          {% for clave, nombre in sistemas %}<option value="{{ clave }}"{% if clave == filtros.sistema %} selected{% endif %}>{{ nombre }}</option>{% endfor %}
-        </select>
-      </label>
+      <input type="hidden" name="tipo" value="{{ filtros.tipo }}">
       <label>
         <span class="small">Semana</span>
         <select name="semana">
@@ -36,12 +28,11 @@
           {% for l in lunes|reverse %}<option value="{{ l.isoformat() }}"{% if l == filtros.semana %} selected{% endif %}>Semana del {{ semanas_etiquetas[lunes|length - loop.index] }}</option>{% endfor %}
         </select>
       </label>
-      <input type="hidden" name="tipo" value="{{ filtros.tipo }}">
       <label>
         <span class="small">Buscar en el comentario</span>
         <input type="search" name="q" maxlength="100" value="{{ filtros.q }}" placeholder="pago, cobro, app…">
       </label>
-      <button type="submit">Filtrar</button>
+      <button type="submit" class="btn secondary">Filtrar</button>
     </form>
 
     <ul class="nps-resumen-sistemas top-space" aria-label="Comentarios por sistema">
@@ -50,8 +41,9 @@
           {% if s.error %}
             <span class="nps-resumen-sistemas__item nps-resumen-sistemas__item--error" title="{{ s.error }}"><strong>{{ s.nombre }}</strong> <span class="small">no se pudo consultar</span></span>
           {% else %}
-            <a class="nps-resumen-sistemas__item{% if s.clave == filtros.sistema %} activo{% endif %}"
-               href="{{ url_comentarios(sistema=('' if s.clave == filtros.sistema else s.clave), pagina=None) }}">
+            {% set solo_este = not filtros.todos and filtros.sistemas == [s.clave] %}
+            <a class="nps-resumen-sistemas__item{% if solo_este %} activo{% endif %}"
+               href="{{ url_comentarios(sistemas=(None if solo_este else [s.clave]), pagina=None) }}">
               <strong>{{ s.nombre }}</strong>
               <span>{{ s.comentarios }} de {{ s.respuestas }}{% if s.pct is not none %} ({{ s.pct }}%){% endif %}</span>
             </a>
@@ -59,7 +51,7 @@
         </li>
       {% endfor %}
     </ul>
-    <p class="small">Comentarios / respuestas del periodo. Haz clic en un sistema para filtrarlo.</p>
+    <p class="small">Comentarios / respuestas del periodo. Haz clic en un sistema para ver solo ese; otro clic vuelve a los elegidos arriba.</p>
   </section>
 
   <section class="card" aria-labelledby="nps-com-titulo">
