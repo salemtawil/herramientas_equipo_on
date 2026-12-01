@@ -125,32 +125,32 @@
       <div class="error" id="paripe-error"></div>
     </article>
 
-    <article class="system-card system-card--camarada" id="card-camarada">
+    <article class="system-card system-card--ready4drive" id="card-ready4drive">
       <div class="system-card__header">
         <div class="system-card__brand">
           <div class="system-card__logo-wrap">
-            <img class="system-card__logo-image" src="{{ url_for('static', filename='system-logos/camarada_48.svg') }}" alt="Logo de Camarada" hidden onload="this.hidden=false; this.nextElementSibling.hidden=true;" onerror="this.hidden=true; this.nextElementSibling.hidden=false;">
-            <div class="system-card__logo" aria-hidden="true">CA</div>
+            <img class="system-card__logo-image" src="{{ url_for('static', filename='system-logos/ready4drive_48.svg') }}" alt="Logo de Ready4Drive" hidden onload="this.hidden=false; this.nextElementSibling.hidden=true;" onerror="this.hidden=true; this.nextElementSibling.hidden=false;">
+            <div class="system-card__logo" aria-hidden="true">R4</div>
           </div>
           <div>
-            <h3 class="system-card__title">Camarada</h3>
+            <h3 class="system-card__title">Ready4Drive</h3>
           </div>
         </div>
       </div>
       <div class="stat-list stat-list--primary">
-        <div class="stat-line stat-line--featured"><span>Activos</span><strong id="camarada-active">-</strong></div>
-        <div class="stat-line stat-line--featured"><span>En ejecución</span><strong id="camarada-running">-</strong></div>
+        <div class="stat-line stat-line--featured"><span>Activos</span><strong id="ready4drive-active">-</strong></div>
+        <div class="stat-line stat-line--featured"><span>En ejecución</span><strong id="ready4drive-running">-</strong></div>
       </div>
       <div class="stat-list stat-list--details">
-        <div class="stat-line"><span>Total</span><strong id="camarada-users-total">-</strong></div>
-        <div class="stat-line"><span>Nuevos</span><strong id="camarada-new">-</strong></div>
-        <div class="stat-line"><span>Desconectados</span><strong id="camarada-disconnected">-</strong></div>
+        <div class="stat-line"><span>Total</span><strong id="ready4drive-users-total">-</strong></div>
+        <div class="stat-line"><span>Nuevos</span><strong id="ready4drive-new">-</strong></div>
+        <div class="stat-line"><span>Desconectados</span><strong id="ready4drive-disconnected">-</strong></div>
       </div>
       <div class="system-card__footer">
-        <span class="system-card__status" id="camarada-status">Pendiente</span>
-        <span class="system-card__updated" id="camarada-updated">Sin actualización</span>
+        <span class="system-card__status" id="ready4drive-status">Pendiente</span>
+        <span class="system-card__updated" id="ready4drive-updated">Sin actualización</span>
       </div>
-      <div class="error" id="camarada-error"></div>
+      <div class="error" id="ready4drive-error"></div>
     </article>
 
     <article class="system-card system-card--complice" id="card-complice">
@@ -181,6 +181,34 @@
       <div class="error" id="complice-error"></div>
     </article>
 
+    <article class="system-card system-card--camarada" id="card-camarada">
+      <div class="system-card__header">
+        <div class="system-card__brand">
+          <div class="system-card__logo-wrap">
+            <img class="system-card__logo-image" src="{{ url_for('static', filename='system-logos/camarada_48.svg') }}" alt="Logo de Camarada" hidden onload="this.hidden=false; this.nextElementSibling.hidden=true;" onerror="this.hidden=true; this.nextElementSibling.hidden=false;">
+            <div class="system-card__logo" aria-hidden="true">CA</div>
+          </div>
+          <div>
+            <h3 class="system-card__title">Camarada</h3>
+          </div>
+        </div>
+      </div>
+      <div class="stat-list stat-list--primary">
+        <div class="stat-line stat-line--featured"><span>Activos</span><strong id="camarada-active">-</strong></div>
+        <div class="stat-line stat-line--featured"><span>En ejecución</span><strong id="camarada-running">-</strong></div>
+      </div>
+      <div class="stat-list stat-list--details">
+        <div class="stat-line"><span>Total</span><strong id="camarada-users-total">-</strong></div>
+        <div class="stat-line"><span>Nuevos</span><strong id="camarada-new">-</strong></div>
+        <div class="stat-line"><span>Desconectados</span><strong id="camarada-disconnected">-</strong></div>
+      </div>
+      <div class="system-card__footer">
+        <span class="system-card__status" id="camarada-status">Pendiente</span>
+        <span class="system-card__updated" id="camarada-updated">Sin actualización</span>
+      </div>
+      <div class="error" id="camarada-error"></div>
+    </article>
+
     <article class="system-card system-card--secuaz" id="card-secuaz">
       <div class="system-card__header">
         <div class="system-card__brand">
@@ -206,34 +234,6 @@
         <span class="system-card__updated" id="secuaz-updated">Sin actualización</span>
       </div>
       <div class="error" id="secuaz-error"></div>
-    </article>
-
-    <article class="system-card system-card--ready4drive" id="card-ready4drive">
-      <div class="system-card__header">
-        <div class="system-card__brand">
-          <div class="system-card__logo-wrap">
-            <img class="system-card__logo-image" src="{{ url_for('static', filename='system-logos/ready4drive_48.svg') }}" alt="Logo de Ready4Drive" hidden onload="this.hidden=false; this.nextElementSibling.hidden=true;" onerror="this.hidden=true; this.nextElementSibling.hidden=false;">
-            <div class="system-card__logo" aria-hidden="true">R4</div>
-          </div>
-          <div>
-            <h3 class="system-card__title">Ready4Drive</h3>
-          </div>
-        </div>
-      </div>
-      <div class="stat-list stat-list--primary">
-        <div class="stat-line stat-line--featured"><span>Activos</span><strong id="ready4drive-active">-</strong></div>
-        <div class="stat-line stat-line--featured"><span>En ejecución</span><strong id="ready4drive-running">-</strong></div>
-      </div>
-      <div class="stat-list stat-list--details">
-        <div class="stat-line"><span>Total</span><strong id="ready4drive-users-total">-</strong></div>
-        <div class="stat-line"><span>Nuevos</span><strong id="ready4drive-new">-</strong></div>
-        <div class="stat-line"><span>Desconectados</span><strong id="ready4drive-disconnected">-</strong></div>
-      </div>
-      <div class="system-card__footer">
-        <span class="system-card__status" id="ready4drive-status">Pendiente</span>
-        <span class="system-card__updated" id="ready4drive-updated">Sin actualización</span>
-      </div>
-      <div class="error" id="ready4drive-error"></div>
     </article>
   </section>
 
