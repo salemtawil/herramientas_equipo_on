@@ -59,6 +59,7 @@ ESTADOS_LLAMADAS = {
     "resumiendo": "Resumiendo las llamadas con IA…",
     "listo": "Listas",
     "error": "Error al traer las llamadas",
+    "omitido": "No incluidas (solo chats)",
 }
 
 
@@ -301,6 +302,7 @@ def crear():
             agentes=agentes,
             config_ia=obtener_config_ia(),
             pauta_version=PAUTA_LOTES_NUEVOS,
+            incluir_llamadas=_incluir_llamadas(),
         )
     except AuditoriaChatsError as exc:
         flash(mensaje_error_publico(exc, "No se pudo crear el lote"), "warning")
@@ -424,6 +426,12 @@ def informe(lote_id):
         url_chatwoot=_url_ticket(),
         **contexto,
     )
+
+
+def _incluir_llamadas():
+    """La casilla envía «0» (campo oculto) y «1» si está marcada; sin el campo se incluyen."""
+    valores = request.form.getlist("incluir_llamadas")
+    return valores[-1] == "1" if valores else True
 
 
 def _url_ticket():

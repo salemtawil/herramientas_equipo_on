@@ -233,6 +233,57 @@
     });
   }
 
+  // Atajos de periodo al crear un lote: rellenan «Desde» y «Hasta» (se pueden ajustar a mano).
+  function fechaIso(fecha) {
+    const dos = (n) => String(n).padStart(2, "0");
+    return fecha.getFullYear() + "-" + dos(fecha.getMonth() + 1) + "-" + dos(fecha.getDate());
+  }
+
+  function calcularRango(clave, hoy) {
+    const dia = new Date(hoy.getFullYear(), hoy.getMonth(), hoy.getDate());
+    const sumar = (fecha, dias) => new Date(fecha.getFullYear(), fecha.getMonth(), fecha.getDate() + dias);
+    const lunes = sumar(dia, -((dia.getDay() + 6) % 7));
+    switch (clave) {
+      case "semana_anterior":
+        return [sumar(lunes, -7), sumar(lunes, -1)];
+      case "semana_actual":
+        return [lunes, dia];
+      case "ultimos_7":
+        return [sumar(dia, -6), dia];
+      case "ultimos_15":
+        return [sumar(dia, -14), dia];
+      case "mes_anterior":
+        return [new Date(dia.getFullYear(), dia.getMonth() - 1, 1), new Date(dia.getFullYear(), dia.getMonth(), 0)];
+      case "mes_actual":
+        return [new Date(dia.getFullYear(), dia.getMonth(), 1), dia];
+      default:
+        return null;
+    }
+  }
+
+  function iniciarRangos() {
+    const contenedor = document.querySelector("[data-ac-rangos]");
+    const desde = document.getElementById("ac-fecha-inicio");
+    const hasta = document.getElementById("ac-fecha-fin");
+    if (!contenedor || !desde || !hasta) return;
+    const botones = Array.from(contenedor.querySelectorAll("[data-ac-rango]"));
+    botones.forEach((boton) => {
+      boton.setAttribute("aria-pressed", "false");
+      boton.addEventListener("click", () => {
+        const rango = calcularRango(boton.getAttribute("data-ac-rango"), new Date());
+        if (!rango) return;
+        desde.value = fechaIso(rango[0]);
+        hasta.value = fechaIso(rango[1]);
+        botones.forEach((otro) => otro.setAttribute("aria-pressed", String(otro === boton)));
+      });
+    });
+    [desde, hasta].forEach((campo) =>
+      campo.addEventListener("input", () => botones.forEach((b) => b.setAttribute("aria-pressed", "false")))
+    );
+  }
+
+  if (typeof window !== "undefined") window.AuditoriaChatsRangos = { calcularRango, fechaIso };
+
   // Informe del lote: el botón abre la impresión del navegador («Guardar como PDF»).
   function iniciarImpresion() {
     document.querySelectorAll("[data-ac-imprimir]").forEach((boton) => {
@@ -245,5 +296,6 @@
     iniciarProcesamiento();
     iniciarRevisor();
     iniciarImpresion();
+    iniciarRangos();
   });
 })();

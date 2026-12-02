@@ -149,9 +149,12 @@
       {% endfor %}
     {% endif %}
 
-    {% if terminado or llamadas_estado == "error" %}
+    {% if llamadas_estado == "omitido" %}
+      <p class="small">Este lote audita solo chats. Si quieres sumar las llamadas de Multiadmin, pulsa «Traer llamadas».</p>
+    {% endif %}
+    {% if terminado or llamadas_estado in ("error", "omitido") %}
       <form method="post" action="{{ url_for('auditoria_chats.traer_llamadas', lote_id=lote.id) }}" class="top-space">
-        <button type="submit" class="btn secondary">{% if llamadas_estado == "pendiente" %}Traer llamadas{% else %}Volver a traer las llamadas{% endif %}</button>
+        <button type="submit" class="btn secondary">{% if llamadas_estado in ("pendiente", "omitido") %}Traer llamadas{% else %}Volver a traer las llamadas{% endif %}</button>
       </form>
     {% endif %}
   </section>
@@ -175,7 +178,7 @@
           </div>
           <div class="ac-canal">
             <h4>Atención por llamadas</h4>
-            {% if bloque.llamadas %}{{ feedback_llamadas(bloque.llamadas, bloque.resumen_llamadas, url_ticket) }}{% else %}<p class="small">Sin llamadas en el rango.</p>{% endif %}
+            {% if bloque.llamadas %}{{ feedback_llamadas(bloque.llamadas, bloque.resumen_llamadas, url_ticket) }}{% elif llamadas_estado == "omitido" %}<p class="small">Este lote no incluye llamadas.</p>{% else %}<p class="small">Sin llamadas en el rango.</p>{% endif %}
           </div>
         </article>
       {% endfor %}

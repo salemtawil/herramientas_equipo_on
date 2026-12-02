@@ -6478,3 +6478,29 @@ a.nps-resumen-sistemas__item:hover,
 .nps-grafico__marca.nps-grafico__total {
   background: var(--title) !important;
 }
+
+/* Auditoría de chats: atajos de periodo y casilla de llamadas al crear un lote */
+.ac-rangos {
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+
+.ac-rangos .btn {
+  width: auto;
+  padding: 4px 10px;
+  font-size: 0.85rem;
+}
+
+.ac-rangos .btn[aria-pressed="true"] {
+  border-color: var(--success-border);
+  background: var(--success-bg);
+  color: var(--success-text);
+}
+
+.ac-casilla {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+}

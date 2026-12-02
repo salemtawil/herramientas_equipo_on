@@ -121,7 +121,10 @@ def _epoch(dia, hora, tz):
     return int(datetime.combine(dia, hora, tzinfo=tz).timestamp())
 
 
-def crear_lote(store, *, since, until, alcance, detalle, chats_por_agente, agentes, config_ia, pauta_version=PAUTA_VERSION):
+def crear_lote(
+    store, *, since, until, alcance, detalle, chats_por_agente, agentes, config_ia, pauta_version=PAUTA_VERSION,
+    incluir_llamadas=True,
+):
     tz = _obtener_timezone(_timezone())
     detalle = dict(detalle or {})
     if pauta_version == PAUTA_VERSION_QA:
@@ -155,6 +158,7 @@ def crear_lote(store, *, since, until, alcance, detalle, chats_por_agente, agent
             "estado": "muestreando",
             "modelo": config_ia.get("model", ""),
             "pauta_version": pauta_version,
+            **({} if incluir_llamadas or pauta_version != PAUTA_VERSION_QA else {"llamadas_estado": "omitido"}),
         }
     )
 
@@ -495,7 +499,8 @@ def _finalizar(store, lote_id, chats, rng):
 # Llamadas de Multiadmin (solo lotes QA-1.1)
 # ---------------------------------------------------------------------------
 
-LLAMADAS_TERMINADAS = ("listo", "error")
+# «omitido»: el lote se creó para auditar solo chats.
+LLAMADAS_TERMINADAS = ("listo", "error", "omitido")
 DETALLES_POR_PASO = 15
 SEGUNDOS_DIA = 86400
 

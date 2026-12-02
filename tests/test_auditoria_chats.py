@@ -697,3 +697,39 @@ def test_diagnostico_incluye_llamadas_sin_textos(entorno_qa, cliente):
     assert datos["llamadas"]["sin_emparejar"] == {"Luis G.": 1}
     texto = cliente.get(f"/auditoria-chats/lote/{lote_id}/diagnostico").get_data(as_text=True)
     assert "5559876543" not in texto and "Consulta de llegada" not in texto
+
+
+# --- Atajos de rango, lotes solo de chats y agentes en el historial ---
+
+
+def test_formulario_tiene_atajos_de_rango_y_opcion_de_llamadas(entorno, cliente):
+    html = cliente.get("/auditoria-chats/").get_data(as_text=True)
+    for rango in ("semana_anterior", "semana_actual", "ultimos_7", "ultimos_15", "mes_anterior", "mes_actual"):
+        assert f'data-ac-rango="{rango}"' in html
+    assert 'name="incluir_llamadas" value="1"' in html and "checked" in html
+
+
+def test_lote_solo_chats_no_trae_llamadas(entorno_qa, cliente):
+    _crear_lote(cliente, incluir_llamadas=["0"])
+    lote_id = entorno_qa.listar_lotes()[0]["id"]
+    assert entorno_qa.obtener_lote(lote_id)["llamadas_estado"] == "omitido"
+    for _ in range(40):
+        datos = cliente.post(f"/auditoria-chats/lote/{lote_id}/paso", headers={"Accept": "application/json"}).get_json()
+        if datos["accion"] == "fin":
+            break
+    assert datos["accion"] == "fin"
+    assert MultiadminRuta.dias == 0 and entorno_qa.listar_llamadas(lote_id) == []
+    html = cliente.get(f"/auditoria-chats/lote/{lote_id}").get_data(as_text=True)
+    assert "Este lote audita solo chats" in html
+
+
+def test_lote_con_llamadas_marcado_las_incluye(entorno_qa, cliente):
+    _crear_lote(cliente, incluir_llamadas=["0", "1"])
+    assert entorno_qa.obtener_lote(entorno_qa.listar_lotes()[0]["id"]).get("llamadas_estado") != "omitido"
+
+
+def test_historial_de_lotes_muestra_los_agentes(entorno, cliente):
+    _crear_lote(cliente)
+    html = cliente.get("/auditoria-chats/").get_data(as_text=True)
+    tabla = html[html.index("Lote</th>"):]
+    assert "Ana Pérez" in tabla and "Luis Gómez" in tabla

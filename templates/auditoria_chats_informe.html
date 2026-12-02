@@ -68,7 +68,7 @@
     </div>
     <div class="canal">
       <h3>Atención por llamadas</h3>
-      {% if bloque.llamadas %}{{ feedback_llamadas(bloque.llamadas, bloque.resumen_llamadas, url_ticket) }}{% else %}<p class="nota">Sin llamadas en el rango.</p>{% endif %}
+      {% if bloque.llamadas %}{{ feedback_llamadas(bloque.llamadas, bloque.resumen_llamadas, url_ticket) }}{% elif llamadas_estado == "omitido" %}<p class="nota">Este lote no incluye llamadas.</p>{% else %}<p class="nota">Sin llamadas en el rango.</p>{% endif %}
     </div>
   </div>
 </section>

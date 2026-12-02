@@ -66,12 +66,26 @@
           <input type="date" id="ac-fecha-fin" name="fecha_fin" value="{{ fecha_fin }}" required>
         </div>
       </div>
+      <div class="ac-rangos ac-solo-js-flex top-space" data-ac-rangos>
+        <span class="small">Periodo rápido:</span>
+        <button type="button" class="btn secondary" data-ac-rango="semana_anterior">Semana anterior</button>
+        <button type="button" class="btn secondary" data-ac-rango="semana_actual">Esta semana</button>
+        <button type="button" class="btn secondary" data-ac-rango="ultimos_7">Últimos 7 días</button>
+        <button type="button" class="btn secondary" data-ac-rango="ultimos_15">Últimos 15 días</button>
+        <button type="button" class="btn secondary" data-ac-rango="mes_anterior">Mes anterior</button>
+        <button type="button" class="btn secondary" data-ac-rango="mes_actual">Este mes</button>
+      </div>
 
       <div class="row-2 top-space">
         <div>
           <label class="small" for="ac-chats">Chats por agente (máx. {{ chats_por_agente_max }})</label>
           <input type="number" id="ac-chats" name="chats_por_agente" min="1" max="{{ chats_por_agente_max }}" value="{{ chats_por_agente }}" required data-ac-chats>
         </div>
+      </div>
+      <div class="top-space">
+        <input type="hidden" name="incluir_llamadas" value="0">
+        <label class="ac-casilla"><input type="checkbox" name="incluir_llamadas" value="1" checked> Incluir las llamadas de Multiadmin</label>
+        <p class="small">Desmárcalo para auditar solo chats. Las llamadas se pueden traer después desde el lote.</p>
       </div>
 
       {% if bandejas %}
@@ -157,7 +171,8 @@
               <tr>
                 <td>{{ lote.etiqueta }}</td>
                 <td>{{ fecha_lote(lote.since) }} – {{ fecha_lote(lote.until) }}</td>
-                <td>{{ (lote.agentes or [])|length }} × {{ lote.chats_por_agente }}</td>
+                {% set nombres_lote = (lote.agentes or [])|map(attribute="nombre")|list %}
+                <td>{{ nombres_lote[:4]|join(", ") }}{% if nombres_lote|length > 4 %} y {{ nombres_lote|length - 4 }} más{% endif %} <span class="small">· {{ lote.chats_por_agente }} chats c/u</span></td>
                 <td>{{ estados_lote.get(lote.estado, lote.estado) }}</td>
                 <td><a href="{{ url_for('auditoria_chats.ver_lote', lote_id=lote.id) }}">Abrir</a></td>
               </tr>
