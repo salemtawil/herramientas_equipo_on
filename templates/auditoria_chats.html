@@ -87,6 +87,11 @@
         <label class="ac-casilla"><input type="checkbox" name="incluir_llamadas" value="1" checked> Incluir las llamadas de Multiadmin</label>
         <p class="small">Desmárcalo para auditar solo chats. Las llamadas se pueden traer después desde el lote.</p>
       </div>
+      <div class="top-space">
+        <input type="hidden" name="en_cola" value="0">
+        <label class="ac-casilla"><input type="checkbox" name="en_cola" value="1" checked> Poner en la cola de ejecución</label>
+        <p class="small">Los lotes en cola se procesan solos, de uno en uno y en orden de creación; si se agota el cupo diario de la IA, siguen cuando se reinicia. Desmárcalo para procesarlo tú desde el lote.</p>
+      </div>
 
       {% if bandejas %}
         <fieldset class="top-space ac-selector">
@@ -153,6 +158,35 @@
     </form>
   </section>
 
+  {% if cola_lotes %}
+  <section class="card" aria-labelledby="ac-cola-ejecucion-titulo">
+    <div class="page-section-title">
+      <div>
+        <h2 id="ac-cola-ejecucion-titulo">Cola de ejecución</h2>
+        <p class="small">Se procesan solos, de uno en uno: el primero de la lista es el que avanza ahora.</p>
+      </div>
+      <span class="hero-badge hero-badge-soft">{{ cola_lotes|length }}</span>
+    </div>
+    {% if not cola_activa %}<div class="warning">La cola automática no está activa: falta configurar AUDITORIA_CHATS_COLA_TOKEN. Mientras tanto procesa los lotes desde su página.</div>{% endif %}
+    {% if cola_reanuda %}<div class="warning top-space">Se agotó el cupo diario de la IA. La cola sigue sola el {{ cola_reanuda }} (hora local).</div>{% endif %}
+    <div class="table-wrap top-space">
+      <table>
+        <thead><tr><th>#</th><th>Lote</th><th>Estado</th><th></th></tr></thead>
+        <tbody>
+          {% for lote in cola_lotes %}
+            <tr>
+              <td>{{ loop.index }}</td>
+              <td>{{ lote.etiqueta }}</td>
+              <td>{% if loop.first %}En curso · {% else %}En espera · {% endif %}{{ estados_lote.get(lote.estado, lote.estado) }}{% if lote.cola_error %}<br><span class="small">Último error: {{ lote.cola_error }}</span>{% endif %}</td>
+              <td><a href="{{ url_for('auditoria_chats.ver_lote', lote_id=lote.id) }}">Abrir</a></td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+  {% endif %}
+
   <section class="card" aria-labelledby="ac-lotes-titulo">
     <div class="page-section-title">
       <div>
@@ -173,7 +207,7 @@
                 <td>{{ fecha_lote(lote.since) }} – {{ fecha_lote(lote.until) }}</td>
                 {% set nombres_lote = (lote.agentes or [])|map(attribute="nombre")|list %}
                 <td>{{ nombres_lote[:4]|join(", ") }}{% if nombres_lote|length > 4 %} y {{ nombres_lote|length - 4 }} más{% endif %} <span class="small">· {{ lote.chats_por_agente }} chats c/u</span></td>
-                <td>{{ estados_lote.get(lote.estado, lote.estado) }}</td>
+                <td>{{ estados_lote.get(lote.estado, lote.estado) }}{% if lote.en_cola %} · en cola{% endif %}</td>
                 <td><a href="{{ url_for('auditoria_chats.ver_lote', lote_id=lote.id) }}">Abrir</a></td>
               </tr>
             {% endfor %}

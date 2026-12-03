@@ -37,6 +37,21 @@
       </div>
       {% if not ia_activa %}<div class="warning top-space">Sin AUDITORIA_CHATS_AI_API_KEY los chats se leen pero no se auditan.</div>{% endif %}
     {% endif %}
+
+    {% if lote.en_cola or not terminado %}
+      <div class="ac-cola-lote top-space">
+        {% if lote.en_cola %}
+          <p class="small"><strong>En la cola de ejecución</strong>{% if posicion_cola %} · posición {{ posicion_cola }}{% if posicion_cola == 1 %} (es el que avanza ahora){% endif %}{% endif %}. Se procesa solo; no hace falta dejar esta página abierta.</p>
+          {% if reanuda_cola %}<p class="small">Se agotó el cupo diario de la IA: sigue solo el {{ reanuda_cola }} (hora local).</p>{% endif %}
+          {% if lote.cola_error %}<div class="warning">Último error de la cola: {{ lote.cola_error }}</div>{% endif %}
+          {% if not cola_activa %}<div class="warning">La cola automática no está activa: falta configurar AUDITORIA_CHATS_COLA_TOKEN.</div>{% endif %}
+        {% endif %}
+        <form method="post" action="{{ url_for('auditoria_chats.cambiar_cola', lote_id=lote.id) }}">
+          <input type="hidden" name="accion" value="{{ 'quitar' if lote.en_cola else 'poner' }}">
+          <button type="submit" class="btn secondary">{{ 'Quitar de la cola' if lote.en_cola else 'Poner en cola' }}</button>
+        </form>
+      </div>
+    {% endif %}
   </section>
 
   <section class="card" aria-labelledby="ac-resumen-titulo">

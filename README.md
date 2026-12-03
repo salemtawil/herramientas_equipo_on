@@ -98,6 +98,7 @@ Opcionales según funcionalidad:
 - `INCIDENCIAS_CHATS_AI_CUPO_DIARIO` (opcional, Incidencias de chats: máximo de chats confirmados con IA por día; 10 por defecto)
 - `AUDITORIA_CHATS_AI_RAZONAMIENTO` (opcional: `low`, `medium`, `high`; menos razonamiento = respuestas más rápidas. Vacío = no se envía)
 - `AUDITORIA_CHATS_AI_CUPO_DIARIO` (peticiones diarias que permite el plan de la IA; solo sirve para avisar en el selector; con la pauta QA-1.1 cada chat usa 2; por defecto `20`, `0` lo oculta)
+- `AUDITORIA_CHATS_COLA_TOKEN` (opcional): activa la cola de ejecución. Es el token que pg_cron envía a `POST /auditoria-chats/cola/procesar`; sin él la ruta responde 404 y los lotes se procesan a mano.
 - `AUDITORIA_CHATS_MANUAL_VERSION` (respaldo: versión del manual que se usa solo si no hay ninguna activada en el Panel de auditorías; por defecto `3.0`)
 - `CSAT_AI_MAX_CASES` (negativos que la Auditoría CSAT revisa con IA en cada paso; el botón repite pasos hasta revisar todos los pendientes; por defecto `1`, igual que la Auditoría de chats, para que el modelo responda a tiempo y el respaldo alcance a intentarse. La Auditoría CSAT usa la misma IA que la Auditoría de chats: `AUDITORIA_CHATS_AI_*`)
 - `CHATWOOT_BASE_URL`
@@ -247,6 +248,7 @@ Cómo funciona:
 - Antes de enviar un chat a la IA se ocultan correos, teléfonos y números largos. La transcripción solo se guarda mientras se procesa y se borra al terminar; para revisar se vuelve a leer en vivo desde Chatwoot.
 - Se marcan para revisión humana los chats con nota ≤ 3, cliente insatisfecho, confianza baja o error de IA, y además un 10 % al azar del resto como control.
 - Los planes gratuitos tienen un cupo diario (por ejemplo, Gemini 2.5/3 Flash gratis: 20 peticiones al día; Groq: unos 60 chats). El selector de agentes avisa cuando el lote supera `AUDITORIA_CHATS_AI_CUPO_DIARIO`. Si se agota el cupo, el lote queda en «Límite diario de la IA alcanzado; retoma mañana». Conviene crear lotes por turno o por grupos de agentes.
+- **Cola de ejecución:** al crear un lote se puede dejar «Poner en la cola de ejecución» (o usar «Poner en cola» en el lote). Los lotes en cola se procesan solos, de uno en uno y en orden de creación, sin dejar ninguna página abierta. Si se agota el cupo diario, la cola espera al reinicio de Gemini (medianoche del Pacífico + 5 min; 4:05 a. m. de Caracas en invierno de EE. UU., 3:05 a. m. en verano) sin gastar llamadas. El disparador es un job de pg_cron en Supabase que cada minuto llama a `POST /auditoria-chats/cola/procesar` con `Authorization: Bearer <AUDITORIA_CHATS_COLA_TOKEN>`; ver el final de `supabase_chat_audits.sql`.
 - Un chat ya auditado no vuelve a elegirse. Borrar un lote libera sus chats.
 - El filtro usa el agente asignado al final de la conversación: un chat transferido cuenta para quien lo tiene al cierre.
 

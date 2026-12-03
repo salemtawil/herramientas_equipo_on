@@ -733,3 +733,63 @@ def test_historial_de_lotes_muestra_los_agentes(entorno, cliente):
     html = cliente.get("/auditoria-chats/").get_data(as_text=True)
     tabla = html[html.index("Lote</th>"):]
     assert "Ana Pérez" in tabla and "Luis Gómez" in tabla
+
+
+# ---------------------------------------------------------------------------
+# Cola de ejecución
+# ---------------------------------------------------------------------------
+
+TOKEN_COLA = "token-cola-prueba"
+
+
+def _disparar_cola(cliente, token=TOKEN_COLA):
+    cabeceras = {"Authorization": f"Bearer {token}"} if token else {}
+    return cliente.post("/auditoria-chats/cola/procesar", headers=cabeceras)
+
+
+def test_lote_nuevo_entra_en_la_cola_si_se_marca(entorno, cliente):
+    _crear_lote(cliente, en_cola=["0", "1"])
+    _crear_lote(cliente, en_cola=["0"])
+    nuevo, en_cola = entorno.listar_lotes()
+    assert en_cola["en_cola"] is True and nuevo["en_cola"] is False
+
+
+def test_formulario_ofrece_la_cola_marcada(entorno, cliente):
+    html = cliente.get("/auditoria-chats/").get_data(as_text=True)
+    assert 'name="en_cola" value="1" checked' in html
+
+
+def test_disparador_de_cola_exige_token(entorno, cliente, monkeypatch):
+    monkeypatch.delenv("AUDITORIA_CHATS_COLA_TOKEN", raising=False)
+    assert _disparar_cola(cliente).status_code == 404
+    monkeypatch.setenv("AUDITORIA_CHATS_COLA_TOKEN", TOKEN_COLA)
+    assert _disparar_cola(cliente, token="otro").status_code == 401
+    assert _disparar_cola(cliente, token=None).status_code == 401
+
+
+def test_disparador_procesa_la_cola_hasta_terminar(entorno, cliente, monkeypatch):
+    monkeypatch.setenv("AUDITORIA_CHATS_COLA_TOKEN", TOKEN_COLA)
+    _crear_lote(cliente, en_cola=["0", "1"])
+    lote_id = entorno.listar_lotes()[0]["id"]
+    for _ in range(40):
+        respuesta = _disparar_cola(cliente)
+        assert respuesta.status_code == 200
+        if respuesta.get_json()["estado"] == "vacia":
+            break
+    lote = entorno.obtener_lote(lote_id)
+    assert lote["estado"] in ("completado", "con_errores") and lote["en_cola"] is False
+
+
+def test_poner_y_quitar_lote_de_la_cola(entorno, cliente):
+    _crear_lote(cliente, en_cola=["0"])
+    lote_id = entorno.listar_lotes()[0]["id"]
+    cliente.post(f"/auditoria-chats/lote/{lote_id}/cola", data={"accion": "poner"})
+    assert entorno.obtener_lote(lote_id)["en_cola"] is True
+    html = cliente.get(f"/auditoria-chats/lote/{lote_id}").get_data(as_text=True)
+    assert "En la cola de ejecución" in html and "Quitar de la cola" in html
+    indice = cliente.get("/auditoria-chats/").get_data(as_text=True)
+    assert "Cola de ejecución" in indice
+    cliente.post(f"/auditoria-chats/lote/{lote_id}/cola", data={"accion": "quitar"})
+    assert entorno.obtener_lote(lote_id)["en_cola"] is False
+    html = cliente.get(f"/auditoria-chats/lote/{lote_id}").get_data(as_text=True)
+    assert "Poner en cola" in html

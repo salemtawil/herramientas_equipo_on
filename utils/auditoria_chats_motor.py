@@ -123,7 +123,7 @@ def _epoch(dia, hora, tz):
 
 def crear_lote(
     store, *, since, until, alcance, detalle, chats_por_agente, agentes, config_ia, pauta_version=PAUTA_VERSION,
-    incluir_llamadas=True,
+    incluir_llamadas=True, en_cola=False,
 ):
     tz = _obtener_timezone(_timezone())
     detalle = dict(detalle or {})
@@ -158,6 +158,7 @@ def crear_lote(
             "estado": "muestreando",
             "modelo": config_ia.get("model", ""),
             "pauta_version": pauta_version,
+            "en_cola": bool(en_cola),
             **({} if incluir_llamadas or pauta_version != PAUTA_VERSION_QA else {"llamadas_estado": "omitido"}),
         }
     )

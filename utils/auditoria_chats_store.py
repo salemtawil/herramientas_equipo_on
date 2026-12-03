@@ -87,6 +87,12 @@ class SupabaseAuditoriaStore:
     def borrar_lote(self, lote_id):
         self._execute(self.client.table(TABLA_LOTES).delete().eq("id", lote_id))
 
+    def lotes_en_cola(self):
+        """Lotes de la cola de ejecución, en orden de creación (el primero es el que se procesa)."""
+        return self._execute(
+            self.client.table(TABLA_LOTES).select("*").eq("en_cola", True).order("created_at").limit(50)
+        )
+
     # Chats
     def conversaciones_auditadas(self, ids):
         ids = [int(i) for i in ids]
@@ -278,6 +284,10 @@ class MemoriaAuditoriaStore:
     def listar_lotes(self, limite=20):
         lotes = sorted(self.lotes.values(), key=lambda l: l["_orden"], reverse=True)
         return copy.deepcopy(lotes[:limite])
+
+    def lotes_en_cola(self):
+        lotes = sorted((l for l in self.lotes.values() if l.get("en_cola")), key=lambda l: l["_orden"])
+        return copy.deepcopy(lotes)
 
     def borrar_lote(self, lote_id):
         self.lotes.pop(lote_id, None)

@@ -1,6 +1,7 @@
 """Auditoría de chats: muestras aleatorias de Chatwoot auditadas con IA y revisadas por una persona."""
 
 import csv
+import hmac
 import io
 import json
 import logging
@@ -9,6 +10,7 @@ from datetime import date, datetime, timedelta, timezone
 
 from flask import Blueprint, Response, abort, flash, jsonify, redirect, render_template, request, url_for
 
+from utils import auditoria_chats_cola as cola_ejecucion
 from utils import auditoria_chats_motor as motor
 from utils.auditoria_chats_pauta import CRITERIOS, SATISFACCION
 from utils.auditoria_chats_rubrica import (
@@ -214,10 +216,20 @@ def index():
             avisos.append(mensaje_error_publico(exc, "No se pudo leer el manual de procedimientos"))
     llamadas_por_chat = LLAMADAS_IA_POR_CHAT.get(PAUTA_LOTES_NUEVOS, 1)
 
+    estado_cola = {"lotes": [], "reanuda": None}
+    if store:
+        try:
+            estado_cola = cola_ejecucion.estado_cola(store)
+        except AuditoriaChatsError as exc:
+            avisos.append(mensaje_error_publico(exc, "No se pudo leer la cola de ejecución"))
+
     hoy_local = datetime.now(_obtener_timezone(_timezone())).date()
     inicio, fin = motor.rango_semana_anterior(hoy_local, _timezone())
     return render_template(
         "auditoria_chats.html",
+        cola_lotes=estado_cola["lotes"],
+        cola_reanuda=_hora_local(estado_cola["reanuda"]),
+        cola_activa=bool(_token_cola()),
         agentes=agentes,
         grupos=grupos,
         sin_cruce=sin_cruce,
@@ -303,6 +315,7 @@ def crear():
             config_ia=obtener_config_ia(),
             pauta_version=PAUTA_LOTES_NUEVOS,
             incluir_llamadas=_incluir_llamadas(),
+            en_cola=_casilla_marcada("en_cola", por_defecto=False),
         )
     except AuditoriaChatsError as exc:
         flash(mensaje_error_publico(exc, "No se pudo crear el lote"), "warning")
@@ -342,9 +355,21 @@ def ver_lote(lote_id):
     if contexto_llamadas.get("llamadas_en_curso"):
         terminado = False
 
+    posicion_cola = None
+    reanuda_cola = None
+    if lote.get("en_cola"):
+        estado_cola = cola_ejecucion.estado_cola(store)
+        ids = [l["id"] for l in estado_cola["lotes"]]
+        posicion_cola = ids.index(lote["id"]) + 1 if lote["id"] in ids else None
+        if posicion_cola == 1:
+            reanuda_cola = _hora_local(estado_cola["reanuda"])
+
     return render_template(
         "auditoria_chats_lote.html",
         **contexto_llamadas,
+        posicion_cola=posicion_cola,
+        reanuda_cola=reanuda_cola,
+        cola_activa=bool(_token_cola()),
         lote=lote,
         estado_texto=ESTADOS_LOTE.get(lote.get("estado"), lote.get("estado")),
         fecha_lote=_fecha_lote,
@@ -432,6 +457,22 @@ def _incluir_llamadas():
     """La casilla envía «0» (campo oculto) y «1» si está marcada; sin el campo se incluyen."""
     valores = request.form.getlist("incluir_llamadas")
     return valores[-1] == "1" if valores else True
+
+
+def _casilla_marcada(nombre, por_defecto=True):
+    """Casilla con campo oculto «0» delante: sin el campo en el formulario vale `por_defecto`."""
+    valores = request.form.getlist(nombre)
+    return "1" in valores if valores else por_defecto
+
+
+def _token_cola():
+    return os.getenv("AUDITORIA_CHATS_COLA_TOKEN", "").strip()
+
+
+def _hora_local(fecha):
+    if not fecha:
+        return ""
+    return fecha.astimezone(_obtener_timezone(_timezone())).strftime("%d/%m %H:%M")
 
 
 def _url_ticket():
@@ -539,6 +580,49 @@ def paso(lote_id):
         return jsonify(resultado)
     if resultado.get("mensaje"):
         flash(resultado["mensaje"], "warning" if resultado.get("accion") in ("error", "configuracion") else "success")
+    return redirect(url_for("auditoria_chats.ver_lote", lote_id=lote_id))
+
+
+@auditoria_chats_bp.route("/auditoria-chats/cola/procesar", methods=["POST"])
+def procesar_cola():
+    """Disparador de la cola (lo llama pg_cron cada minuto con `Authorization: Bearer <token>`)."""
+    token = _token_cola()
+    if not token:
+        abort(404)
+    recibido = request.headers.get("Authorization", "")
+    if not hmac.compare_digest(recibido.encode(), f"Bearer {token}".encode()):
+        return jsonify({"estado": "no_autorizado"}), 401
+
+    store, error_store = _store_o_error()
+    chatwoot, error_chatwoot = _chatwoot_o_error()
+    if not store or not chatwoot:
+        return jsonify({"estado": "error", "mensaje": error_store or error_chatwoot}), 503
+    config_ia = obtener_config_ia()
+    multiadmin = obtener_multiadmin()
+
+    def ejecutar(lote_id):
+        return motor.ejecutar_paso(store, lote_id, chatwoot, config_ia, multiadmin=multiadmin)
+
+    try:
+        resultado = cola_ejecucion.procesar_cola(store, ejecutar)
+    except AuditoriaChatsError as exc:
+        logger.warning("Fallo al procesar la cola de auditoría de chats: %s", exc)
+        return jsonify({"estado": "error", "mensaje": mensaje_error_publico(exc, "No se pudo leer la cola")}), 503
+    return jsonify(resultado)
+
+
+@auditoria_chats_bp.route("/auditoria-chats/lote/<lote_id>/cola", methods=["POST"])
+def cambiar_cola(lote_id):
+    store, error_store = _store_o_error()
+    if not store:
+        abort(404)
+    _cargar_lote_o_404(store, lote_id)
+    poner = request.form.get("accion") == "poner"
+    store.actualizar_lote(lote_id, {"en_cola": poner, "cola_error": None})
+    flash(
+        "El lote quedó en la cola de ejecución: se procesará solo, en orden." if poner else "El lote salió de la cola.",
+        "success",
+    )
     return redirect(url_for("auditoria_chats.ver_lote", lote_id=lote_id))
 
 

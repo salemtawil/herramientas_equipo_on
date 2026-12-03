@@ -145,3 +145,21 @@ on conflict (version) do nothing;
 update public.chat_audit_manual_versions set activo = true
 where version = (select min(version) from public.chat_audit_manual_versions)
   and not exists (select 1 from public.chat_audit_manual_versions where activo);
+
+-- Cola de ejecución (diciembre 2026): los lotes «en cola» se procesan solos, de uno en uno.
+alter table public.chat_audit_batches add column if not exists en_cola boolean not null default false;
+alter table public.chat_audit_batches add column if not exists cola_error text;
+create index if not exists chat_audit_batches_cola_idx on public.chat_audit_batches (created_at) where en_cola;
+
+-- Disparador (ejecutar a mano una vez; el token es el mismo valor que AUDITORIA_CHATS_COLA_TOKEN en Vercel):
+-- create extension if not exists pg_cron;
+-- create extension if not exists pg_net;
+-- select vault.create_secret('<token>', 'auditoria_chats_cola_token');
+-- select cron.schedule('auditoria-chats-cola', '* * * * *', $$
+--   select net.http_post(
+--     url := 'https://<dominio-de-la-app>/auditoria-chats/cola/procesar',
+--     headers := jsonb_build_object(
+--       'Authorization', 'Bearer ' || (select decrypted_secret from vault.decrypted_secrets where name = 'auditoria_chats_cola_token'),
+--       'Content-Type', 'application/json'),
+--     timeout_milliseconds := 60000);
+-- $$);
