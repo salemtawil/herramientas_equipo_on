@@ -315,7 +315,7 @@ def crear():
             config_ia=obtener_config_ia(),
             pauta_version=PAUTA_LOTES_NUEVOS,
             incluir_llamadas=_incluir_llamadas(),
-            en_cola=_casilla_marcada("en_cola", por_defecto=False),
+            en_cola=True,
         )
     except AuditoriaChatsError as exc:
         flash(mensaje_error_publico(exc, "No se pudo crear el lote"), "warning")
@@ -457,12 +457,6 @@ def _incluir_llamadas():
     """La casilla envía «0» (campo oculto) y «1» si está marcada; sin el campo se incluyen."""
     valores = request.form.getlist("incluir_llamadas")
     return valores[-1] == "1" if valores else True
-
-
-def _casilla_marcada(nombre, por_defecto=True):
-    """Casilla con campo oculto «0» delante: sin el campo en el formulario vale `por_defecto`."""
-    valores = request.form.getlist(nombre)
-    return "1" in valores if valores else por_defecto
 
 
 def _token_cola():

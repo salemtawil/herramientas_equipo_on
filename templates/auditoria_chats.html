@@ -87,11 +87,7 @@
         <label class="ac-casilla"><input type="checkbox" name="incluir_llamadas" value="1" checked> Incluir las llamadas de Multiadmin</label>
         <p class="small">Desmárcalo para auditar solo chats. Las llamadas se pueden traer después desde el lote.</p>
       </div>
-      <div class="top-space">
-        <input type="hidden" name="en_cola" value="0">
-        <label class="ac-casilla"><input type="checkbox" name="en_cola" value="1" checked> Poner en la cola de ejecución</label>
-        <p class="small">Los lotes en cola se procesan solos, de uno en uno y en orden de creación; si se agota el cupo diario de la IA, siguen cuando se reinicia. Desmárcalo para procesarlo tú desde el lote.</p>
-      </div>
+      <p class="small top-space">Los lotes se procesan solos en la cola de ejecución, de uno en uno y en orden de creación; si se agota el cupo diario de la IA, siguen cuando se reinicia. Desde el lote puedes sacarlo de la cola.</p>
 
       {% if bandejas %}
         <fieldset class="top-space ac-selector">

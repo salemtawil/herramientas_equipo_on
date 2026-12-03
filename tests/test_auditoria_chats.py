@@ -747,16 +747,12 @@ def _disparar_cola(cliente, token=TOKEN_COLA):
     return cliente.post("/auditoria-chats/cola/procesar", headers=cabeceras)
 
 
-def test_lote_nuevo_entra_en_la_cola_si_se_marca(entorno, cliente):
-    _crear_lote(cliente, en_cola=["0", "1"])
-    _crear_lote(cliente, en_cola=["0"])
-    nuevo, en_cola = entorno.listar_lotes()
-    assert en_cola["en_cola"] is True and nuevo["en_cola"] is False
-
-
-def test_formulario_ofrece_la_cola_marcada(entorno, cliente):
+def test_lote_nuevo_entra_siempre_en_la_cola(entorno, cliente):
+    _crear_lote(cliente)
+    assert entorno.listar_lotes()[0]["en_cola"] is True
     html = cliente.get("/auditoria-chats/").get_data(as_text=True)
-    assert 'name="en_cola" value="1" checked' in html
+    assert 'name="en_cola"' not in html
+    assert "Los lotes se procesan solos en la cola de ejecución" in html
 
 
 def test_disparador_de_cola_exige_token(entorno, cliente, monkeypatch):
@@ -769,7 +765,7 @@ def test_disparador_de_cola_exige_token(entorno, cliente, monkeypatch):
 
 def test_disparador_procesa_la_cola_hasta_terminar(entorno, cliente, monkeypatch):
     monkeypatch.setenv("AUDITORIA_CHATS_COLA_TOKEN", TOKEN_COLA)
-    _crear_lote(cliente, en_cola=["0", "1"])
+    _crear_lote(cliente)
     lote_id = entorno.listar_lotes()[0]["id"]
     for _ in range(40):
         respuesta = _disparar_cola(cliente)
@@ -781,8 +777,10 @@ def test_disparador_procesa_la_cola_hasta_terminar(entorno, cliente, monkeypatch
 
 
 def test_poner_y_quitar_lote_de_la_cola(entorno, cliente):
-    _crear_lote(cliente, en_cola=["0"])
+    _crear_lote(cliente)
     lote_id = entorno.listar_lotes()[0]["id"]
+    cliente.post(f"/auditoria-chats/lote/{lote_id}/cola", data={"accion": "quitar"})
+    assert entorno.obtener_lote(lote_id)["en_cola"] is False
     cliente.post(f"/auditoria-chats/lote/{lote_id}/cola", data={"accion": "poner"})
     assert entorno.obtener_lote(lote_id)["en_cola"] is True
     html = cliente.get(f"/auditoria-chats/lote/{lote_id}").get_data(as_text=True)
