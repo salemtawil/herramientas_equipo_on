@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_criterio_ia.html" import criterio_ia with context %}
 
 {% block title %}Lote · Auditoría de chats{% endblock %}
 {% block page_name %}Auditoría de chats{% endblock %}
@@ -10,7 +11,8 @@
       <div>
         <p class="small"><a href="{{ url_for('auditoria_chats.index') }}">← Auditoría de chats</a></p>
         <h1>{{ lote.etiqueta }}</h1>
-        <p>{{ fecha_lote(lote.since) }} – {{ fecha_lote(lote.until) }} · {{ (lote.agentes or [])|length }} agentes × {{ lote.chats_por_agente }} chats · Pauta v{{ lote.pauta_version }} · {{ lote.modelo }}</p>
+        <p>{{ fecha_lote(lote.since) }} – {{ fecha_lote(lote.until) }} · {{ (lote.agentes or [])|length }} agentes × {{ lote.chats_por_agente }} chats · {{ lote.modelo }}</p>
+        {{ criterio_ia(criterio, "Criterio de este lote") }}
       </div>
       <span class="hero-badge{% if terminado %} is-ready{% endif %}" data-ac-estado>{{ estado_texto }}</span>
     </div>

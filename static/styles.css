@@ -6117,6 +6117,26 @@ th {
   margin: 0;
 }
 
+.criterio-ia {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 6px;
+  margin: 8px 0 0;
+  color: var(--muted);
+}
+
+.criterio-ia strong {
+  color: var(--title);
+}
+
+.criterio-ia__etiqueta {
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
 .pa-bloqueo {
   flex-basis: 100%;
   max-width: 34ch;

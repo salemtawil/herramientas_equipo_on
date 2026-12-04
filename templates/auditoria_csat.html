@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_criterio_ia.html" import criterio_ia with context %}
 
 {% block title %}Auditoría CSAT{% endblock %}
 {% block page_name %}Auditoría CSAT{% endblock %}
@@ -13,6 +14,10 @@
       <div>
         <h1>Auditoría CSAT</h1>
         <p>Revisa los negativos y descubre cuáles no fueron culpa del agente.</p>
+        {{ criterio_ia(criterio, "Las auditorías nuevas usan") }}
+        {% if contexto and contexto.manual_version %}
+          <p class="criterio-ia small"><span class="criterio-ia__etiqueta">Esta auditoría usó</span> <strong>Manual {{ contexto.manual_version }}</strong></p>
+        {% endif %}
       </div>
       {% if contexto %}
         <div class="csat-barra__estado">
@@ -453,6 +458,7 @@
               <th>CSAT real</th>
               <th>CSAT ajustado</th>
               <th>Por confirmar</th>
+              <th>Manual</th>
               <th></th>
             </tr>
           </thead>
@@ -464,6 +470,7 @@
                 <td>{{ periodo.csat_real }}%</td>
                 <td>{{ periodo.csat_ajustado }}%</td>
                 <td>{{ periodo.negativos_pendientes }}</td>
+                <td>{{ periodo.manual_version or "—" }}</td>
                 <td><a class="csat-link" href="{{ url_for('auditoria_csat.auditoria_csat', period_id=periodo.id) }}">Abrir</a></td>
               </tr>
             {% endfor %}

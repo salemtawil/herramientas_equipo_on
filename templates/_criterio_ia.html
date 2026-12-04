@@ -1,0 +1,10 @@
+{# Línea que indica con qué criterio audita la IA. criterio: {"nombre", "detalle"}. #}
+{% macro criterio_ia(criterio, prefijo="Criterio de la IA", nota="") %}
+  {% if criterio %}
+    <p class="criterio-ia small">
+      <span class="criterio-ia__etiqueta">{{ prefijo }}</span>
+      <strong>{{ criterio.nombre }}</strong>{% if criterio.detalle %} · {{ criterio.detalle }}{% endif %}{% if nota %} · {{ nota }}{% endif %}
+      · <a href="{{ url_for('panel_auditorias.index') }}#pa-manual-titulo">Ver en el Panel de auditorías</a>
+    </p>
+  {% endif %}
+{% endmacro %}

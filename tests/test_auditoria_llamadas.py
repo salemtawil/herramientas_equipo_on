@@ -155,3 +155,53 @@ def test_promedios_separan_las_llamadas_de_buzon():
 def test_sin_buzones_el_promedio_de_buzon_es_none():
     [m] = al.resumen_llamadas_por_agente([_fila(1, 70)])
     assert m["puntaje_conversacion"] == 70.0 and m["puntaje_buzon"] is None
+
+
+# ---------------------------------------------------------------------------
+# Vista de enlaces al crear un lote
+# ---------------------------------------------------------------------------
+
+AGENTES_ENLACE = [{"id": 1, "nombre": "Ana Pérez"}, {"id": 2, "nombre": "Luis Gómez"}, {"id": 3, "nombre": "Marta Ruiz"}]
+
+
+def test_vista_enlaces_guardado_sugerido_y_sin_enlace():
+    guardados = {"Ana P.": 1, "Ana Pérez (2)": 1, "Viejo": None}
+    vista = al.vista_enlaces(AGENTES_ENLACE, {"Luis Gómez", "Ana Pérez (2)", "Otro"}, guardados)
+    assert vista[1] == {"nombre": "Ana P.", "origen": "guardado", "otros": ["Ana Pérez (2)"]}
+    assert vista[2] == {"nombre": "Luis Gómez", "origen": "sugerido", "otros": []}
+    assert vista[3] == {"nombre": "", "origen": "", "otros": []}
+
+
+def test_opciones_enlace_incluye_guardados_y_encontrados_ordenados():
+    opciones = al.opciones_enlace({"Zoe", "Ana P."}, {"Bea": 3, "Viejo": None})
+    assert opciones == ["Ana P.", "Bea", "Viejo", "Zoe"]
+
+
+def test_nombres_en_rango_usa_los_ultimos_dias_y_cuenta_llamadas():
+    pedidos = []
+
+    class Falso:
+        def listar_llamadas(self, desde_ms, hasta_ms):
+            pedidos.append(desde_ms)
+            return [{"agentNumber": "Ana P."}, {"agentNumber": "Ana P."}, {"agentNumber": " "}]
+
+    dia = 86400
+    nombres = al.nombres_en_rango(Falso(), 0, 10 * dia - 1, max_dias=3)
+    assert nombres == {"Ana P.": 6}
+    assert pedidos == [9 * dia * 1000, 8 * dia * 1000, 7 * dia * 1000]
+
+
+def test_guardar_enlaces_elegidos():
+    store = MemoriaAuditoriaStore()
+    store.guardar_emparejamiento("Ana P.", 1)
+    store.guardar_emparejamiento("Luisito", 2)
+    al.guardar_enlaces(
+        store,
+        AGENTES_ENLACE,
+        elegidos={1: "Ana P.", 2: "", 3: "Marta R."},
+        previos={1: "Ana P.", 2: "Luisito", 3: ""},
+    )
+    enlaces = store.emparejamientos()
+    assert enlaces["Ana P."] == {"chatwoot_agente_id": 1, "manual": False}  # sin cambios: no se toca
+    assert enlaces["Luisito"] == {"chatwoot_agente_id": None, "manual": True}  # quitado a mano
+    assert enlaces["Marta R."] == {"chatwoot_agente_id": 3, "manual": True}

@@ -211,6 +211,12 @@ def index():
             manual_cargado = False
             avisos.append(mensaje_error_publico(exc, "No se pudo leer el manual de procedimientos"))
     llamadas_por_chat = LLAMADAS_IA_POR_CHAT.get(PAUTA_LOTES_NUEVOS, 1)
+    criterio = None
+    if store and PAUTA_LOTES_NUEVOS in motor.PAUTAS_QA:
+        try:
+            criterio = pautas.criterio_vigente(store, "chats")
+        except AuditoriaChatsError as exc:
+            logger.warning("No se pudo leer el criterio vigente: %s", exc)
 
     estado_cola = {"lotes": [], "reanuda": None}
     if store:
@@ -233,6 +239,7 @@ def index():
         cupo_diario=_cupo_diario() // llamadas_por_chat,
         llamadas_por_chat=llamadas_por_chat,
         manual_cargado=manual_cargado,
+        criterio=criterio,
         version_manual=version,
         lotes=lotes,
         estados_lote=ESTADOS_LOTE,
@@ -375,6 +382,7 @@ def ver_lote(lote_id):
         feedback=motor.feedback_por_agente(chats),
         feedback_qa=motor.feedback_por_agente_qa(chats, pauta) if motor.es_lote_qa(lote) else [],
         pauta=pauta,
+        criterio=pautas.criterio_de_lote(lote),
         estados_qa=pauta.estados,
         estado_efectivo=motor.estado_efectivo,
         qa_efectivo=motor.qa_efectivo,
@@ -715,6 +723,7 @@ def ver_chat(chat_id):
         siguiente=_siguiente_por_revisar(store, lote["id"], chat["id"]),
         es_qa=es_qa,
         pauta=pauta,
+        criterio=pautas.criterio_de_lote(lote),
         resultados_qa=RESULTADOS,
         etiquetas_resultados=pauta.etiquetas_resultados,
         estados_qa=pauta.estados,

@@ -855,3 +855,39 @@ def test_lote_manual_muestra_su_rubrica(entorno, cliente):
     assert "Excelente" in html and "91,7" in html and "nota provisional o sin nota" in html
     informe = cliente.get(f"/auditoria-chats/lote/{lote['id']}/informe")
     assert informe.status_code == 200 and "rúbrica Manual v9" in informe.get_data(as_text=True)
+
+
+# ---------------------------------------------------------------------------
+# Revisión de enlaces con Análisis de llamadas al crear el lote
+# ---------------------------------------------------------------------------
+
+
+def test_formulario_muestra_enlaces_guardados(entorno_qa, cliente):
+    entorno_qa.guardar_emparejamiento("Ana P.", 1, manual=True)
+    html = cliente.get("/auditoria-chats/").get_data(as_text=True)
+    assert "Enlace con Análisis de llamadas" in html
+    assert 'name="enlace_1"' in html and 'name="enlace_2"' in html
+    assert '<option value="Ana P." selected>' in html
+
+
+def test_buscar_nombres_de_llamadas_sugiere_enlaces(entorno_qa, cliente):
+    datos = cliente.get(
+        "/auditoria-chats/llamadas/enlaces?fecha_inicio=2025-11-09&fecha_fin=2025-11-15"
+    ).get_json()
+    assert datos["error"] == ""
+    assert "Luis G." in datos["opciones"] and datos["llamadas"]["Ana Pérez"] == 2
+    assert datos["enlaces"]["1"] == {"nombre": "Ana Pérez", "origen": "sugerido", "otros": []}
+    assert datos["enlaces"]["2"]["nombre"] == ""
+
+
+def test_crear_lote_guarda_los_enlaces_elegidos(entorno_qa, cliente):
+    _crear_lote(cliente, agentes=["1", "2"], enlace_1="Ana Pérez", enlace_previo_1="Ana Pérez",
+                enlace_2="Luis G.", enlace_previo_2="")
+    enlaces = entorno_qa.emparejamientos()
+    assert enlaces["Luis G."] == {"chatwoot_agente_id": 2, "manual": True}
+    assert enlaces["Ana Pérez"] == {"chatwoot_agente_id": 1, "manual": True}
+
+
+def test_crear_lote_solo_chats_no_toca_enlaces(entorno_qa, cliente):
+    _crear_lote(cliente, agentes=["2"], incluir_llamadas=["0"], enlace_2="Luis G.", enlace_previo_2="")
+    assert entorno_qa.emparejamientos() == {}

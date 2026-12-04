@@ -284,6 +284,114 @@
 
   if (typeof window !== "undefined") window.AuditoriaChatsRangos = { calcularRango, fechaIso };
 
+  // Enlace con Análisis de llamadas: muestra el nombre de Multiadmin de cada agente marcado y deja cambiarlo.
+  function iniciarEnlaces() {
+    const panel = document.querySelector("[data-ac-enlaces]");
+    if (!panel) return;
+    const formulario = panel.closest("form");
+    const boton = panel.querySelector("[data-ac-enlaces-buscar]");
+    const estado = panel.querySelector("[data-ac-enlaces-estado]");
+    const vacio = panel.querySelector("[data-ac-enlaces-vacio]");
+    const filas = Array.from(panel.querySelectorAll("[data-ac-enlace-fila]"));
+    const llamadas = formulario.querySelector('input[type="checkbox"][name="incluir_llamadas"]');
+    const desde = document.getElementById("ac-fecha-inicio");
+    const hasta = document.getElementById("ac-fecha-fin");
+    let rangoBuscado = "";
+    let buscando = false;
+
+    function marcados() {
+      return new Set(
+        Array.from(formulario.querySelectorAll('input[name="agentes"]:checked')).map((c) => c.value)
+      );
+    }
+
+    function rangoActual() {
+      return (desde ? desde.value : "") + "|" + (hasta ? hasta.value : "");
+    }
+
+    function refrescar() {
+      panel.hidden = Boolean(llamadas && !llamadas.checked);
+      const ids = marcados();
+      filas.forEach((fila) => {
+        fila.hidden = !ids.has(fila.getAttribute("data-ac-enlace-fila"));
+      });
+      if (vacio) vacio.hidden = ids.size > 0;
+      if (!panel.hidden && ids.size > 0 && rangoBuscado !== rangoActual()) buscar();
+    }
+
+    function etiqueta(nombre, conteo) {
+      return conteo ? nombre + " (" + conteo + (conteo === 1 ? " llamada)" : " llamadas)") : nombre;
+    }
+
+    function aplicar(datos) {
+      const conteos = datos.llamadas || {};
+      const origenes = datos.origenes || {};
+      filas.forEach((fila) => {
+        const id = fila.getAttribute("data-ac-enlace-fila");
+        const select = fila.querySelector("[data-ac-enlace-select]");
+        const previo = fila.querySelector("[data-ac-enlace-previo]");
+        const origen = fila.querySelector("[data-ac-enlace-origen]");
+        const enlace = (datos.enlaces || {})[id] || { nombre: "", origen: "", otros: [] };
+        const valor = select.hasAttribute("data-ac-tocado") ? select.value : enlace.nombre;
+        const primera = select.options[0];
+        select.replaceChildren(primera);
+        (datos.opciones || []).forEach((nombre) => select.add(new Option(etiqueta(nombre, conteos[nombre]), nombre)));
+        select.value = valor;
+        previo.value = enlace.nombre;
+        if (!select.hasAttribute("data-ac-tocado")) {
+          let texto = origenes[enlace.origen] || "";
+          if (enlace.otros && enlace.otros.length) texto += " · también: " + enlace.otros.join(", ");
+          if (enlace.nombre && !conteos[enlace.nombre]) texto += " · sin llamadas en estos días";
+          origen.textContent = texto;
+        }
+      });
+    }
+
+    async function buscar() {
+      if (buscando) return;
+      buscando = true;
+      rangoBuscado = rangoActual();
+      boton.disabled = true;
+      estado.textContent = "Buscando nombres en Análisis de llamadas…";
+      try {
+        const params = new URLSearchParams({ fecha_inicio: desde.value, fecha_fin: hasta.value });
+        const respuesta = await fetch(panel.getAttribute("data-url") + "?" + params.toString(), {
+          headers: { Accept: "application/json" },
+          credentials: "same-origin",
+        });
+        if (!respuesta.ok) throw new Error("HTTP " + respuesta.status);
+        const datos = await respuesta.json();
+        aplicar(datos);
+        const total = Object.keys(datos.llamadas || {}).length;
+        estado.textContent = datos.error
+          ? datos.error + " Se muestran solo los enlaces ya registrados."
+          : total + (total === 1 ? " nombre encontrado" : " nombres encontrados") + " en las llamadas de los últimos días del periodo.";
+      } catch (error) {
+        rangoBuscado = "";
+        estado.textContent = "No se pudieron buscar los nombres (" + error.message + "). Vuelve a intentarlo.";
+      } finally {
+        buscando = false;
+        boton.disabled = false;
+      }
+    }
+
+    panel.addEventListener("change", (evento) => {
+      const select = evento.target.closest("[data-ac-enlace-select]");
+      if (!select) return;
+      select.setAttribute("data-ac-tocado", "");
+      const origen = select.closest("tr").querySelector("[data-ac-enlace-origen]");
+      origen.textContent = select.value ? "Elegido a mano" : "Sin enlace (elegido a mano)";
+    });
+    boton.addEventListener("click", () => {
+      rangoBuscado = "";
+      buscar();
+    });
+    // «Todos», «Ninguno» y los atajos de periodo cambian las casillas o fechas sin evento «change».
+    formulario.addEventListener("change", () => setTimeout(refrescar, 0));
+    formulario.addEventListener("click", () => setTimeout(refrescar, 0));
+    refrescar();
+  }
+
   // Informe del lote: el botón abre la impresión del navegador («Guardar como PDF»).
   function iniciarImpresion() {
     document.querySelectorAll("[data-ac-imprimir]").forEach((boton) => {
@@ -297,5 +405,6 @@
     iniciarRevisor();
     iniciarImpresion();
     iniciarRangos();
+    iniciarEnlaces();
   });
 })();

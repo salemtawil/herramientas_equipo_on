@@ -38,7 +38,7 @@ from utils.auditoria_chats_manual import expandir_codigos, version_activa
 from utils.auditoria_chats_store import obtener_store as obtener_store_manual
 from utils.auditoria_criterios_equipo import TOPE_MANUAL_CSAT, secciones_csat
 from utils.auditoria_csat_criterios import SeccionesManual
-from utils.auditoria_pauta import rubrica_de_version, secciones_para_csat
+from utils.auditoria_pauta import criterio_vigente, rubrica_de_version, secciones_para_csat
 from utils.auditoria_csat_criterios import construir_instrucciones as construir_instrucciones_criterios
 from utils.ia_chat import IAConfigError, IARateLimitError, IARespuestaError, IATemporalError, completar_json
 from utils.ia_chat import obtener_config_ia as obtener_config_ia_compartida
@@ -1212,6 +1212,7 @@ def construir_contexto_analisis(estado):
         "analysis_id": estado.get("analysis_id", ""),
         "modo": estado.get("modo") or "csv",
         "prueba": bool(estado.get("prueba")),
+        "manual_version": estado.get("manual_version") or "",
         "period_id": estado.get("period_id") or "",
         "periodo_texto": estado.get("periodo_texto") or "",
         "auditados_humana": sum(1 for fila in negativos if fila.get("origen_decision") == "humana"),
@@ -1536,6 +1537,8 @@ def reconstruir_estado_guardado(period_id):
     fusionar_guardado(filas, store.negativos(periodo["id"]))
     estado = construir_estado_chatwoot(filas, periodo.get("tipo_periodo") or "personalizado", inicio, fin, False)
     estado["period_id"] = periodo["id"]
+    if periodo.get("manual_version"):
+        estado["manual_version"] = periodo["manual_version"]
     guardar_analisis(estado)
     return estado
 
@@ -1560,6 +1563,17 @@ def preparar_transcripciones_ia(estado):
     if not candidatos:
         return []
     return cargar_transcripciones(candidatos, obtener_chatwoot(), _timezone(), CSAT_IA_MAX_TRANSCRIPT_CHARS)
+
+
+def criterio_csat(prueba):
+    """Criterio con el que la IA audita los negativos ahora. En modo prueba no se consulta Supabase."""
+    if prueba:
+        return {"nombre": "Criterios del equipo", "detalle": "en Modo prueba la IA no consulta el manual"}
+    try:
+        return criterio_vigente(obtener_store_manual(), "csat")
+    except Exception as exc:
+        logger.warning("No se pudo leer el criterio vigente de CSAT: %s", exc)
+        return None
 
 
 def listar_guardadas():
@@ -1801,6 +1815,7 @@ def auditoria_csat():
 
     return render_template(
         "auditoria_csat.html",
+        criterio=criterio_csat(formulario["prueba"]),
         mensaje=mensaje,
         advertencia=advertencia,
         contexto=contexto_analisis,

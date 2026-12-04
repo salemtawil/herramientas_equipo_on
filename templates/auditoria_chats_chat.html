@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_criterio_ia.html" import criterio_ia with context %}
 
 {% block title %}Revisar chat #{{ chat.conversation_id }} · Auditoría de chats{% endblock %}
 {% block page_name %}Auditoría de chats{% endblock %}
@@ -14,6 +15,7 @@
         <p class="small"><a href="{{ url_for('auditoria_chats.ver_lote', lote_id=lote.id) }}">← {{ lote.etiqueta }}</a></p>
         <h1>Chat #{{ chat.conversation_id }} · {{ chat.agente_nombre }}</h1>
         <p>{{ chat.turno or "Sin turno" }}{% if chat.motivo_revision == "control" %} · Muestra de control{% elif chat.motivo_revision == "marcado" %} · Marcado por la IA{% endif %}</p>
+        {{ criterio_ia(criterio, "Criterio del lote") }}
       </div>
       {% if url_chatwoot %}<a class="btn secondary" href="{{ url_chatwoot }}" target="_blank" rel="noopener noreferrer">Abrir en Chatwoot</a>{% endif %}
     </div>

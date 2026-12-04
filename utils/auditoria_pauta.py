@@ -698,3 +698,43 @@ def texto_decision_csat(rubrica):
         "Separa resultado del servicio, causa del problema y conducta del agente; una falla del sistema no prueba "
         "culpa del agente ni borra una falta independiente demostrada. Aplica los tiempos y reglas del manual.\n"
     )
+
+
+# --- Qué criterio usa cada auditoría (para mostrarlo en pantalla) ---------------------------------------------
+
+
+def _detalle_rubrica(rubrica):
+    verificaciones = sum(len(c["verificaciones"]) for c in rubrica["criterios"])
+    return f"rúbrica del manual ({len(rubrica['criterios'])} criterios, {verificaciones} verificaciones)"
+
+
+def criterio_vigente(store, para="chats"):
+    """Criterio con el que se audita ahora: {"nombre", "detalle"}. `para`: "chats" o "csat"."""
+    from utils.auditoria_chats_manual import version_activa
+
+    version = version_activa(store)
+    if not store.indice_manual(version):
+        return {"nombre": "Sin manual activo", "detalle": "sube y activa uno en el Panel de auditorías"}
+    rubrica, _ = rubrica_de_version(store, version)
+    if rubrica and (para == "chats" or rubrica.get("atribucion")):
+        detalle = _detalle_rubrica(rubrica)
+        if para == "csat":
+            detalle = "atribución de negativos y " + detalle
+        return {"nombre": f"Manual {version}", "detalle": detalle}
+    if para == "csat":
+        return {"nombre": "Criterios del equipo", "detalle": f"con secciones del manual {version}"}
+    return {"nombre": qa.PAUTA_VERSION_QA, "detalle": f"con secciones del manual {version}"}
+
+
+def criterio_de_lote(lote):
+    """Criterio con el que se creó (y se audita) un lote de chats."""
+    lote = lote or {}
+    detalle = lote.get("alcance_detalle") or {}
+    manual = detalle.get("manual_version")
+    pauta = pauta_de_lote(lote)
+    if pauta.es_manual:
+        return {"nombre": f"Manual {manual or pauta.rubrica.get('version') or ''}".strip(),
+                "detalle": _detalle_rubrica(pauta.rubrica)}
+    if lote.get("pauta_version") == qa.PAUTA_VERSION_QA:
+        return {"nombre": qa.PAUTA_VERSION_QA, "detalle": f"con secciones del manual {manual}" if manual else ""}
+    return {"nombre": f"Pauta v{lote.get('pauta_version') or '1'}", "detalle": "pauta anterior de 7 criterios"}

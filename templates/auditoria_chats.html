@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_criterio_ia.html" import criterio_ia with context %}
 
 {% block title %}Auditoría de chats{% endblock %}
 {% block page_name %}Auditoría de chats{% endblock %}
@@ -10,6 +11,7 @@
       <div>
         <h1>Auditoría de chats</h1>
         <p>Toma chats al azar de cada agente en un rango de fechas, los audita con IA según la pauta y deja la revisión final a una persona.</p>
+        {{ criterio_ia(criterio, "Los lotes nuevos usan") }}
       </div>
       <span class="hero-badge">Calidad</span>
     </div>

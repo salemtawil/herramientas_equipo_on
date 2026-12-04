@@ -6,6 +6,7 @@ Multiadmin se anonimizan antes de guardarse.
 
 import json
 import re
+import time
 import unicodedata
 from datetime import datetime, timezone
 
@@ -131,6 +132,72 @@ def emparejar(agentes_lote, nombres_multiadmin, guardados):
         if len(candidatos) == 1 and candidatos[0] not in guardados and candidatos[0] not in resultado:
             resultado[candidatos[0]] = int(agente["id"])
     return resultado
+
+
+# ---------------------------------------------------------------------------
+# Revisión de enlaces al crear un lote
+# ---------------------------------------------------------------------------
+
+SEGUNDOS_DIA = 86400
+DIAS_NOMBRES = 7
+SEGUNDOS_NOMBRES = 35
+
+
+def vista_enlaces(agentes, nombres_multiadmin, guardados):
+    """{id de agente: {nombre, origen, otros}}: el nombre de Multiadmin que se usará para cada agente.
+
+    `origen` es «guardado» (enlace ya registrado), «sugerido» (coincide por nombre) o «» (sin enlace).
+    """
+    guardados = guardados or {}
+    sugeridos = emparejar(agentes, nombres_multiadmin, guardados)
+    vista = {}
+    for agente in agentes:
+        agente_id = int(agente["id"])
+        propios = sorted(n for n, i in guardados.items() if i is not None and int(i) == agente_id)
+        if propios:
+            vista[agente_id] = {"nombre": propios[0], "origen": "guardado", "otros": propios[1:]}
+            continue
+        sugerido = sorted(n for n, i in sugeridos.items() if i == agente_id)
+        vista[agente_id] = {"nombre": sugerido[0] if sugerido else "", "origen": "sugerido" if sugerido else "", "otros": []}
+    return vista
+
+
+def opciones_enlace(nombres_multiadmin, guardados):
+    """Nombres de Multiadmin que se pueden elegir: los encontrados en el rango y los ya registrados."""
+    return sorted(set(nombres_multiadmin) | set(guardados or {}), key=lambda n: (_normalizar_nombre(n), n))
+
+
+def nombres_en_rango(multiadmin, since, until, max_dias=DIAS_NOMBRES, segundos=SEGUNDOS_NOMBRES, reloj=time.monotonic):
+    """{nombre de agente en Multiadmin: llamadas} de los últimos `max_dias` días del rango."""
+    inicio = reloj()
+    dias = list(range(int(since), int(until) + 1, SEGUNDOS_DIA))[-max_dias:]
+    nombres = {}
+    for dia in reversed(dias):
+        if reloj() - inicio >= segundos:
+            break
+        for item in multiadmin.listar_llamadas(dia * 1000, min(dia + SEGUNDOS_DIA - 1, int(until)) * 1000 + 999):
+            nombre = str(item.get("agentNumber") or "").strip()
+            if nombre:
+                nombres[nombre] = nombres.get(nombre, 0) + 1
+    return nombres
+
+
+def guardar_enlaces(store, agentes, elegidos, previos):
+    """Registra como manuales los enlaces que la persona eligió o quitó al crear el lote."""
+    guardados = {n: v.get("chatwoot_agente_id") for n, v in store.emparejamientos().items()}
+    for agente in agentes:
+        agente_id = int(agente["id"])
+        elegido = str(elegidos.get(agente_id) or "").strip()
+        previo = str(previos.get(agente_id) or "").strip()
+        if elegido:
+            if guardados.get(elegido) != agente_id:
+                store.guardar_emparejamiento(elegido, agente_id, manual=True)
+            continue
+        quitar = {n for n, i in guardados.items() if i is not None and int(i) == agente_id}
+        if previo:
+            quitar.add(previo)
+        for nombre in quitar:
+            store.guardar_emparejamiento(nombre, None, manual=True)
 
 
 # ---------------------------------------------------------------------------
