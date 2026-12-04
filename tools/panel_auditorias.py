@@ -45,11 +45,13 @@ def _store_o_error():
 
 
 def _versiones_en_uso(store):
-    return {
-        (lote.get("alcance_detalle") or {}).get("manual_version")
-        for lote in store.lotes_en_curso()
-        if (lote.get("alcance_detalle") or {}).get("manual_version")
-    }
+    """Versión del manual → lotes en curso o con errores por reintentar que la usan."""
+    en_uso = {}
+    for lote in store.lotes_en_curso():
+        version = (lote.get("alcance_detalle") or {}).get("manual_version")
+        if version:
+            en_uso.setdefault(version, []).append(lote)
+    return en_uso
 
 
 def _datos_manual(store):
@@ -63,7 +65,7 @@ def _datos_manual(store):
         fila["rubrica"] = resumen_rubrica(pautas.rubrica_de_version(store, fila["version"])[0])
         # Un manual con rúbrica propia no depende de las secciones que usaba QA-1.1.
         fila["faltantes"] = [] if fila["rubrica"] else codigos_faltantes([s["codigo"] for s in indice], referenciados)
-        fila["en_uso"] = fila["version"] in en_uso
+        fila["en_uso"] = en_uso.get(fila["version"], [])
     respaldo = None
     if not activa and store.indice_manual(version_manual()):
         respaldo = version_manual()

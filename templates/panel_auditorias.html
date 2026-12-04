@@ -222,7 +222,7 @@
             {% for v in versiones %}
               <tr>
                 <td><strong>{{ v.version }}</strong></td>
-                <td>{% if v.activo %}<span class="chip pa-chip--activo">Activo</span>{% else %}<span class="chip">Borrador</span>{% endif %}{% if v.en_uso %} <span class="small">· lo usa un lote en curso</span>{% endif %}</td>
+                <td>{% if v.activo %}<span class="chip pa-chip--activo">Activo</span>{% else %}<span class="chip">Borrador</span>{% endif %}{% if v.en_uso %} <span class="small">· lo usa{{ "n" if v.en_uso|length > 1 else "" }} {{ v.en_uso|length }} lote{{ "s" if v.en_uso|length > 1 else "" }}</span>{% endif %}</td>
                 <td class="pa-archivo">{{ v.archivo or "—" }}</td>
                 <td>{{ v.secciones }} · {{ "{:,}".format(v.caracteres or 0).replace(",", ".") }} car.</td>
                 <td>{{ (v.cargado_en or "")[:10] }}</td>
@@ -247,7 +247,12 @@
                       <form method="post" action="{{ url_for('panel_auditorias.activar_manual', version=v.version) }}" data-confirm="Los lotes nuevos de chats y la Auditoría CSAT usarán el manual {{ v.version }}." data-confirm-accept="Activar">
                         <button type="submit" class="btn secondary">Activar</button>
                       </form>
-                      {% if not v.en_uso %}
+                      {% if v.en_uso %}
+                        <p class="small pa-bloqueo">Para borrarlo, espera a que termine o borra:
+                          {% for l in v.en_uso %}<a href="{{ url_for('auditoria_chats.ver_lote', lote_id=l.id) }}">{{ l.etiqueta }}</a> ({{ estados_lote.get(l.estado, l.estado) }}){% if not loop.last %}; {% endif %}{% endfor %}.
+                          {% if v.en_uso|selectattr("estado", "equalto", "con_errores")|list %}Un lote con errores cuenta como en curso hasta que reintentes sus errores o lo borres.{% endif %}
+                        </p>
+                      {% else %}
                         <form method="post" action="{{ url_for('panel_auditorias.borrar_manual', version=v.version) }}" data-confirm="Se borrará el manual {{ v.version }} con todas sus secciones. Las auditorías ya hechas no cambian. No se puede deshacer." data-confirm-accept="Borrar manual">
                           <button type="submit" class="btn secondary pa-borrar">Borrar</button>
                         </form>

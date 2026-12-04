@@ -109,6 +109,16 @@ def test_no_borra_version_de_lote_en_curso(store):
     assert store.indice_manual("3.0")
 
 
+def test_panel_explica_que_lote_bloquea_el_borrado(store):
+    _cargar(store, "3.0")
+    _cargar(store, "3.1", activar=True)
+    store.crear_lote({"etiqueta": "Lote viejo", "estado": "con_errores", "alcance_detalle": {"manual_version": "3.0"}})
+    html = app.test_client().get("/auditorias/").get_data(as_text=True)
+    assert "lo usa 1 lote" in html and "Lote viejo</a> (Completado con errores)" in html
+    assert "reintentes sus errores o lo borres" in html
+    assert 'action="/auditorias/manual/3.0/borrar"' not in html
+
+
 def test_codigos_faltantes_considera_subsecciones():
     assert codigos_faltantes(["1.7.1", "1.7.2"], ["1.7", "1.8"]) == ["1.8"]
 
