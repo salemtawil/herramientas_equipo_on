@@ -14,16 +14,12 @@ from utils import auditoria_chats_cola as cola_ejecucion
 from utils import auditoria_chats_motor as motor
 from utils.auditoria_chats_pauta import CRITERIOS, SATISFACCION
 from utils.auditoria_chats_rubrica import (
-    CRITERIOS_QA,
-    ESTADOS_QA,
-    ETIQUETAS_RESULTADOS,
-    FALLAS_CRITICAS,
     PAUTA_VERSION_QA,
     PROCEDIMIENTOS,
     RESULTADOS,
-    calcular_qa,
     resultados_criterios,
 )
+from utils import auditoria_pauta as pautas
 from utils.auditoria_chats_manual import version_activa, version_manual
 from utils import multiadmin_llamadas
 from utils.auditoria_llamadas import resumen_llamadas_por_agente
@@ -107,7 +103,7 @@ def _quiere_json():
 
 SIN_TURNO = "Sin turno asignado"
 PAUTA_LOTES_NUEVOS = PAUTA_VERSION_QA
-LLAMADAS_IA_POR_CHAT = {PAUTA_VERSION_QA: 2}
+LLAMADAS_IA_POR_CHAT = {PAUTA_VERSION_QA: 2, pautas.PAUTA_MANUAL: 2}
 CUPO_DIARIO_DEFAULT = 20
 
 
@@ -208,7 +204,7 @@ def index():
 
     manual_cargado = True
     version = version_activa(store) if store else version_manual()
-    if store and PAUTA_LOTES_NUEVOS == PAUTA_VERSION_QA:
+    if store and PAUTA_LOTES_NUEVOS in motor.PAUTAS_QA:
         try:
             manual_cargado = bool(store.indice_manual(version))
         except AuditoriaChatsError as exc:
@@ -351,6 +347,7 @@ def ver_lote(lote_id):
     progreso = motor._progreso(chats)
     porcentaje = round(progreso["auditados"] * 100 / progreso["total"]) if progreso["total"] else 0
     terminado = lote.get("estado") in ("completado", "con_errores") and not progreso["pendientes"]
+    pauta = pautas.pauta_de_lote(lote)
     contexto_llamadas = _contexto_llamadas(store, lote, chats) if motor.es_lote_qa(lote) else {}
     if contexto_llamadas.get("llamadas_en_curso"):
         terminado = False
@@ -373,11 +370,12 @@ def ver_lote(lote_id):
         lote=lote,
         estado_texto=ESTADOS_LOTE.get(lote.get("estado"), lote.get("estado")),
         fecha_lote=_fecha_lote,
-        resumen=motor.resumen_por_agente(chats),
+        resumen=motor.resumen_por_agente(chats, pauta),
         es_qa=motor.es_lote_qa(lote),
         feedback=motor.feedback_por_agente(chats),
-        feedback_qa=motor.feedback_por_agente_qa(chats) if motor.es_lote_qa(lote) else [],
-        estados_qa=ESTADOS_QA,
+        feedback_qa=motor.feedback_por_agente_qa(chats, pauta) if motor.es_lote_qa(lote) else [],
+        pauta=pauta,
+        estados_qa=pauta.estados,
         estado_efectivo=motor.estado_efectivo,
         qa_efectivo=motor.qa_efectivo,
         todos=sorted(vigentes, key=lambda c: (motor._normalizar_nombre(c.get("agente_nombre", "")), str(c.get("conversacion_fecha") or ""))),
@@ -416,7 +414,8 @@ def informe(lote_id):
     contexto = _contexto_llamadas(store, lote, chats)
     llamadas = store.listar_llamadas(lote_id)
     nombres = {int(a["id"]): a.get("nombre", "") for a in lote.get("agentes") or []}
-    estados = {clave: 0 for clave in ESTADOS_QA}
+    pauta = pautas.pauta_de_lote(lote)
+    estados = {clave: 0 for clave in pauta.estados}
     for chat in auditados:
         estado = motor.estado_efectivo(chat)
         if estado in estados:
@@ -433,7 +432,8 @@ def informe(lote_id):
         fecha_lote=_fecha_lote,
         generado=datetime.now(_obtener_timezone(_timezone())).strftime("%d/%m/%Y %H:%M"),
         logo=_logo_informe(),
-        estados_qa=ESTADOS_QA,
+        pauta=pauta,
+        estados_qa=pauta.estados,
         estado_efectivo=motor.estado_efectivo,
         qa_efectivo=motor.qa_efectivo,
         total={
@@ -483,7 +483,9 @@ def _contexto_llamadas(store, lote, chats):
         llamadas = []
     metricas = {int(m["agente_id"]): m for m in resumen_llamadas_por_agente(llamadas)}
     resumen_ia = lote.get("feedback_llamadas") or {}
-    feedback_chats = {int(f["agente_id"]): f for f in motor.feedback_por_agente_qa(chats)}
+    feedback_chats = {
+        int(f["agente_id"]): f for f in motor.feedback_por_agente_qa(chats, pautas.pauta_de_lote(lote))
+    }
     estado = lote.get("llamadas_estado") or "pendiente"
 
     feedback_agentes = []
@@ -685,6 +687,7 @@ def ver_chat(chat_id):
     lote = _cargar_lote_o_404(store, chat["batch_id"])
 
     es_qa = motor.es_lote_qa(lote)
+    pauta = pautas.pauta_de_lote(lote)
     mensajes, url_chatwoot = [], ""
     chatwoot, error_chatwoot = _chatwoot_o_error()
     if chatwoot:
@@ -711,39 +714,50 @@ def ver_chat(chat_id):
         url_chatwoot=url_chatwoot,
         siguiente=_siguiente_por_revisar(store, lote["id"], chat["id"]),
         es_qa=es_qa,
-        criterios_qa=CRITERIOS_QA,
+        pauta=pauta,
         resultados_qa=RESULTADOS,
-        etiquetas_resultados=ETIQUETAS_RESULTADOS,
-        estados_qa=ESTADOS_QA,
-        fallas_criticas=FALLAS_CRITICAS,
+        etiquetas_resultados=pauta.etiquetas_resultados,
+        estados_qa=pauta.estados,
+        fallas_criticas=pauta.fallas,
         procedimientos=PROCEDIMIENTOS,
         criterios_efectivos=motor.criterios_efectivos(chat) if es_qa else {},
-        estado_precargado=_estado_precargado(chat) if es_qa else None,
+        estado_precargado=_estado_precargado(chat, pauta) if es_qa else None,
     )
 
 
-def _estado_precargado(chat):
+def _calculo_revisado(chat, pauta, criterios=None, fallas=None):
+    resultado = chat.get("ia_resultado") or {}
+    if fallas is None:
+        fallas = (chat.get("revision") or {}).get("fallas") or {}
+    confirmadas = sum(1 for v in fallas.values() if v == "confirmada")
+    return pauta.calcular(
+        motor.criterios_efectivos(chat) if criterios is None else criterios, confirmadas, 0,
+        resultado.get("falta_evidencia_esencial", False),
+    )
+
+
+def _estado_precargado(chat, pauta):
     """Estado sugerido para el formulario de revisión: el del revisor, si no el recalculado."""
     if chat.get("estado_final"):
         return chat["estado_final"]
-    fallas = (chat.get("revision") or {}).get("fallas") or {}
-    calculo = calcular_qa(motor.criterios_efectivos(chat), sum(1 for v in fallas.values() if v == "confirmada"))
-    return calculo["estado"] if calculo["estado"] in ESTADOS_FINALES_REVISION else None
+    calculo = _calculo_revisado(chat, pauta)
+    return calculo["estado"] if calculo["estado"] in pauta.estados_finales or pauta.es_manual else None
 
 
-ESTADOS_FINALES_REVISION = ("aprobado", "necesita_mejorar", "no_aprobado")
 DECISIONES_FALLA = ("confirmada", "descartada")
 
 
-def _revisar_qa(store, chat, revisor, satisfaccion, comentario):
-    """Guarda la revisión de un chat QA-1.1. Devuelve un mensaje de error o None si se guardó."""
+def _revisar_qa(store, chat, lote, revisor, satisfaccion, comentario):
+    """Guarda la revisión de un chat con rúbrica (QA-1.1 o del manual). Devuelve un error o None si se guardó."""
+    pauta = pautas.pauta_de_lote(lote)
     resultado = chat.get("ia_resultado") or {}
     originales = resultados_criterios(resultado)
     criterios, corregidos = {}, {}
-    for codigo, _, _ in CRITERIOS_QA:
+    for item in pauta.items:
+        codigo = item["codigo"]
         valor = request.form.get(f"criterio_{codigo}") or originales.get(codigo)
         if valor not in RESULTADOS:
-            return f"Elige un resultado válido para el criterio {codigo}."
+            return f"Elige un resultado válido para {item['etiqueta']}."
         criterios[codigo] = valor
         if valor != originales.get(codigo):
             corregidos[codigo] = valor
@@ -755,19 +769,23 @@ def _revisar_qa(store, chat, revisor, satisfaccion, comentario):
             return f"Confirma o descarta la falla crítica {falla['codigo']}."
         fallas[falla["codigo"]] = decision
 
-    estado_final = request.form.get("estado_final", "")
-    if estado_final not in ESTADOS_FINALES_REVISION:
-        return "Elige el estado final del chat."
-    confirmadas = sum(1 for v in fallas.values() if v == "confirmada")
-    if confirmadas:
-        estado_final = "no_aprobado"
+    calculo = _calculo_revisado(chat, pauta, criterios, fallas)
+    if pauta.es_manual:
+        # Con la rúbrica del manual el estado sale de la nota, la cobertura y los incidentes confirmados.
+        estado_final = calculo["estado"]
+    else:
+        estado_final = request.form.get("estado_final", "")
+        if estado_final not in pauta.estados_finales:
+            return "Elige el estado final del chat."
+        if any(v == "confirmada" for v in fallas.values()):
+            estado_final = "no_aprobado"
 
     store.actualizar_chat(
         chat["id"],
         {
             "estado": "revisado",
             "revisor": revisor,
-            "qa_final": calcular_qa(criterios, confirmadas)["qa"],
+            "qa_final": calculo["qa"],
             "estado_final": estado_final,
             "revision": {"criterios": corregidos, "fallas": fallas},
             "satisfaccion_final": satisfaccion,
@@ -791,11 +809,12 @@ def revisar(chat_id):
     revisor = " ".join(str(request.form.get("revisor") or "").split())[:MAX_REVISOR]
     satisfaccion = request.form.get("satisfaccion_final", "")
     comentario = str(request.form.get("comentario_revisor") or "").strip()[:MAX_COMENTARIO]
-    if (chat.get("ia_resultado") or {}).get("pauta_version") == PAUTA_VERSION_QA:
+    if (chat.get("ia_resultado") or {}).get("pauta_version") in motor.PAUTAS_QA:
         if not revisor or satisfaccion not in SATISFACCION:
             error = "Indica tu nombre y la satisfacción del cliente."
         else:
-            error = _revisar_qa(store, chat, revisor, satisfaccion, comentario)
+            lote = _cargar_lote_o_404(store, chat["batch_id"])
+            error = _revisar_qa(store, chat, lote, revisor, satisfaccion, comentario)
         if error:
             flash(error, "warning")
             return redirect(url_for("auditoria_chats.ver_chat", chat_id=chat_id))
@@ -890,7 +909,7 @@ def diagnostico(lote_id):
         fila["ia_criterios"] = resultado.get("criterios")
         fila["ia_confianza"] = resultado.get("confianza")
         fila["ia_modelo"] = resultado.get("modelo")
-        if resultado.get("pauta_version") == PAUTA_VERSION_QA:
+        if resultado.get("pauta_version") in motor.PAUTAS_QA:
             # Solo resultados y códigos: los comentarios de la IA pueden citar al cliente.
             fila["ia_criterios"] = resultados_criterios(resultado)
             fila["ia_fallas"] = [f.get("codigo") for f in resultado.get("fallas_criticas") or []]

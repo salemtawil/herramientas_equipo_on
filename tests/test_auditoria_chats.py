@@ -791,3 +791,67 @@ def test_poner_y_quitar_lote_de_la_cola(entorno, cliente):
     assert entorno.obtener_lote(lote_id)["en_cola"] is False
     html = cliente.get(f"/auditoria-chats/lote/{lote_id}").get_data(as_text=True)
     assert "Poner en cola" in html
+
+
+# --- Chats auditados con la rúbrica del manual ---
+
+from test_auditoria_pauta import MANUAL_MD  # noqa: E402
+
+from utils import auditoria_pauta as pautas  # noqa: E402
+from utils.auditoria_chats_manual import secciones_desde_archivo  # noqa: E402
+
+
+def _chat_manual_guardado(store, incidentes=()):
+    rubrica = pautas.rubrica_desde_secciones(secciones_desde_archivo("m.md", MANUAL_MD.encode("utf-8")), "v9")
+    lote = store.crear_lote({"etiqueta": "Manual", "estado": "completado", "pauta_version": "MANUAL",
+                             "since": BASE_TS, "until": BASE_TS,
+                             "alcance_detalle": {"manual_version": "v9", "rubrica": rubrica}})
+    pauta = pautas.pauta_de_lote(lote)
+    criterios = {i["codigo"]: {"resultado": "cumple", "evidencias": ["m2"], "comentario": f"Comentario {i['codigo']}"}
+                 for i in pauta.items}
+    criterios["R02.V1"]["resultado"] = "parcial"
+    resultado = {"pauta_version": "MANUAL", "criterios": criterios, "resumen": "Resumen manual", "confianza": "alta",
+                 "fallas_criticas": [{"codigo": c, "evidencias": ["m2"], "descripcion": "Cambio sin consentimiento",
+                                      "estado": "sospechosa"} for c in incidentes],
+                 "falta_evidencia_esencial": False, "cumplimientos": [], "incumplimientos": [], "recomendaciones": [],
+                 "estado_resolucion": "resuelto", "responsabilidad": "agente", "satisfaccion_cliente": "satisfecho"}
+    resultado.update(pauta.calcular({c: v["resultado"] for c, v in criterios.items()}))
+    store.insertar_chats([{
+        "batch_id": lote["id"], "conversation_id": 778, "agente_id": 1, "agente_nombre": "Ana Pérez",
+        "estado": "auditado", "ia_qa": resultado["qa"], "ia_estado": resultado["estado"],
+        "ia_satisfaccion": "satisfecho", "por_revisar": True, "motivo_revision": "marcado",
+        "ia_resultado": resultado, "detalle": {"clasificacion": {"motivo_principal": "Captcha", "secciones_extra": ["6.3"]}},
+    }])
+    return lote, store.listar_chats(lote["id"])[0]
+
+
+def test_ver_chat_manual_muestra_verificaciones_y_banda(entorno, cliente):
+    _, chat = _chat_manual_guardado(entorno)
+    html = cliente.get(f"/auditoria-chats/chat/{chat['id']}").get_data(as_text=True)
+    assert "Auditoría de la IA · Manual v9" in html and "Excelente" in html and "Nota 91,7" in html
+    assert "R02 V1 · Valida." in html and "Cumple parcialmente" in html and "Comentario R03.V1" in html
+    assert 'name="criterio_R02.V1"' in html and 'name="estado_final"' not in html
+    assert "Secciones del manual para este caso: 6.3" in html
+
+
+def test_revisar_chat_manual_recalcula_con_el_manual(entorno, cliente):
+    _, chat = _chat_manual_guardado(entorno, incidentes=["INC1"])
+    datos = {"revisor": "Sofía", "satisfaccion_final": "satisfecho", "comentario_revisor": "",
+             "criterio_R02.V2": "no_cumple", "falla_INC1": "descartada"}
+    assert cliente.post(f"/auditoria-chats/chat/{chat['id']}", data=datos).status_code == 302
+    guardado = entorno.obtener_chat(chat["id"])
+    assert guardado["estado"] == "revisado" and guardado["qa_final"] == 75.0
+    assert guardado["estado_final"] == "en_desarrollo"
+    assert guardado["revision"]["criterios"] == {"R02.V2": "no_cumple"}
+
+    datos["falla_INC1"] = "confirmada"
+    cliente.post(f"/auditoria-chats/chat/{chat['id']}", data=datos)
+    assert entorno.obtener_chat(chat["id"])["estado_final"] == "incumplimiento_grave"
+
+
+def test_lote_manual_muestra_su_rubrica(entorno, cliente):
+    lote, _ = _chat_manual_guardado(entorno)
+    html = cliente.get(f"/auditoria-chats/lote/{lote['id']}").get_data(as_text=True)
+    assert "Excelente" in html and "91,7" in html and "nota provisional o sin nota" in html
+    informe = cliente.get(f"/auditoria-chats/lote/{lote['id']}/informe")
+    assert informe.status_code == 200 and "rúbrica Manual v9" in informe.get_data(as_text=True)

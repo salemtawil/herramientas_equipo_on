@@ -97,7 +97,7 @@ Opcionales según funcionalidad:
 - `AUDITORIA_CHATS_AI_MODEL_RESPALDO` (opcional: modelo que se usa si el principal está saturado, tarda demasiado o agotó su cupo diario)
 - `INCIDENCIAS_CHATS_AI_CUPO_DIARIO` (opcional, Incidencias de chats: máximo de chats confirmados con IA por día; 10 por defecto)
 - `AUDITORIA_CHATS_AI_RAZONAMIENTO` (opcional: `low`, `medium`, `high`; menos razonamiento = respuestas más rápidas. Vacío = no se envía)
-- `AUDITORIA_CHATS_AI_CUPO_DIARIO` (peticiones diarias que permite el plan de la IA; solo sirve para avisar en el selector; con la pauta QA-1.1 cada chat usa 2; por defecto `20`, `0` lo oculta)
+- `AUDITORIA_CHATS_AI_CUPO_DIARIO` (peticiones diarias que permite el plan de la IA; solo sirve para avisar en el selector; cada chat usa 2; por defecto `20`, `0` lo oculta)
 - `AUDITORIA_CHATS_COLA_TOKEN` (opcional): activa la cola de ejecución. Es el token que pg_cron envía a `POST /auditoria-chats/cola/procesar`; sin él la ruta responde 404 y los lotes se procesan a mano.
 - `AUDITORIA_CHATS_MANUAL_VERSION` (respaldo: versión del manual que se usa solo si no hay ninguna activada en el Panel de auditorías; por defecto `3.0`)
 - `CSAT_AI_MAX_CASES` (negativos que la Auditoría CSAT revisa con IA en cada paso; el botón repite pasos hasta revisar todos los pendientes; por defecto `1`, igual que la Auditoría de chats, para que el modelo responda a tiempo y el respaldo alcance a intentarse. La Auditoría CSAT usa la misma IA que la Auditoría de chats: `AUDITORIA_CHATS_AI_*`)
@@ -271,7 +271,24 @@ python scripts/cargar_manual_auditoria.py "Manual de Procedimientos.md" --versio
 
 - Sin manual activo (o el de respaldo `AUDITORIA_CHATS_MANUAL_VERSION`) no se pueden crear lotes.
 
-### Criterio único de las auditorías con IA
+### Criterio único de las auditorías con IA: el manual activo
+
+Si el manual activo trae su propia rúbrica, **esa rúbrica es el criterio** de la Auditoría de chats y de la Auditoría CSAT. Al activar otro manual con la misma estructura cambia todo el criterio sin tocar código (`utils/auditoria_pauta.py` lo lee del texto):
+
+- **Criterios y pesos**: tabla `| Código | Criterio | Chat | … |` con códigos tipo `R01` y pesos que suman 100 (se usa la columna «Chat»).
+- **Verificaciones**: bloques `R01 Nombre` seguidos de líneas `- V1 …`, `- V2 …`. Cada verificación se evalúa por separado.
+- **Resultados**: tabla con Cumple (1), Cumple parcialmente (0.5), Incumple (0), No aplica y No verificable.
+- **Bandas**: tabla `Desde 95 hasta 100 | Excelente` … `Menos de 70 | Deficiente`, y la cobertura mínima («la cobertura alcanza 80%»).
+- **Atribución CSAT**: tabla con «No fue culpa del agente» / «Sí fue culpa del agente» / «Dudoso», que la app traduce a SI / NO / TAL VEZ.
+
+Con esa rúbrica:
+
+- Los lotes nuevos de chats guardan la rúbrica dentro del lote (los ya creados no cambian si después se activa otro manual). La IA clasifica el chat y elige las secciones del caso (por ejemplo 6.x); luego evalúa cada verificación con la rúbrica, la puntuación y las instrucciones del manual, las reglas de chats y esas secciones (hasta 36.000 caracteres).
+- La app calcula la nota como dice el manual: el peso de cada criterio se reparte entre sus verificaciones aplicables; nota = puntos / peso verificable; cobertura = peso verificable / peso aplicable. Si la cobertura no llega al mínimo o falta evidencia esencial, la nota queda **provisional**; un incidente grave confirmado por una persona deja el chat en «Incumplimiento grave» sin tocar la nota.
+- La Auditoría CSAT decide cada negativo con la sección de atribución y las reglas de chats del manual (hasta 14.000 caracteres).
+- El Panel de auditorías muestra el criterio activo (criterios, verificaciones, bandas y atribución) y el dashboard usa las etiquetas y la banda de cada lote.
+
+Si el manual activo no trae rúbrica, se sigue auditando con QA-1.1 y con estos criterios del equipo:
 
 - `utils/auditoria_criterios_equipo.py` tiene los tiempos oficiales (los del manual: primera respuesta < 120 s, ≤ 180 s sin actualizar, seguimiento a los 5 min y cierre 10 min después) y las reglas del equipo (PMF, ladesk/crisp, no confirmar fallas, presentación flexible). Lo reciben la rúbrica QA-1.1 y la Auditoría CSAT, y el panel lo muestra.
 - La Auditoría CSAT recibe además las secciones generales del manual activo (1.1.1, 1.1.3, 1.1.7) y las del motivo que se detecta en el comentario o la transcripción (hasta 12.000 caracteres). En Modo prueba no consulta Supabase y audita sin el manual. Cada período guarda la versión del manual que usó.

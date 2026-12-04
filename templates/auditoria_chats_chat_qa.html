@@ -1,14 +1,15 @@
-{# Auditoría y revisión de un chat con la pauta QA-1.1. Se incluye desde auditoria_chats_chat.html. #}
+{# Auditoría y revisión de un chat con rúbrica (QA-1.1 o la del manual del lote). Se incluye desde auditoria_chats_chat.html. #}
+{% set manual = pauta.es_manual %}
 {% set etiquetas_resolucion = {"resuelto": "Resuelto", "parcial": "Parcial", "no_resuelto": "No resuelto", "no_verificable": "No verificable"} %}
 {% set etiquetas_responsabilidad = {"agente": "Agente", "externa": "Externa", "usuario": "Usuario", "compartida": "Compartida", "no_determinable": "No determinable"} %}
 {% set clasificacion = (chat.detalle or {}).get("clasificacion") or {} %}
 {% set estado_ia = chat.ia_estado %}
 <section class="card" aria-labelledby="ac-ia-titulo">
   <div class="page-section-title">
-    <div><h2 id="ac-ia-titulo">Auditoría de la IA · QA-1.1</h2></div>
+    <div><h2 id="ac-ia-titulo">Auditoría de la IA · {{ pauta.nombre }}</h2></div>
     <span class="ac-feedback__valoraciones">
-      {% if estado_ia %}<span class="ac-valoracion ac-valoracion--{{ estado_ia }}">{{ estados_qa[estado_ia] }}</span>{% endif %}
-      {% if chat.ia_qa is not none %}<span class="hero-badge">QA {{ chat.ia_qa|decimal_es }}</span>{% endif %}
+      {% if estado_ia %}<span class="ac-valoracion ac-valoracion--{{ pauta.clase(estado_ia) }}">{{ estados_qa.get(estado_ia, estado_ia) }}</span>{% endif %}
+      {% if chat.ia_qa is not none %}<span class="hero-badge">{{ "Nota" if manual else "QA" }} {{ chat.ia_qa|decimal_es }}</span>{% endif %}
     </span>
   </div>
   {% if chat.estado == "error" %}
@@ -16,6 +17,9 @@
   {% endif %}
   {% if clasificacion %}
     <p><strong>Motivo:</strong> {{ clasificacion.motivo_principal }}</p>
+    {% if manual and clasificacion.secciones_extra %}
+      <p class="small">Secciones del manual para este caso: {{ clasificacion.secciones_extra|join(" · ") }}</p>
+    {% endif %}
     {% if clasificacion.procedimientos %}
       <p class="small">Procedimientos: {% for p in clasificacion.procedimientos %}{{ p }} {{ procedimientos[p][0] if p in procedimientos else "" }}{% if not loop.last %} · {% endif %}{% endfor %}</p>
     {% endif %}
@@ -24,15 +28,18 @@
     <p>{{ resultado.resumen }}</p>
     {% if resultado.modelo %}<p class="small">Auditado con {{ resultado.modelo }}</p>{% endif %}
     <div class="grid top-space">
-      <div class="metric"><div class="label">% verificable</div><div class="value ac-config__valor">{{ resultado.pct_verificable|decimal_es(0) if resultado.pct_verificable is not none else "—" }} %</div></div>
+      <div class="metric"><div class="label">{{ "Cobertura" if manual else "% verificable" }}</div><div class="value ac-config__valor">{{ resultado.pct_verificable|decimal_es(0) if resultado.pct_verificable is not none else "—" }} %</div></div>
       <div class="metric"><div class="label">Resolución</div><div class="value ac-config__valor">{{ etiquetas_resolucion.get(resultado.estado_resolucion, "—") }}</div></div>
       <div class="metric"><div class="label">Responsabilidad</div><div class="value ac-config__valor">{{ etiquetas_responsabilidad.get(resultado.responsabilidad, "—") }}</div></div>
       <div class="metric"><div class="label">Confianza</div><div class="value ac-config__valor">{{ (resultado.confianza or "—")|capitalize }}</div></div>
     </div>
 
+    {% if manual and resultado.peso_aplicable is not none %}
+      <p class="small top-space">Cálculo del manual: peso aplicable {{ resultado.peso_aplicable|decimal_es(2) }}, peso verificable {{ resultado.peso_verificable|decimal_es(2) }}, puntos {{ resultado.puntos|decimal_es(2) }}.{% if resultado.motivo_provisional %} Provisional: {{ resultado.motivo_provisional }}{% endif %}</p>
+    {% endif %}
     {% if resultado.fallas_criticas %}
       <div class="warning top-space">
-        <strong>Posibles fallas críticas</strong> (requieren confirmación humana):
+        <strong>{{ "Posibles incidentes graves" if manual else "Posibles fallas críticas" }}</strong> (requieren confirmación humana):
         <ul>
           {% for f in resultado.fallas_criticas %}
             <li>{{ f.codigo }} · {{ fallas_criticas.get(f.codigo, "") }}{% if f.descripcion %}: {{ f.descripcion }}{% endif %}
@@ -44,14 +51,14 @@
 
     <div class="table-wrap top-space">
       <table>
-        <thead><tr><th>Criterio</th><th>Peso</th><th>Resultado IA</th><th>Comentario</th><th>Evidencias</th></tr></thead>
+        <thead><tr><th>{{ "Verificación" if manual else "Criterio" }}</th><th>Peso</th><th>Resultado IA</th><th>Comentario</th><th>Evidencias</th></tr></thead>
         <tbody>
-          {% for codigo, etiqueta, peso in criterios_qa %}
-            {% set item = (resultado.criterios or {}).get(codigo) or {} %}
+          {% for criterio in pauta.items %}
+            {% set item = (resultado.criterios or {}).get(criterio.codigo) or {} %}
             <tr>
-              <td>{{ codigo }} {{ etiqueta }}</td>
-              <td>{{ peso }}</td>
-              <td>{{ etiquetas_resultados.get(item.resultado, "—") }}</td>
+              <td>{{ criterio.etiqueta }}</td>
+              <td>{{ criterio.peso|decimal_es(2) if manual else criterio.peso }}</td>
+              <td>{{ etiquetas_resultados.get(item.resultado, "—") }}{% if item.excluida_por_excepcion %} <span class="small">(excepción)</span>{% endif %}</td>
               <td>{{ item.comentario or "" }}</td>
               <td>{% for e in item.evidencias or [] %}<a href="#{{ e }}">{{ e }}</a>{% if not loop.last %}, {% endif %}{% endfor %}</td>
             </tr>
@@ -69,7 +76,7 @@
   <div class="page-section-title">
     <div>
       <h2 id="ac-revision-titulo">Revisión humana</h2>
-      {% if chat.estado == "revisado" %}<p class="small">Revisado por {{ chat.revisor }}{% if chat.qa_final is not none %} · QA final {{ chat.qa_final|decimal_es }}{% endif %}. Puedes corregirlo.</p>{% endif %}
+      {% if chat.estado == "revisado" %}<p class="small">Revisado por {{ chat.revisor }}{% if chat.qa_final is not none %} · {{ "Nota final" if manual else "QA final" }} {{ chat.qa_final|decimal_es }}{% endif %}. Puedes corregirlo.</p>{% endif %}
     </div>
   </div>
   {% if chat.estado in ("auditado", "revisado") and resultado.criterios %}
@@ -78,14 +85,15 @@
       <label class="small" for="ac-revisor">Tu nombre</label>
       <input type="text" id="ac-revisor" name="revisor" maxlength="80" value="{{ chat.revisor or '' }}" required autocomplete="name" data-ac-revisor>
 
-      <p class="small top-space">Corrige los criterios que no compartas; el QA se recalcula al guardar.</p>
+      <p class="small top-space">Corrige {{ "las verificaciones" if manual else "los criterios" }} que no compartas; {{ "la nota" if manual else "el QA" }} se recalcula al guardar.</p>
       <div class="table-wrap">
         <table>
-          <thead><tr><th>Criterio</th><th>Resultado</th></tr></thead>
+          <thead><tr><th>{{ "Verificación" if manual else "Criterio" }}</th><th>Resultado</th></tr></thead>
           <tbody>
-            {% for codigo, etiqueta, peso in criterios_qa %}
+            {% for criterio in pauta.items %}
+              {% set codigo = criterio.codigo %}
               <tr>
-                <td><label for="ac-criterio-{{ codigo }}">{{ codigo }} {{ etiqueta }}</label></td>
+                <td><label for="ac-criterio-{{ codigo }}">{{ criterio.etiqueta }}</label></td>
                 <td>
                   <select id="ac-criterio-{{ codigo }}" name="criterio_{{ codigo }}">
                     {% for r in resultados_qa %}<option value="{{ r }}"{% if r == criterios_efectivos.get(codigo) %} selected{% endif %}>{{ etiquetas_resultados[r] }}</option>{% endfor %}
@@ -99,18 +107,22 @@
 
       {% for f in resultado.fallas_criticas or [] %}
         <fieldset class="top-space">
-          <legend class="small">{{ f.codigo }} · {{ fallas_criticas.get(f.codigo, "") }}</legend>
-          <label><input type="radio" name="falla_{{ f.codigo }}" value="confirmada" required{% if fallas_revisadas.get(f.codigo) == "confirmada" %} checked{% endif %}> Confirmar (el chat queda NO APROBADO)</label>
+          <legend class="small">{{ f.codigo }} · {{ fallas_criticas.get(f.codigo, "") or f.descripcion }}</legend>
+          <label><input type="radio" name="falla_{{ f.codigo }}" value="confirmada" required{% if fallas_revisadas.get(f.codigo) == "confirmada" %} checked{% endif %}> Confirmar ({{ pauta.texto_confirmar }})</label>
           <label><input type="radio" name="falla_{{ f.codigo }}" value="descartada"{% if fallas_revisadas.get(f.codigo) == "descartada" %} checked{% endif %}> Descartar</label>
         </fieldset>
       {% endfor %}
 
       <div class="row-2 top-space">
         <div>
-          <label class="small" for="ac-estado-final">Estado final</label>
-          <select id="ac-estado-final" name="estado_final" required>
-            {% for clave in ("aprobado", "necesita_mejorar", "no_aprobado") %}<option value="{{ clave }}"{% if clave == estado_precargado %} selected{% endif %}>{{ estados_qa[clave] }}</option>{% endfor %}
-          </select>
+          {% if pauta.estados_finales %}
+            <label class="small" for="ac-estado-final">Estado final</label>
+            <select id="ac-estado-final" name="estado_final" required>
+              {% for clave in pauta.estados_finales %}<option value="{{ clave }}"{% if clave == estado_precargado %} selected{% endif %}>{{ estados_qa[clave] }}</option>{% endfor %}
+            </select>
+          {% else %}
+            <p class="small">Estado final: se calcula al guardar con la nota, la cobertura y los incidentes confirmados, según el manual{% if estado_precargado %} (ahora: {{ estados_qa.get(estado_precargado, estado_precargado) }}){% endif %}.</p>
+          {% endif %}
         </div>
         <div>
           <label class="small" for="ac-satisfaccion">Satisfacción del cliente</label>

@@ -65,7 +65,7 @@
       <div class="table-wrap">
         <table>
           <thead>
-            <tr><th>Agente</th><th>Chats</th><th>QA medio</th>{% for clave, texto in estados_qa.items() %}<th>{{ texto|capitalize }}</th>{% endfor %}<th>Por revisar</th><th>Revisados</th><th>Errores</th></tr>
+            <tr><th>Agente</th><th>Chats</th><th>{{ "Nota media" if pauta.es_manual else "QA medio" }}</th>{% for clave, texto in estados_qa.items() %}<th>{{ texto|capitalize }}</th>{% endfor %}<th>Por revisar</th><th>Revisados</th><th>Errores</th></tr>
           </thead>
           <tbody>
             {% for fila in resumen %}
@@ -180,7 +180,7 @@
     <div class="page-section-title">
       <div>
         <h2 id="ac-feedback-titulo">Feedback por agente</h2>
-        <p class="small">Mensajes: rúbrica QA-1.1 (el porcentaje es el cumplimiento del criterio en sus chats, sin contar los no verificables). Llamadas: auditoría de Multiadmin resumida con IA.</p>
+        <p class="small">Mensajes: rúbrica {{ pauta.nombre }} (el porcentaje es el cumplimiento del criterio en sus chats, sin contar los no verificables). Llamadas: auditoría de Multiadmin resumida con IA.</p>
       </div>
     </div>
     <div class="ac-feedback">
@@ -189,7 +189,7 @@
           <header class="ac-feedback__cabecera"><h3>{{ bloque.nombre }}</h3></header>
           <div class="ac-canal">
             <h4>Atención por mensajes</h4>
-            {% if bloque.chats %}{{ feedback_mensajes(bloque.chats, estados_qa) }}{% else %}<p class="small">Sin chats auditados.</p>{% endif %}
+            {% if bloque.chats %}{{ feedback_mensajes(bloque.chats, estados_qa, pauta) }}{% else %}<p class="small">Sin chats auditados.</p>{% endif %}
           </div>
           <div class="ac-canal">
             <h4>Atención por llamadas</h4>
@@ -271,7 +271,7 @@
               <tr>
                 <td>#{{ chat.conversation_id }}</td>
                 <td>{{ chat.agente_nombre }}</td>
-                <td>{% if e %}<span class="ac-valoracion ac-valoracion--{{ e }}">{{ estados_qa[e] }}</span>{% elif chat.estado == "error" %}Error de IA{% else %}Pendiente{% endif %}{% if chat.estado == "revisado" %} <span class="small">(revisado)</span>{% endif %}</td>
+                <td>{% if e %}<span class="ac-valoracion ac-valoracion--{{ pauta.clase(e) }}">{{ estados_qa.get(e, e) }}</span>{% elif chat.estado == "error" %}Error de IA{% else %}Pendiente{% endif %}{% if chat.estado == "revisado" %} <span class="small">(revisado)</span>{% endif %}</td>
                 <td>{% if q is not none %}{{ q|decimal_es }}{% if pct is not none %} <span class="small">· {{ pct|decimal_es(0) }} % verificable</span>{% endif %}{% else %}—{% endif %}</td>
                 <td>{{ ((chat.detalle or {}).get("clasificacion") or {}).get("motivo_principal", "") }}</td>
                 <td>{{ (chat.satisfaccion_final or chat.ia_satisfaccion or "—")|replace("_", " ") }}</td>
@@ -313,7 +313,7 @@
     <div class="page-section-title">
       <div>
         <h2 id="ac-cola-titulo">Cola de revisión</h2>
-        <p class="small">{% if es_qa %}Primero los marcados (estado distinto de APROBADO, posibles fallas críticas, confianza baja o error) y luego la muestra de control del 10 %.{% else %}Primero los marcados por la IA (nota ≤ 3, cliente insatisfecho, confianza baja o error) y luego la muestra de control del 10 %.{% endif %}</p>
+        <p class="small">{% if es_qa and pauta.es_manual %}Primero los marcados (banda que no es de nivel alto, nota provisional o sin nota, posibles incidentes graves, confianza baja o error){% elif es_qa %}Primero los marcados (estado distinto de APROBADO, posibles fallas críticas, confianza baja o error) y luego la muestra de control del 10 %.{% else %}Primero los marcados por la IA (nota ≤ 3, cliente insatisfecho, confianza baja o error) y luego la muestra de control del 10 %.{% endif %}</p>
       </div>
       <span class="hero-badge hero-badge-soft">{{ cola|length }}</span>
     </div>
@@ -329,7 +329,7 @@
                 <td>#{{ chat.conversation_id }}</td>
                 <td>{{ chat.agente_nombre }}</td>
                 <td>{{ "Control" if chat.motivo_revision == "control" else ("Error de IA" if chat.estado == "error" else "Marcado") }}</td>
-                <td>{% if es_qa %}{% if chat.ia_estado %}<span class="ac-valoracion ac-valoracion--{{ chat.ia_estado }}">{{ estados_qa[chat.ia_estado] }}</span>{% if chat.ia_qa is not none %} {{ chat.ia_qa|decimal_es }}{% endif %}{% else %}—{% endif %}{% else %}{{ chat.ia_nota or "—" }}{% endif %}</td>
+                <td>{% if es_qa %}{% if chat.ia_estado %}<span class="ac-valoracion ac-valoracion--{{ pauta.clase(chat.ia_estado) }}">{{ estados_qa.get(chat.ia_estado, chat.ia_estado) }}</span>{% if chat.ia_qa is not none %} {{ chat.ia_qa|decimal_es }}{% endif %}{% else %}—{% endif %}{% else %}{{ chat.ia_nota or "—" }}{% endif %}</td>
                 <td>{{ (chat.ia_satisfaccion or "—")|replace("_", " ") }}</td>
                 <td>{{ (chat.ia_resultado or {}).get("resumen", chat.ia_error or "") }}</td>
                 <td><a href="{{ url_for('auditoria_chats.ver_chat', chat_id=chat.id) }}">Revisar</a></td>

@@ -50,7 +50,7 @@
     <div class="page-section-title">
       <div>
         <h2 id="ac-nuevo-titulo">Nuevo lote</h2>
-        <p class="small">Los planes gratuitos de IA tienen un cupo diario: audita por turno o por grupos de agentes.{% if llamadas_por_chat > 1 %} Con la pauta QA-1.1 cada chat usa {{ llamadas_por_chat }} llamadas a la IA (identificar el motivo y evaluar).{% endif %}</p>
+        <p class="small">Los planes gratuitos de IA tienen un cupo diario: audita por turno o por grupos de agentes.{% if llamadas_por_chat > 1 %} Cada chat usa {{ llamadas_por_chat }} llamadas a la IA (identificar el motivo y evaluar con la rúbrica del manual activo).{% endif %}</p>
       </div>
       <a class="btn secondary" href="{{ url_for('auditoria_chats.historial') }}">Historial semanal</a>
     </div>

@@ -3,11 +3,12 @@
 
 {% macro tickets_ref(tickets, url_ticket) %}{% if tickets %} <span class="small">· {% for t in tickets %}{% if url_ticket %}<a href="{{ url_ticket(t) }}" target="_blank" rel="noopener noreferrer">#{{ t }}</a>{% else %}#{{ t }}{% endif %}{% if not loop.last %}, {% endif %}{% endfor %}</span>{% endif %}{% endmacro %}
 
-{% macro feedback_mensajes(fila, estados_qa) %}
-  <p class="small">{{ fila.auditados }} chats · QA medio {{ fila.qa_media|decimal_es }}{% if fila.fallas_confirmadas %} · {{ fila.fallas_confirmadas }} falla(s) crítica(s) confirmada(s){% endif %}</p>
+{% macro feedback_mensajes(fila, estados_qa, pauta=None) %}
+  {% set manual = pauta and pauta.es_manual %}
+  <p class="small">{{ fila.auditados }} chats · {{ "Nota media" if manual else "QA medio" }} {{ fila.qa_media|decimal_es }}{% if fila.fallas_confirmadas %} · {{ fila.fallas_confirmadas }} {{ "incidente(s) grave(s) confirmado(s)" if manual else "falla(s) crítica(s) confirmada(s)" }}{% endif %}</p>
   <p class="ac-feedback__valoraciones">
     {% for clave, texto in estados_qa.items() %}
-      <span class="ac-valoracion ac-valoracion--{{ clave }}">{{ texto }}: {{ fila.estados[clave] }}</span>
+      {% if fila.estados[clave] or not manual %}<span class="ac-valoracion ac-valoracion--{{ pauta.clase(clave) if pauta else clave }}">{{ texto }}: {{ fila.estados[clave] }}</span>{% endif %}
     {% endfor %}
   </p>
   <div class="ac-feedback__columnas">

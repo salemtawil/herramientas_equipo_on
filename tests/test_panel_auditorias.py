@@ -192,7 +192,7 @@ def test_panel_dibuja_graficos(store, monkeypatch):
     store.chats["1"] = _chat(1, 88, "aprobado", "2026-11-25T15:00:00+00:00")
     monkeypatch.setattr(panel, "_chats_recientes", lambda s: list(s.chats.values()))
     html = app.test_client().get("/auditorias/").get_data(as_text=True)
-    assert "QA promedio por semana" in html and "pa-svg__linea" in html and "panel_auditorias.js" in html
+    assert "Nota promedio por semana" in html and "pa-svg__linea" in html and "panel_auditorias.js" in html
 
 
 # --- Manual en TXT o Markdown ------------------------------------------------
@@ -267,3 +267,48 @@ def test_subir_txt_sin_secciones_explica_formato(store):
     r = app.test_client().post("/auditorias/manual", content_type="multipart/form-data", follow_redirects=True,
                                data={"version": "3.1", "manual": (io.BytesIO(b"sin titulos"), "m.md")})
     assert "1.1.1 Atención por chat" in r.get_data(as_text=True)
+
+
+# --- Manual con rúbrica propia ---
+
+from test_auditoria_pauta import MANUAL_MD  # noqa: E402
+
+from utils import auditoria_pauta as pautas  # noqa: E402
+
+
+def test_subir_y_activar_manual_con_rubrica_cambia_el_criterio(store):
+    pautas._CACHE_RUBRICAS.clear()
+    cliente = app.test_client()
+    datos = {"version": "v9", "manual": (io.BytesIO(MANUAL_MD.encode("utf-8")), "manual.md")}
+    html = cliente.post("/auditorias/manual", data=datos, content_type="multipart/form-data",
+                        follow_redirects=True).get_data(as_text=True)
+    assert "Trae su propia rúbrica (3 criterios, 6 verificaciones, 3 bandas, atribución para CSAT)" in html
+    assert "Rúbrica propia: 3 criterios, 6 verificaciones, 3 bandas, atribución CSAT." in html
+    assert "Criterio activo · manual" not in html
+
+    html = cliente.post("/auditorias/manual/v9/activar", follow_redirects=True).get_data(as_text=True)
+    assert "Criterio activo · manual v9" in html
+    assert "R02</strong> Gestión" in html and "V3 Respeta autorizaciones." in html
+    assert "Excelente: desde 90" in html and "no llega a 75%" in html
+    assert "No fue culpa del agente → se excluye del CSAT del agente" in html
+
+
+def test_kpis_usan_la_pauta_de_cada_lote():
+    rubrica = pautas.rubrica_desde_secciones(
+        pautas_secciones(), "v9"
+    )
+    manual = pautas.pauta_desde_rubrica(rubrica)
+    chats = [dict(_chat(1, 96.0, "excelente", "2026-11-10T12:00:00+00:00"), batch_id="L2"),
+             dict(_chat(2, 75.0, "en_desarrollo", "2026-11-10T12:00:00+00:00"), batch_id="L2"),
+             dict(_chat(3, 90.0, "aprobado", "2026-11-10T12:00:00+00:00"), batch_id="L1")]
+    k = graficos.kpis_chats(chats, {"L2": manual})
+    assert k["pct_aprobados"] == 66.7
+    assert [(e["etiqueta"], e["clave"], e["valor"]) for e in k["estados"]] == [
+        ("Excelente", "aprobado", 1), ("APROBADO", "aprobado", 1), ("En desarrollo", "necesita_mejorar", 1)
+    ]
+
+
+def pautas_secciones():
+    from utils.auditoria_chats_manual import secciones_desde_archivo
+
+    return secciones_desde_archivo("m.md", MANUAL_MD.encode("utf-8"))

@@ -21,21 +21,16 @@ from utils.auditoria_llamadas import (
 )
 from utils.auditoria_llamadas import normalizar_resumen as normalizar_llamada_resumen
 from utils.multiadmin_llamadas import MultiadminLlamadasError
-from utils.auditoria_chats_rubrica import FACTOR as FACTOR_RESULTADO
 from utils.auditoria_chats_rubrica import (
-    CRITERIOS_QA,
-    ESTADOS_QA,
-    ETIQUETAS_RESULTADOS,
     PAUTA_VERSION_QA,
-    calcular_qa,
     construir_mensajes_clasificacion,
     construir_mensajes_evaluacion,
-    requiere_revision_qa,
     resultados_criterios,
     validar_clasificacion,
     validar_evaluacion,
 )
 from utils.auditoria_chats_store import AuditoriaChatsError
+from utils import auditoria_pauta as pautas
 from utils.auditoria_chats_transcripcion import (
     construir_transcripcion,
     construir_transcripcion_v2,
@@ -63,8 +58,12 @@ ESTADOS_PENDIENTES = ("pendiente", "leido", "clasificado", "procesando")
 ESTADOS_AUDITADOS = ("auditado", "revisado")
 
 
+PAUTAS_QA = (PAUTA_VERSION_QA, pautas.PAUTA_MANUAL)
+
+
 def es_lote_qa(lote):
-    return (lote or {}).get("pauta_version") == PAUTA_VERSION_QA
+    """Lote con rúbrica por criterios (QA-1.1 o la del manual activo), clasificación previa y llamadas."""
+    return (lote or {}).get("pauta_version") in PAUTAS_QA
 
 
 # ---------------------------------------------------------------------------
@@ -127,7 +126,7 @@ def crear_lote(
 ):
     tz = _obtener_timezone(_timezone())
     detalle = dict(detalle or {})
-    if pauta_version == PAUTA_VERSION_QA:
+    if pauta_version in PAUTAS_QA:
         version = version_activa(store)
         if not store.indice_manual(version):
             raise AuditoriaChatsError(
@@ -135,6 +134,13 @@ def crear_lote(
                 "Panel de auditorías antes de crear lotes."
             )
         detalle["manual_version"] = version
+        # Si el manual activo trae su rúbrica, el lote se audita con ella; si no, con QA-1.1.
+        rubrica, _ = pautas.rubrica_de_version(store, version)
+        if rubrica:
+            pauta_version = pautas.PAUTA_MANUAL
+            detalle["rubrica"] = rubrica
+        else:
+            pauta_version = PAUTA_VERSION_QA
     try:
         chats_por_agente = int(chats_por_agente)
     except (TypeError, ValueError):
@@ -159,7 +165,7 @@ def crear_lote(
             "modelo": config_ia.get("model", ""),
             "pauta_version": pauta_version,
             "en_cola": bool(en_cola),
-            **({} if incluir_llamadas or pauta_version != PAUTA_VERSION_QA else {"llamadas_estado": "omitido"}),
+            **({} if incluir_llamadas or pauta_version not in PAUTAS_QA else {"llamadas_estado": "omitido"}),
         }
     )
 
@@ -391,9 +397,15 @@ def _clasificar_chat(store, lote, config_ia):
     if not chat:
         return None
     version = (lote.get("alcance_detalle") or {}).get("manual_version") or version_manual()
+    pauta = pautas.pauta_de_lote(lote)
     try:
         indice = store.indice_manual(version)
-        data, modelo = _llamar_ia(construir_mensajes_clasificacion(chat.get("transcripcion_tmp") or "", indice), config_ia)
+        if pauta.es_manual:
+            indice = pautas.indice_para_clasificar(pauta.rubrica, indice)
+            mensajes = pautas.construir_mensajes_clasificacion(chat.get("transcripcion_tmp") or "", indice)
+        else:
+            mensajes = construir_mensajes_clasificacion(chat.get("transcripcion_tmp") or "", indice)
+        data, modelo = _llamar_ia(mensajes, config_ia)
         clasificacion = validar_clasificacion(data, {s["codigo"] for s in indice})
         clasificacion["modelo"] = modelo
     except ERRORES_IA as exc:
@@ -412,30 +424,45 @@ def _evaluar_chat_qa(store, lote, config_ia):
     version = alcance.get("manual_version") or version_manual()
     detalle = chat.get("detalle") or {}
     clasificacion = detalle.get("clasificacion") or {}
+    pauta = pautas.pauta_de_lote(lote)
     try:
-        indice = store.indice_manual(version)
-        generales, procedimientos, extra = codigos_para(clasificacion, [s["codigo"] for s in indice])
-        secciones = seleccionar_secciones(
-            clasificacion, store.secciones_manual(version, generales + procedimientos + extra)
-        )
         canal = (alcance.get("bandejas_nombres") or {}).get(str(detalle.get("bandeja_id")), "")
-        mensajes = construir_mensajes_evaluacion(
+        datos = dict(
             transcripcion=chat.get("transcripcion_tmp") or "",
             agente_nombre=chat.get("agente_nombre"),
             canal=canal,
             clasificacion={k: v for k, v in clasificacion.items() if k != "modelo"},
-            secciones=secciones,
             metricas=detalle.get("metricas") or {},
             periodo=detalle.get("periodo") or {},
         )
+        if pauta.es_manual:
+            extra = clasificacion.get("secciones_extra") or []
+            todas = store.secciones_manual(version, pautas.codigos_para_chat(pauta.rubrica, extra))
+            secciones = pautas.secciones_para_chat(pauta.rubrica, todas, extra)
+            mensajes = pautas.construir_mensajes_evaluacion(pauta=pauta, secciones=secciones, **datos)
+        else:
+            indice = store.indice_manual(version)
+            generales, procedimientos, extra = codigos_para(clasificacion, [s["codigo"] for s in indice])
+            secciones = seleccionar_secciones(
+                clasificacion, store.secciones_manual(version, generales + procedimientos + extra)
+            )
+            mensajes = construir_mensajes_evaluacion(secciones=secciones, **datos)
         data, modelo = _llamar_ia(mensajes, config_ia)
-        resultado = validar_evaluacion(data, set(detalle.get("ids") or []))
+        if pauta.es_manual:
+            resultado = pautas.validar_evaluacion(data, set(detalle.get("ids") or []), pauta)
+        else:
+            resultado = validar_evaluacion(data, set(detalle.get("ids") or []))
     except ERRORES_IA as exc:
         return _manejar_error_ia(store, lote["id"], chat, exc, "clasificado")
 
-    resultado.update(calcular_qa(resultados_criterios(resultado), 0, len(resultado["fallas_criticas"])))
-    resultado.update(modelo=modelo, pauta_version=PAUTA_VERSION_QA, secciones=[s["codigo"] for s in secciones])
-    marcado = requiere_revision_qa(resultado, hubo_error=False)
+    resultado.update(
+        pauta.calcular(
+            resultados_criterios(resultado), 0, len(resultado["fallas_criticas"]),
+            resultado.get("falta_evidencia_esencial", False),
+        )
+    )
+    resultado.update(modelo=modelo, pauta_version=pauta.version, secciones=[s["codigo"] for s in secciones])
+    marcado = pauta.requiere_revision(resultado)
     store.actualizar_chat(
         chat["id"],
         {
@@ -762,8 +789,8 @@ def criterios_efectivos(chat):
     return criterios
 
 
-def _conteo_estados(grupo):
-    conteo = {clave: 0 for clave in ESTADOS_QA}
+def _conteo_estados(grupo, pauta=None):
+    conteo = {clave: 0 for clave in (pauta or pautas.PAUTA_QA).estados}
     for chat in grupo:
         estado = estado_efectivo(chat)
         if estado in conteo and chat.get("estado") in ESTADOS_AUDITADOS:
@@ -784,7 +811,7 @@ def _porcentaje(parte, total):
     return round(parte * 100 / total, 1) if total else 0.0
 
 
-def resumen_por_agente(chats):
+def resumen_por_agente(chats, pauta=None):
     grupos = {}
     for chat in chats:
         if chat.get("estado") == "descartado":
@@ -806,7 +833,7 @@ def resumen_por_agente(chats):
                 "revisados": sum(1 for c in grupo if c.get("estado") == "revisado"),
                 "errores": sum(1 for c in grupo if c.get("estado") == "error"),
                 "qa_media": _media(qa_efectivo(c) for c in grupo),
-                "estados": _conteo_estados(grupo),
+                "estados": _conteo_estados(grupo, pauta),
             }
         )
     return sorted(filas, key=lambda f: _normalizar_nombre(f["agente_nombre"]))
@@ -900,8 +927,11 @@ def _textos_con_chats(grupo, clave, maximo=MAX_TEXTOS_FEEDBACK):
     return list(por_clave.values())[:maximo]
 
 
-def feedback_por_agente_qa(chats):
-    """Feedback por agente con la rúbrica QA-1.1: % de cumplimiento por criterio sobre lo verificable."""
+def feedback_por_agente_qa(chats, pauta=None):
+    """Feedback por agente con la rúbrica del lote: % de cumplimiento por criterio sobre lo verificable.
+
+    Con la rúbrica del manual, cada criterio junta sus verificaciones (V1, V2…)."""
+    pauta = pauta or pautas.PAUTA_QA
     grupos = {}
     for chat in chats:
         if chat.get("estado") in ESTADOS_AUDITADOS and (chat.get("ia_resultado") or {}).get("criterios"):
@@ -911,18 +941,19 @@ def feedback_por_agente_qa(chats):
     for agente_id, grupo in grupos.items():
         por_chat = [criterios_efectivos(c) for c in grupo]
         criterios = []
-        for codigo, etiqueta, _ in CRITERIOS_QA:
-            valores = [FACTOR_RESULTADO[r[codigo]] for r in por_chat if r.get(codigo) in FACTOR_RESULTADO]
+        for criterio in pauta.grupos:
+            codigos = [i["codigo"] for i in pauta.items if i["grupo"] == criterio["codigo"]]
+            valores = [pauta.valores[r[c]] for r in por_chat for c in codigos if r.get(c) in pauta.valores]
             if valores:
                 criterios.append(
                     {
-                        "codigo": codigo,
-                        "etiqueta": etiqueta,
+                        "codigo": criterio["codigo"],
+                        "etiqueta": criterio["etiqueta"].split(" ", 1)[-1],
                         "pct": round(sum(valores) * 100 / len(valores), 1),
                         "chats": [
                             _ref_chat(chat)
                             for chat, r in zip(grupo, por_chat)
-                            if r.get(codigo) in RESULTADOS_A_MEJORAR
+                            if any(r.get(c) in RESULTADOS_A_MEJORAR for c in codigos)
                         ],
                     }
                 )
@@ -935,7 +966,7 @@ def feedback_por_agente_qa(chats):
                 "agente_nombre": grupo[0].get("agente_nombre", ""),
                 "auditados": len(grupo),
                 "qa_media": _media(qa_efectivo(c) for c in grupo),
-                "estados": _conteo_estados(grupo),
+                "estados": _conteo_estados(grupo, pauta),
                 "fallas_confirmadas": fallas_confirmadas,
                 "puntos_fuertes": sorted(
                     (c for c in criterios if c["pct"] >= CORTE_PUNTO_FUERTE), key=lambda c: -c["pct"]
@@ -1000,11 +1031,14 @@ def _texto_fallas(chat):
     )
 
 
-def _filas_csv_qa(chats, url_conversacion=None):
+def _filas_csv_qa(chats, url_conversacion=None, pauta=None):
+    pauta = pauta or pautas.PAUTA_QA
     columnas = [
-        "Conversación", "Enlace", "Agente", "Turno", "Fecha", "Estado", "Motivo", "Procedimientos",
-        "QA IA", "% verificable", "Estado IA", "QA final", "Estado final",
-        *[f"{codigo} {etiqueta}" for codigo, etiqueta, _ in CRITERIOS_QA],
+        "Conversación", "Enlace", "Agente", "Turno", "Fecha", "Estado", "Motivo",
+        "Secciones del caso" if pauta.es_manual else "Procedimientos",
+        "Nota IA" if pauta.es_manual else "QA IA", "% cobertura" if pauta.es_manual else "% verificable",
+        "Estado IA", "Nota final" if pauta.es_manual else "QA final", "Estado final",
+        *[item["etiqueta"] for item in pauta.items],
         "Fallas críticas", "Resolución", "Satisfacción IA", "Satisfacción final", "Revisor", "Comentario", "Resumen IA",
     ]
 
@@ -1027,13 +1061,13 @@ def _filas_csv_qa(chats, url_conversacion=None):
                 chat.get("conversacion_fecha") or "",
                 chat.get("estado", ""),
                 clasificacion.get("motivo_principal", ""),
-                ", ".join(clasificacion.get("procedimientos") or []),
+                ", ".join(clasificacion.get("secciones_extra" if pauta.es_manual else "procedimientos") or []),
                 vacio_si_none(chat.get("ia_qa")),
                 vacio_si_none(resultado.get("pct_verificable")),
-                ESTADOS_QA.get(chat.get("ia_estado"), ""),
+                pauta.etiqueta_estado(chat.get("ia_estado")),
                 vacio_si_none(chat.get("qa_final")),
-                ESTADOS_QA.get(chat.get("estado_final"), ""),
-                *[ETIQUETAS_RESULTADOS.get(criterios.get(codigo), "") for codigo, _, _ in CRITERIOS_QA],
+                pauta.etiqueta_estado(chat.get("estado_final")),
+                *[pauta.etiquetas_resultados.get(criterios.get(i["codigo"]), "") for i in pauta.items],
                 _texto_fallas(chat),
                 resultado.get("estado_resolucion", ""),
                 chat.get("ia_satisfaccion") or "",
@@ -1048,7 +1082,7 @@ def _filas_csv_qa(chats, url_conversacion=None):
 
 def filas_csv(lote, chats, url_conversacion=None):
     if es_lote_qa(lote):
-        return _filas_csv_qa(chats, url_conversacion)
+        return _filas_csv_qa(chats, url_conversacion, pautas.pauta_de_lote(lote))
     columnas = [
         "Conversación", "Enlace", "Agente", "Turno", "Fecha", "Estado",
         "Nota IA", "Satisfacción IA", "Resuelto",

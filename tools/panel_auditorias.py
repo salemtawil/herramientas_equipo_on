@@ -16,6 +16,7 @@ from utils.auditoria_chats_store import AuditoriaChatsConfigError, AuditoriaChat
 from utils.auditoria_csat_store import obtener_store_csat
 from utils.chatwoot_reportes import _timezone
 from utils.panel_auditorias_graficos import construir_dashboard
+from utils import auditoria_pauta as pautas
 from utils.errores import mensaje_error_publico
 
 logger = logging.getLogger(__name__)
@@ -59,12 +60,50 @@ def _datos_manual(store):
     for fila in versiones:
         indice = store.indice_manual(fila["version"])
         fila["indice"] = indice
-        fila["faltantes"] = codigos_faltantes([s["codigo"] for s in indice], referenciados)
+        fila["rubrica"] = resumen_rubrica(pautas.rubrica_de_version(store, fila["version"])[0])
+        # Un manual con rúbrica propia no depende de las secciones que usaba QA-1.1.
+        fila["faltantes"] = [] if fila["rubrica"] else codigos_faltantes([s["codigo"] for s in indice], referenciados)
         fila["en_uso"] = fila["version"] in en_uso
     respaldo = None
     if not activa and store.indice_manual(version_manual()):
         respaldo = version_manual()
     return versiones, activa, respaldo
+
+
+def resumen_rubrica(rubrica):
+    """Lo que el panel muestra de la rúbrica de un manual (o None si no trae)."""
+    if not rubrica:
+        return None
+    return {
+        "criterios": rubrica["criterios"],
+        "verificaciones": sum(len(c["verificaciones"]) for c in rubrica["criterios"]),
+        "bandas": rubrica.get("bandas") or [],
+        "cobertura_minima": rubrica.get("cobertura_minima"),
+        "atribucion": rubrica.get("atribucion") or [],
+        "etiquetas_resultados": rubrica.get("etiquetas_resultados") or {},
+        "valores": rubrica.get("valores") or {},
+        "secciones": rubrica.get("secciones") or {},
+    }
+
+
+def texto_rubrica_subida(rubrica):
+    if not rubrica:
+        return ""
+    r = resumen_rubrica(rubrica)
+    partes = [f"{len(r['criterios'])} criterios", f"{r['verificaciones']} verificaciones"]
+    if r["bandas"]:
+        partes.append(f"{len(r['bandas'])} bandas")
+    if r["atribucion"]:
+        partes.append("atribución para CSAT")
+    return "Trae su propia rúbrica (" + ", ".join(partes) + "): al activarlo pasa a ser el criterio de chats y CSAT."
+
+
+def _pautas_por_lote(store):
+    try:
+        return {lote["id"]: pautas.pauta_de_lote(lote) for lote in store.listar_lotes(limite=200)}
+    except AuditoriaChatsError as exc:
+        logger.warning("Panel de auditorías sin pautas de lotes: %s", exc)
+        return {}
 
 
 def _ultimo_lote(store):
@@ -89,7 +128,7 @@ def _chats_recientes(store):
 def index():
     store, error_store = _store_o_error()
     avisos = []
-    versiones, activa, respaldo, lote, chats = [], None, None, None, []
+    versiones, activa, respaldo, lote, chats, pautas_lotes = [], None, None, None, [], {}
     if store:
         try:
             versiones, activa, respaldo = _datos_manual(store)
@@ -106,10 +145,16 @@ def index():
             chats = _chats_recientes(store)
         except AuditoriaChatsError as exc:
             avisos.append(mensaje_error_publico(exc, "No se pudieron leer los chats auditados"))
+        pautas_lotes = _pautas_por_lote(store)
     periodos, error_csat = _periodos_csat()
     if error_csat:
         avisos.append(error_csat)
-    dashboard = construir_dashboard(chats, periodos, _timezone())
+    version_en_vigor = activa or respaldo
+    rubrica_activa = next((v["rubrica"] for v in versiones if v["version"] == version_en_vigor), None)
+    pauta_activa = pautas.PAUTA_QA
+    if rubrica_activa and store:
+        pauta_activa = pautas.pauta_desde_rubrica(pautas.rubrica_de_version(store, version_en_vigor)[0])
+    dashboard = construir_dashboard(chats, periodos, _timezone(), pautas_lotes, pauta_activa)
 
     return render_template(
         "panel_auditorias.html",
@@ -122,6 +167,8 @@ def index():
         estados_lote=ESTADOS_LOTE,
         dashboard=dashboard,
         semanas_dashboard=SEMANAS_DASHBOARD,
+        version_en_vigor=version_en_vigor,
+        rubrica_activa=rubrica_activa,
         tiempos=equipo.TIEMPOS,
         reglas=equipo.REGLAS,
         referenciados=equipo.codigos_referenciados(),
@@ -183,8 +230,12 @@ def subir_manual():
     except AuditoriaChatsError as exc:
         return _volver(mensaje_error_publico(exc, "No se pudo guardar el manual"))
 
-    faltantes = codigos_faltantes([s["codigo"] for s in secciones], equipo.codigos_referenciados())
     mensaje = f"Manual {version} guardado como borrador con {len(secciones)} secciones."
+    rubrica = pautas.rubrica_desde_secciones(secciones, version)
+    if rubrica:
+        return _volver(f"{mensaje} {texto_rubrica_subida(rubrica)} Revísalo y actívalo cuando quieras.", "success")
+    faltantes = codigos_faltantes([s["codigo"] for s in secciones], equipo.codigos_referenciados())
+    mensaje += " No trae rúbrica propia: se auditará con QA-1.1."
     if faltantes:
         return _volver(mensaje + f" Ojo: faltan {len(faltantes)} secciones que usan las auditorías; revísalas antes de activarlo.")
     return _volver(mensaje + " Revísalo y actívalo cuando quieras.", "success")
@@ -217,6 +268,7 @@ def borrar_manual(version):
         if version in _versiones_en_uso(store):
             return _volver(f"Hay lotes de chats en curso o con errores por reintentar que usan la versión {version}. Espera a que terminen o bórralos.")
         store.borrar_version_manual(version)
+        pautas.olvidar_version(version)
     except AuditoriaChatsError as exc:
         return _volver(mensaje_error_publico(exc, "No se pudo borrar el manual"))
     return _volver(f"Manual {version} borrado.", "success")

@@ -9,7 +9,7 @@
     <div class="page-section-title">
       <div>
         <h1>Panel de auditorías</h1>
-        <p>Resumen de las auditorías y el criterio único con el que la IA evalúa: el Manual de procedimientos activo más los criterios del equipo.</p>
+        <p>Resumen de las auditorías y el criterio único con el que la IA evalúa chats y CSAT: el manual activo.</p>
       </div>
       <span class="hero-badge">Calidad</span>
     </div>
@@ -26,14 +26,14 @@
     {% set ultimo = dashboard.csat_ultimo %}
     <div class="pa-kpis top-space">
       <article class="pa-kpi">
-        <span class="pa-kpi__label">QA promedio</span>
+        <span class="pa-kpi__label">Nota promedio</span>
         <strong class="pa-kpi__valor">{{ k.qa_media if k.qa_media is not none else "—" }}</strong>
         <span class="pa-kpi__nota">{{ k.chats }} chats auditados · últimas {{ semanas_dashboard }} semanas</span>
       </article>
       <article class="pa-kpi">
-        <span class="pa-kpi__label">Chats aprobados</span>
+        <span class="pa-kpi__label">Chats en nivel alto</span>
         <strong class="pa-kpi__valor">{{ (k.pct_aprobados ~ "%") if k.pct_aprobados is not none else "—" }}</strong>
-        <span class="pa-kpi__nota">QA de 85 o más, sin fallas críticas</span>
+        <span class="pa-kpi__nota">{% if dashboard.pauta_activa.es_manual %}Bandas altas del manual ({% for b in dashboard.pauta_activa.rubrica.bandas if dashboard.pauta_activa.tono(b.clave) == "bueno" %}{{ b.etiqueta }}{% if not loop.last %}, {% endif %}{% endfor %}){% else %}Aprobados con QA-1.1 (85 o más){% endif %}</span>
       </article>
       <article class="pa-kpi">
         <span class="pa-kpi__label">CSAT ajustado</span>
@@ -84,20 +84,20 @@
     <div class="page-section-title">
       <div>
         <h2 id="pa-chats-titulo">Calidad de chats</h2>
-        <p class="small">Chats auditados con la pauta QA-1.1 en las últimas {{ semanas_dashboard }} semanas. Si una persona revisó el chat, cuenta su QA.</p>
+        <p class="small">Chats auditados en las últimas {{ semanas_dashboard }} semanas, cada uno con la rúbrica de su lote (la del manual con que se creó, o QA-1.1 en los lotes anteriores). Si una persona revisó el chat, cuenta su nota.</p>
       </div>
     </div>
 
     {% if k.chats %}
       <div class="pa-graficos">
         <article class="pa-grafico pa-grafico--ancho">
-          <h3 id="pa-g-qa">QA promedio por semana</h3>
+          <h3 id="pa-g-qa">Nota promedio por semana</h3>
           <p class="small">Semana que empieza el lunes indicado.</p>
           {{ grafico_lineas(dashboard.grafico_qa, "pa-g-qa", "") }}
           <details class="pa-datos">
             <summary class="small">Ver datos</summary>
             <div class="table-wrap"><table>
-              <thead><tr><th>Semana</th><th>QA promedio</th><th>Chats</th></tr></thead>
+              <thead><tr><th>Semana</th><th>Nota promedio</th><th>Chats</th></tr></thead>
               <tbody>{% for s in dashboard.semanas %}<tr><td>{{ s.etiqueta }}</td><td>{{ s.valor }}</td><td>{{ s.chats }}</td></tr>{% endfor %}</tbody>
             </table></div>
           </details>
@@ -119,13 +119,13 @@
         </article>
 
         <article class="pa-grafico">
-          <h3>QA promedio por agente</h3>
-          <p class="small">Los {{ dashboard.agentes|length }} con más puntaje. La línea marca el corte de aprobado (85).</p>
+          <h3>Nota promedio por agente</h3>
+          <p class="small">Los {{ dashboard.agentes|length }} con más puntaje.{% if dashboard.corte is not none %} La línea marca {{ dashboard.corte|round|int }}, el inicio del nivel alto del criterio activo.{% endif %}</p>
           <div class="pa-barras">
             {% for a in dashboard.agentes %}
               <div class="pa-barra" tabindex="0" data-tip="{{ a.nombre }}: QA {{ a.valor }} en {{ a.chats }} chats">
                 <span class="pa-barra__nombre">{{ a.nombre }}</span>
-                <span class="pa-barra__pista"><span class="pa-barra__relleno" style="width: {{ a.pct }}%"></span><span class="pa-barra__corte" aria-hidden="true"></span></span>
+                <span class="pa-barra__pista"><span class="pa-barra__relleno" style="width: {{ a.pct }}%"></span>{% if dashboard.corte is not none %}<span class="pa-barra__corte" style="left: {{ dashboard.corte }}%" aria-hidden="true"></span>{% endif %}</span>
                 <strong class="pa-barra__valor">{{ a.valor }}</strong>
               </div>
             {% endfor %}
@@ -195,8 +195,8 @@
   <section class="card" aria-labelledby="pa-manual-titulo">
     <div class="page-section-title">
       <div>
-        <h2 id="pa-manual-titulo">Manual de procedimientos</h2>
-        <p class="small">Al subir el manual se corta en secciones (Customer Service y Finanzas) y queda como borrador. TXT o Markdown es lo recomendado: conserva tablas, listas y saltos de línea, y cada sección empieza en una línea con su número y título (por ejemplo «1.1.1 Atención por chat»). PDF también sirve si tiene ÍNDICE. Al activarlo, los lotes nuevos lo usan; los lotes ya creados siguen con su versión.</p>
+        <h2 id="pa-manual-titulo">Manual de auditoría</h2>
+        <p class="small">El manual activo es el criterio. Si trae su propia rúbrica (tabla de criterios con pesos, verificaciones «- V1 …», bandas de nota y atribución de calificaciones negativas), al activarlo la IA de chats y la de CSAT auditan con ella: no hace falta tocar código. Un manual sin rúbrica se audita con la pauta QA-1.1. Al subirlo se corta en secciones y queda como borrador. TXT o Markdown es lo recomendado: conserva tablas, listas y saltos de línea, y cada sección empieza en una línea con su número y título (por ejemplo «1.1.1 Atención por chat»). PDF también sirve si tiene ÍNDICE.</p>
       </div>
     </div>
 
@@ -222,13 +222,15 @@
             {% for v in versiones %}
               <tr>
                 <td><strong>{{ v.version }}</strong></td>
-                <td>{% if v.activo %}<span class="chip pa-chip--activo">Activo</span>{% else %}<span class="chip">Borrador</span>{% endif %}{% if v.en_uso %} <span class="small">· en uso</span>{% endif %}</td>
+                <td>{% if v.activo %}<span class="chip pa-chip--activo">Activo</span>{% else %}<span class="chip">Borrador</span>{% endif %}{% if v.en_uso %} <span class="small">· lo usa un lote en curso</span>{% endif %}</td>
                 <td class="pa-archivo">{{ v.archivo or "—" }}</td>
                 <td>{{ v.secciones }} · {{ "{:,}".format(v.caracteres or 0).replace(",", ".") }} car.</td>
                 <td>{{ (v.cargado_en or "")[:10] }}</td>
                 <td class="pa-revision">
-                  {% if v.faltantes %}
-                    <span class="pa-faltan">Faltan {{ v.faltantes|length }}: {{ v.faltantes|join(", ") }}</span>
+                  {% if v.rubrica %}
+                    <span class="small">Rúbrica propia: {{ v.rubrica.criterios|length }} criterios, {{ v.rubrica.verificaciones }} verificaciones{% if v.rubrica.bandas %}, {{ v.rubrica.bandas|length }} bandas{% endif %}{% if v.rubrica.atribucion %}, atribución CSAT{% endif %}.</span>
+                  {% elif v.faltantes %}
+                    <span class="pa-faltan">Sin rúbrica propia (QA-1.1). Faltan {{ v.faltantes|length }}: {{ v.faltantes|join(", ") }}</span>
                   {% else %}
                     <span class="small">Trae todas las secciones que usan las auditorías.</span>
                   {% endif %}
@@ -261,9 +263,53 @@
     {% elif not error_store %}
       <p class="small top-space">Todavía no hay versiones registradas.</p>
     {% endif %}
-    <p class="small top-space">Secciones que usan las auditorías: {{ referenciados|join(", ") }}. Si un manual nuevo cambia la numeración, hay que ajustar la tabla de procedimientos en el código.</p>
+    <p class="small top-space">Los lotes ya creados siguen con la rúbrica con que se crearon. Un manual queda bloqueado para borrar mientras lo usa un lote en curso (por ejemplo, uno con errores que todavía se puede reintentar).</p>
   </section>
 
+  {% if rubrica_activa %}
+  {% set r = rubrica_activa %}
+  <section class="card" aria-labelledby="pa-reglas-titulo">
+    <div class="page-section-title">
+      <div>
+        <h2 id="pa-reglas-titulo">Criterio activo · manual {{ version_en_vigor }}</h2>
+        <p class="small">Leído del manual (sección {{ r.secciones.rubrica }}{% if r.secciones.verificaciones %}, verificaciones en {{ r.secciones.verificaciones }}{% endif %}). La IA evalúa cada verificación y el sistema calcula la nota con la puntuación del manual; tiempos, excepciones y reglas salen de sus secciones.</p>
+      </div>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Criterio</th><th>Peso</th><th>Verificaciones</th></tr></thead>
+        <tbody>
+          {% for c in r.criterios %}
+            <tr>
+              <td><strong>{{ c.codigo }}</strong> {{ c.nombre }}</td>
+              <td>{{ "%g"|format(c.peso) }}%</td>
+              <td class="pa-revision"><ul class="pa-lista small">{% for v in c.verificaciones %}<li>{{ v.id }} {{ v.texto }}</li>{% endfor %}</ul></td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <div class="row-2 top-space">
+      <div>
+        <h3>Nota y bandas</h3>
+        <ul class="pa-lista">
+          <li>Resultados: {% for clave, etiqueta in r.etiquetas_resultados.items() %}{{ etiqueta }}{% if clave in r.valores %} ({{ r.valores[clave] }}){% endif %}{% if not loop.last %} · {% endif %}{% endfor %}.</li>
+          <li>Nota = puntos obtenidos sobre el peso verificable. Es provisional si la cobertura no llega a {{ r.cobertura_minima|round|int }}% o falta evidencia esencial.</li>
+          {% for b in r.bandas %}<li>{{ b.etiqueta }}: desde {{ b.desde|round|int }}</li>{% endfor %}
+          <li>Un incidente grave confirmado deja el chat como «Incumplimiento grave» sin tocar la nota.</li>
+        </ul>
+      </div>
+      <div>
+        <h3>CSAT: atribución de negativos</h3>
+        {% if r.atribucion %}
+          <ul class="pa-lista">{% for o in r.atribucion %}<li>{{ o.etiqueta }} → {{ {"SI": "se excluye del CSAT del agente", "NO": "cuenta para el agente", "TAL VEZ": "revisión humana"}[o.decision] }}</li>{% endfor %}</ul>
+        {% else %}
+          <p class="small">El manual no trae tabla de atribución: CSAT sigue con los criterios del equipo.</p>
+        {% endif %}
+      </div>
+    </div>
+  </section>
+  {% else %}
   <section class="card" aria-labelledby="pa-reglas-titulo">
     <div class="page-section-title">
       <div>
@@ -282,6 +328,7 @@
       </div>
     </div>
   </section>
+  {% endif %}
 </div>
 {% endblock %}
 

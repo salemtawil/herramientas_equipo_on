@@ -107,7 +107,7 @@ def cortar_manual(paginas):
 
 # Manual en texto (TXT o Markdown): las secciones empiezan en una línea con su número y título,
 # por ejemplo «1.1.1 Atención por chat» o «### 1.1.1 Atención por chat».
-_RE_TITULO_LINEA = re.compile(r"^\s*(#{1,6}\s*)?(\d+(?:\.\d+)+)\.?\s+([A-ZÁÉÍÓÚÑ¿¡\"«(].{0,118})$")
+_RE_TITULO_LINEA = re.compile(r"^\s*(#{1,6}\s*)?(\d+(?:\.\d+)*)\.?\s+([A-ZÁÉÍÓÚÑ¿¡\"«(].{0,118})$")
 _RE_DEPARTAMENTO_LINEA = re.compile(r"^\s*(#{1,6}\s*)?\d+\.?\s+(Departamento\s+de\s|Recursos\s+Audiovisuales\b)", re.IGNORECASE)
 _RE_INDICE_LINEA = re.compile(r"^\s*(#{1,6}\s*)?[ÍI]NDICE\s*:?\s*$", re.IGNORECASE)
 _RE_PAGINA_FINAL = re.compile(r"[\s.·…_-]+\d{1,3}$")
@@ -123,7 +123,8 @@ def _titulos_en_lineas(lineas):
     titulos = []
     for i, linea in enumerate(lineas):
         coincidencia = _RE_TITULO_LINEA.match(linea.rstrip())
-        if coincidencia:
+        # Un capítulo sin punto («## 7 Rúbricas») solo cuenta como título si viene en Markdown.
+        if coincidencia and ("." in coincidencia.group(2) or coincidencia.group(1)):
             titulo = _RE_PAGINA_FINAL.sub("", coincidencia.group(3)).strip().rstrip(".").strip()
             titulos.append((i, coincidencia.group(2), titulo, bool(coincidencia.group(1))))
     return titulos
@@ -146,8 +147,9 @@ def cortar_manual_texto(texto):
     """Divide un manual en TXT o Markdown en secciones {codigo, titulo, texto, orden}.
 
     Conserva saltos de línea, listas y tablas. Si el archivo trae títulos Markdown (#) con número, solo se
-    usan esos. Los números deben ir en orden: una línea del cuerpo que empiece con un número menor que la
-    sección actual no se toma como título. Solo se conservan Customer Service y Finanzas.
+    usan esos, y ahí también cuentan los capítulos sin punto («## 7 Rúbricas»). Los números deben ir en orden: una
+    línea del cuerpo que empiece con un número menor que la sección actual no se toma como título. Si el manual
+    está dividido por departamentos, solo se conservan Customer Service y Finanzas; si no, se conserva todo.
     """
     lineas = str(texto or "").replace("\r\n", "\n").replace("\r", "\n").split("\n")
     titulos = _titulos_en_lineas(lineas)
@@ -167,7 +169,7 @@ def cortar_manual_texto(texto):
     for n, (posicion, codigo, titulo) in enumerate(aceptados):
         fin = aceptados[n + 1][0] if n + 1 < len(aceptados) else len(lineas)
         fin = min([c for c in cortes if posicion < c < fin] + [fin])
-        if codigo.split(".")[0] not in DEPARTAMENTOS_AUDITABLES:
+        if cortes and codigo.split(".")[0] not in DEPARTAMENTOS_AUDITABLES:
             continue
         cuerpo = "\n".join(lineas[posicion + 1 : fin]).strip()
         cuerpo = re.sub(r"\n{3,}", "\n\n", cuerpo)

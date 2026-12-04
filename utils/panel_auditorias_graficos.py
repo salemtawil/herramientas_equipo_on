@@ -10,7 +10,7 @@ from utils.auditoria_chats_motor import (
     estado_efectivo,
     qa_efectivo,
 )
-from utils.auditoria_chats_rubrica import CORTE_APROBADO, ESTADOS_QA
+from utils.auditoria_pauta import CLASES_TONO, PAUTA_QA
 from utils.chatwoot_reportes import _obtener_timezone
 
 MAX_AGENTES = 10
@@ -32,22 +32,37 @@ def _auditados(chats):
     return [c for c in chats if c.get("estado") in ESTADOS_AUDITADOS and qa_efectivo(c) is not None]
 
 
-def kpis_chats(chats):
+def _pauta(chat, pautas):
+    """Pauta del lote del chat (QA-1.1 o la rúbrica del manual con que se auditó)."""
+    return (pautas or {}).get(chat.get("batch_id")) or PAUTA_QA
+
+
+ORDEN_CLASES = list(CLASES_TONO.values())
+
+
+def kpis_chats(chats, pautas=None):
+    """KPIs y reparto de estados. Cada chat usa las etiquetas de su pauta; el color sale del tono del estado."""
     auditados = _auditados(chats)
-    estados = {clave: 0 for clave in ESTADOS_QA}
+    conteo, buenos = {}, 0
     for chat in auditados:
-        estado = estado_efectivo(chat)
-        if estado in estados:
-            estados[estado] += 1
+        pauta, estado = _pauta(chat, pautas), estado_efectivo(chat)
+        if not estado:
+            continue
+        clave = (pauta.etiqueta_estado(estado) or estado, pauta.clase(estado))
+        orden = list(pauta.estados).index(estado) if estado in pauta.estados else len(pauta.estados)
+        conteo.setdefault(clave, [0, orden])[0] += 1
+        buenos += pauta.tono(estado) == "bueno"
     total = len(auditados)
     return {
         "chats": total,
         "qa_media": _media(qa_efectivo(c) for c in auditados),
-        "pct_aprobados": round(estados["aprobado"] * 100 / total, 1) if total else None,
+        "pct_aprobados": round(buenos * 100 / total, 1) if total else None,
         "estados": [
-            {"clave": clave, "etiqueta": ESTADOS_QA[clave], "valor": valor,
+            {"clave": clase, "etiqueta": etiqueta, "valor": valor,
              "pct": round(valor * 100 / total, 1) if total else 0}
-            for clave, valor in estados.items()
+            for (etiqueta, clase), (valor, _) in sorted(
+                conteo.items(), key=lambda kv: (ORDEN_CLASES.index(kv[0][1]), kv[1][1])
+            )
         ],
     }
 
@@ -65,7 +80,7 @@ def qa_por_semana(chats, tz_name):
     ]
 
 
-def qa_por_agente(chats, maximo=MAX_AGENTES):
+def qa_por_agente(chats, maximo=MAX_AGENTES, corte=PAUTA_QA.corte):
     grupos = {}
     for chat in _auditados(chats):
         grupos.setdefault(chat.get("agente_id"), []).append(chat)
@@ -77,7 +92,7 @@ def qa_por_agente(chats, maximo=MAX_AGENTES):
     filas.sort(key=lambda f: (-(f["valor"] or 0), _normalizar_nombre(f["nombre"])))
     for fila in filas:
         fila["pct"] = max(0, min(100, fila["valor"] or 0))
-        fila["aprobado"] = (fila["valor"] or 0) >= CORTE_APROBADO
+        fila["aprobado"] = corte is not None and (fila["valor"] or 0) >= corte
     return filas[:maximo]
 
 
@@ -171,17 +186,20 @@ def grafico_lineas(etiquetas, series, y_min=None, y_max=None):
     }
 
 
-def construir_dashboard(chats, periodos, tz_name):
+def construir_dashboard(chats, periodos, tz_name, pautas=None, pauta_activa=PAUTA_QA):
+    """`pautas`: pauta de cada lote (id → Pauta); `pauta_activa`: la del manual activo (línea de corte)."""
     semanas = qa_por_semana(chats, tz_name)
     csat = periodos_csat(periodos)
     return {
-        "kpis": kpis_chats(chats),
+        "corte": pauta_activa.corte,
+        "pauta_activa": pauta_activa,
+        "kpis": kpis_chats(chats, pautas),
         "semanas": semanas,
         "grafico_qa": grafico_lineas(
             [s["etiqueta"] for s in semanas],
             [{"clave": "qa", "nombre": "QA promedio", "valores": [s["valor"] for s in semanas]}],
         ),
-        "agentes": qa_por_agente(chats),
+        "agentes": qa_por_agente(chats, corte=pauta_activa.corte),
         "csat": csat,
         "grafico_csat": grafico_lineas(
             [p["etiqueta"] for p in csat],

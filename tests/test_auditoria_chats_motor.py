@@ -1117,3 +1117,78 @@ def test_si_fallan_ambos_el_mensaje_nombra_los_dos_modelos(monkeypatch):
         assert "principal" in str(exc) and "respaldo" in str(exc) and "503" in str(exc)
     else:
         raise AssertionError("Debía fallar")
+
+
+# --- Lotes con la rúbrica del manual activo ---
+
+from test_auditoria_pauta import MANUAL_MD  # noqa: E402
+
+from utils import auditoria_pauta as pautas  # noqa: E402
+from utils.auditoria_chats_manual import secciones_desde_archivo  # noqa: E402
+
+
+def _store_manual():
+    pautas._CACHE_RUBRICAS.clear()
+    store = MemoriaAuditoriaStore()
+    store.guardar_manual("v9", secciones_desde_archivo("m.md", MANUAL_MD.encode("utf-8")))
+    store.registrar_version_manual("v9", "m.md", 20, 2000)
+    store.activar_version_manual("v9")
+    return store
+
+
+def _evaluacion_manual(**cambios):
+    verificaciones = {c: {"resultado": "cumple", "evidencias": ["m2"], "comentario": "ok"}
+                      for c in ("R01.V1", "R01.V2", "R02.V1", "R02.V2", "R02.V3", "R03.V1")}
+    for codigo, resultado in cambios.items():
+        verificaciones[codigo.replace("_", ".")]["resultado"] = resultado
+    return {"verificaciones": verificaciones, "incidentes": [], "falta_evidencia_esencial": False,
+            "cumplimientos": ["Saluda"], "incumplimientos": [], "recomendaciones": ["Validar antes"],
+            "estado_resolucion": "resuelto", "responsabilidad": "agente", "satisfaccion_cliente": "satisfecho",
+            "resumen": "Bien.", "confianza": "alta"}
+
+
+def test_lote_con_manual_activo_usa_su_rubrica(monkeypatch):
+    store = _store_manual()
+    vistos = []
+
+    def ia(mensajes, config, **kwargs):
+        if "INSTRUCCIONES DE RESPUESTA" in mensajes[0]["content"]:
+            vistos.append(mensajes)
+            return _evaluacion_manual(R02_V1="parcial")
+        vistos.append(mensajes)
+        return {"motivo_principal": "Captcha", "secciones_extra": ["6.3", "5.1"], "servicio": "Compinche"}
+
+    monkeypatch.setattr(motor, "completar_json", ia)
+    lote = _crear(store, chats_por_agente=1, agentes=AGENTES[:1], pauta_version=PAUTA_VERSION_QA)
+    assert lote["pauta_version"] == pautas.PAUTA_MANUAL
+    assert lote["alcance_detalle"]["manual_version"] == "v9"
+    assert [c["codigo"] for c in lote["alcance_detalle"]["rubrica"]["criterios"]] == ["R01", "R02", "R03"]
+    assert motor.es_lote_qa(lote)
+
+    _correr(store, lote["id"], ChatwootFalso({1: [101]}))
+    clasificacion, evaluacion = vistos
+    assert "6.3 CAPTCHA" in clasificacion[0]["content"] and "5.1" not in clasificacion[0]["content"]
+    assert "R02.V3" in evaluacion[0]["content"] and "### 6.3 CAPTCHA" in evaluacion[1]["content"]
+
+    chat = store.listar_chats(lote["id"])[0]
+    assert chat["detalle"]["clasificacion"]["secciones_extra"] == ["6.3"]
+    assert chat["ia_qa"] == 91.67 and chat["ia_estado"] == "excelente"
+    assert chat["ia_resultado"]["pauta_version"] == pautas.PAUTA_MANUAL
+    assert chat["ia_resultado"]["pct_verificable"] == 100.0
+    assert pautas.pauta_de_lote(lote).requiere_revision(chat["ia_resultado"]) is False
+
+    pauta = pautas.pauta_de_lote(lote)
+    fila = motor.feedback_por_agente_qa([chat], pauta)[0]
+    assert fila["estados"]["excelente"] == 1
+    r02 = next(c for c in fila["puntos_fuertes"] if c["codigo"] == "R02")
+    assert r02["pct"] == 83.3 and r02["etiqueta"] == "Gestión"
+    columnas, filas = motor.filas_csv(lote, [chat])
+    assert "Nota IA" in columnas and "R02 V1 · Valida." in columnas
+    assert filas[0][columnas.index("R02 V1 · Valida.")] == "Cumple parcialmente"
+    assert filas[0][columnas.index("Estado IA")] == "Excelente"
+
+
+def test_lote_con_manual_sin_rubrica_sigue_con_qa(monkeypatch):
+    pautas._CACHE_RUBRICAS.clear()
+    lote = _crear(_store_qa(), chats_por_agente=1, agentes=AGENTES[:1], pauta_version=PAUTA_VERSION_QA)
+    assert lote["pauta_version"] == PAUTA_VERSION_QA and "rubrica" not in lote["alcance_detalle"]

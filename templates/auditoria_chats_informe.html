@@ -22,7 +22,7 @@
   <p class="portada__periodo">{{ fecha_lote(lote.since) }} – {{ fecha_lote(lote.until) }}</p>
   <dl class="portada__datos">
     <div><dt>Agentes</dt><dd>{{ (lote.agentes or [])|map(attribute='nombre')|join(', ') }}</dd></div>
-    <div><dt>Canales</dt><dd>Mensajes (Chatwoot, rúbrica QA-1.1) y llamadas (Análisis de llamadas de Multiadmin)</dd></div>
+    <div><dt>Canales</dt><dd>Mensajes (Chatwoot, rúbrica {{ pauta.nombre }}) y llamadas (Análisis de llamadas de Multiadmin)</dd></div>
     <div><dt>Generado</dt><dd>{{ generado }}</dd></div>
   </dl>
 </section>
@@ -37,7 +37,7 @@
     <div class="kpi"><span class="kpi__valor">{{ total.sin_conversacion }}</span><span class="kpi__etiqueta">llamadas de buzón o sin conversación{% if total.puntaje_buzon is not none %} · puntaje {{ total.puntaje_buzon|decimal_es }}{% endif %}</span></div>
   </div>
   <p class="estados">
-    {% for clave, texto in estados_qa.items() %}<span class="estado estado--{{ clave }}">{{ texto }}: {{ total.estados[clave] }}</span>{% endfor %}
+    {% for clave, texto in estados_qa.items() %}{% if total.estados[clave] or not pauta.es_manual %}<span class="estado estado--{{ pauta.clase(clave) }}">{{ texto }}: {{ total.estados[clave] }}</span>{% endif %}{% endfor %}
   </p>
   <table class="tabla">
     <thead><tr><th>Agente</th><th>Chats</th><th>QA mensajes</th><th>Llamadas</th><th>Puntaje llamadas con conversación</th><th>Buzón / sin conversación</th><th>Puntaje de buzón</th></tr></thead>
@@ -64,7 +64,7 @@
   <div class="canales">
     <div class="canal">
       <h3>Atención por mensajes</h3>
-      {% if bloque.chats %}{{ feedback_mensajes(bloque.chats, estados_qa) }}{% else %}<p class="nota">Sin chats auditados.</p>{% endif %}
+      {% if bloque.chats %}{{ feedback_mensajes(bloque.chats, estados_qa, pauta) }}{% else %}<p class="nota">Sin chats auditados.</p>{% endif %}
     </div>
     <div class="canal">
       <h3>Atención por llamadas</h3>
@@ -85,7 +85,7 @@
         <tr>
           <td>{% if url_chatwoot %}<a href="{{ url_chatwoot(chat.conversation_id) }}">#{{ chat.conversation_id }}</a>{% else %}#{{ chat.conversation_id }}{% endif %}</td>
           <td>{{ chat.agente_nombre }}</td>
-          <td>{% if e %}<span class="estado estado--{{ e }}">{{ estados_qa[e] }}</span>{% endif %}</td>
+          <td>{% if e %}<span class="estado estado--{{ pauta.clase(e) }}">{{ estados_qa.get(e, e) }}</span>{% endif %}</td>
           <td>{{ q|decimal_es if q is not none else "—" }}</td>
           <td>{{ ((chat.detalle or {}).get("clasificacion") or {}).get("motivo_principal", "") }}</td>
         </tr>

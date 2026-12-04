@@ -37,6 +37,8 @@ from utils.auditoria_csat_criterios import DEFINICIONES_MOTIVOS
 from utils.auditoria_chats_manual import expandir_codigos, version_activa
 from utils.auditoria_chats_store import obtener_store as obtener_store_manual
 from utils.auditoria_criterios_equipo import TOPE_MANUAL_CSAT, secciones_csat
+from utils.auditoria_csat_criterios import SeccionesManual
+from utils.auditoria_pauta import rubrica_de_version, secciones_para_csat
 from utils.auditoria_csat_criterios import construir_instrucciones as construir_instrucciones_criterios
 from utils.ia_chat import IAConfigError, IARateLimitError, IARespuestaError, IATemporalError, completar_json
 from utils.ia_chat import obtener_config_ia as obtener_config_ia_compartida
@@ -543,6 +545,10 @@ def secciones_manual_para_lote(estado, filas):
     try:
         store = obtener_store_manual()
         version = version_activa(store)
+        rubrica, todas = rubrica_de_version(store, version)
+        if rubrica and rubrica.get("atribucion"):
+            # El manual activo trae su rúbrica y su regla de atribución: CSAT decide con ellas.
+            return SeccionesManual(secciones_para_csat(rubrica, todas), rubrica), version
         disponibles = [s["codigo"] for s in store.indice_manual(version)]
         textos = []
         for fila in filas:
