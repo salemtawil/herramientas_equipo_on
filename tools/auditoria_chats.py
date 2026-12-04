@@ -108,7 +108,7 @@ def _quiere_json():
 
 
 SIN_TURNO = "Sin turno asignado"
-PAUTA_LOTES_NUEVOS = PAUTA_VERSION_QA
+PAUTA_LOTES_NUEVOS = pautas.PAUTA_MANUAL  # QA-1.1 solo para lotes anteriores o si se elige a mano
 LLAMADAS_IA_POR_CHAT = {PAUTA_VERSION_QA: 2, pautas.PAUTA_MANUAL: 2}
 CUPO_DIARIO_DEFAULT = 20
 
@@ -270,7 +270,8 @@ def index():
         ia_modelo=config_ia["model"],
         ia_respaldo=config_ia["model_respaldo"],
         avisos=avisos,
-        puede_crear=bool(store and chatwoot and not error_chatwoot and manual_cargado),
+        puede_crear=bool(store and chatwoot and not error_chatwoot and manual_cargado
+                         and (criterio or {}).get("valido", True)),
     )
 
 
@@ -456,7 +457,7 @@ def informe(lote_id):
         valores = [float(l["puntaje"]) for l in filas if l.get("puntaje") is not None]
         return round(sum(valores) / len(valores), 1) if valores else None
 
-    qas = [q for q in (motor.qa_efectivo(c) for c in auditados) if q is not None]
+    qas = [q for q in (motor.qa_consolidado(c) for c in auditados) if q is not None]
 
     return render_template(
         "auditoria_chats_informe.html",
@@ -798,6 +799,7 @@ def ver_chat(chat_id):
         es_qa=es_qa,
         pauta=pauta,
         criterio=pautas.criterio_de_lote(lote),
+        motivo_nombre_opcional=pautas.MOTIVO_NOMBRE_OPCIONAL,
         resultados_qa=RESULTADOS,
         etiquetas_resultados=pauta.etiquetas_resultados,
         estados_qa=pauta.estados,

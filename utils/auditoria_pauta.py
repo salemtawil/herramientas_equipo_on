@@ -28,6 +28,23 @@ RESULTADOS = qa.RESULTADOS
 _ETIQUETAS_RESULTADOS_DEFECTO = dict(qa.ETIQUETAS_RESULTADOS)
 _VALORES_DEFECTO = dict(qa.FACTOR)
 
+# Regla CHAT_NOMBRE_OPCIONAL: en chat el nombre del agente no se exige. La verificación de la rúbrica que pide
+# identificarse o presentarse con nombre queda siempre «no aplica» (peso 0) y ningún texto la reclama.
+REGLA_NOMBRE_OPCIONAL = "CHAT_NOMBRE_OPCIONAL"
+MOTIVO_NOMBRE_OPCIONAL = "No aplica: en chat el nombre del agente no es obligatorio."
+_RE_VERIFICACION_NOMBRE = re.compile(r"\b(identific|present)\w*\b[^.]{0,30}\bnombre\b", re.IGNORECASE)
+_RE_TEXTO_NOMBRE = re.compile(
+    r"\b(se\s+present\w*|presentarse|presentaci[oó]n|se\s+identific\w*|identificarse)\b[^.]{0,40}\bnombre\b"
+    r"|\bnombre del agente\b",
+    re.IGNORECASE,
+)
+
+
+def pide_nombre_del_agente(texto):
+    """True si un hallazgo o recomendación reclama que el agente diga su nombre."""
+    return bool(_RE_TEXTO_NOMBRE.search(str(texto or "")))
+
+
 # Estados que no son bandas de calidad.
 ESTADOS_ESPECIALES = {
     "provisional": "Provisional",
@@ -291,6 +308,16 @@ def rubrica_desde_secciones(secciones, version=""):
     }
 
 
+def problemas_rubrica(rubrica):
+    """Lo que le falta a una rúbrica para poder calificar. Lista vacía si es válida."""
+    if not rubrica or not rubrica.get("criterios"):
+        return ["no trae la tabla de criterios con pesos que sumen 100"]
+    problemas = []
+    if not rubrica.get("bandas"):
+        problemas.append("no trae las bandas de nota")
+    return problemas
+
+
 _CACHE_RUBRICAS = {}
 MAX_CACHE_RUBRICAS = 8
 
@@ -336,6 +363,11 @@ class Pauta:
         self.fallas = fallas
         self.texto_confirmar = texto_confirmar
         self.rubrica = rubrica
+        # Verificaciones excluidas por la regla del nombre opcional en chat.
+        self.nombre_opcional = {
+            i["codigo"] for i in items
+            if version == PAUTA_MANUAL and _RE_VERIFICACION_NOMBRE.search(i["etiqueta"].split(" · ", 1)[-1])
+        }
 
     @property
     def es_manual(self):
@@ -364,7 +396,7 @@ class Pauta:
         aplicable = verificable = puntos = 0.0
         for grupo in self.grupos:
             miembros = [i["codigo"] for i in self.items if i["grupo"] == grupo["codigo"]]
-            aplican = [m for m in miembros if resultados.get(m) != "no_aplica"]
+            aplican = [m for m in miembros if resultados.get(m) != "no_aplica" and m not in self.nombre_opcional]
             if not aplican:
                 continue
             peso_efectivo = grupo["peso"] / len(aplican)
@@ -373,8 +405,9 @@ class Pauta:
                 if resultados.get(codigo) in self.valores:
                     verificable += peso_efectivo
                     puntos += peso_efectivo * self.valores[resultados[codigo]]
-        nota = round(puntos * 100 / verificable, 2) if verificable else None
-        cobertura = round(verificable * 100 / aplicable, 2) if aplicable else None
+        # La banda y la cobertura mínima se deciden con los valores sin redondear; solo se redondea para mostrar.
+        nota = puntos * 100 / verificable if verificable else None
+        cobertura = verificable * 100 / aplicable if aplicable else None
         if confirmadas:
             estado = "incumplimiento_grave"
         elif nota is None:
@@ -384,8 +417,8 @@ class Pauta:
         else:
             estado = next((b["clave"] for b in self.rubrica.get("bandas") or [] if nota >= b["desde"]), "sin_nota")
         return {
-            "qa": nota,
-            "pct_verificable": cobertura,
+            "qa": round(nota, 2) if nota is not None else None,
+            "pct_verificable": round(cobertura, 2) if cobertura is not None else None,
             "estado": estado,
             "peso_aplicable": round(aplicable, 2),
             "peso_verificable": round(verificable, 2),
@@ -587,6 +620,10 @@ def construir_mensajes_evaluacion(*, pauta, transcripcion, agente_nombre, canal,
         "INSTRUCCIONES DE RESPUESTA\n"
         "- Evalúa cada verificación con evidencia del chat. Las que una excepción del manual excluye van como "
         "no_aplica con excluida_por_excepcion=true y la excepción en el comentario.\n"
+        "- En chat el nombre del agente es opcional: su ausencia no es incumplimiento, no resta en ningún criterio "
+        "(tampoco profesionalismo, empatía, claridad ni apertura) y no genera recomendaciones. "
+        + (f"{', '.join(sorted(pauta.nombre_opcional))} va como no_aplica. " if pauta.nombre_opcional else "")
+        + "El saludo y la contextualización se evalúan cuando correspondan.\n"
         "- No calcules pesos, nota, cobertura ni banda: los calcula el sistema con la sección de puntuación del manual.\n"
         "- falta_evidencia_esencial: true si falta evidencia esencial según el manual (precisión, gestión, "
         "autorizaciones o un incidente material); explica el motivo en motivo_provisional.\n"
@@ -648,6 +685,12 @@ def validar_evaluacion(data, ids_validos, pauta):
         }
     if faltantes > len(pauta.items) * FALTANTES_TOLERADOS:
         raise ValueError(f"La IA no evaluó {faltantes} verificaciones.")
+    for codigo in pauta.nombre_opcional:
+        criterios[codigo] = {"resultado": "no_aplica", "evidencias": [], "comentario": MOTIVO_NOMBRE_OPCIONAL,
+                             "excluida_por_excepcion": True, "regla": REGLA_NOMBRE_OPCIONAL}
+
+    def _sin_nombre(textos):
+        return [t for t in textos if not pide_nombre_del_agente(t)]
 
     incidentes = []
     for incidente in data.get("incidentes") if isinstance(data.get("incidentes"), list) else []:
@@ -667,8 +710,8 @@ def validar_evaluacion(data, ids_validos, pauta):
         "falta_evidencia_esencial": data.get("falta_evidencia_esencial") is True,
         "motivo_provisional": str(motivo).strip() if motivo and str(motivo).strip().lower() != "null" else None,
         "cumplimientos": _lista_textos(data.get("cumplimientos"))[: qa.MAX_TEXTOS],
-        "incumplimientos": _lista_textos(data.get("incumplimientos"))[: qa.MAX_TEXTOS],
-        "recomendaciones": _lista_textos(data.get("recomendaciones"))[:MAX_MEJORAS],
+        "incumplimientos": _sin_nombre(_lista_textos(data.get("incumplimientos")))[: qa.MAX_TEXTOS],
+        "recomendaciones": _sin_nombre(_lista_textos(data.get("recomendaciones")))[:MAX_MEJORAS],
         "estado_resolucion": qa._enumerado_o(data.get("estado_resolucion"), qa.RESOLUCION, "no_verificable"),
         "responsabilidad": qa._enumerado_o(data.get("responsabilidad"), qa.RESPONSABILIDAD, "no_determinable"),
         "satisfaccion_cliente": qa._enumerado_o(data.get("satisfaccion_cliente"), SATISFACCION, "no_se_puede_saber"),
@@ -716,14 +759,16 @@ def criterio_vigente(store, para="chats"):
     if not store.indice_manual(version):
         return {"nombre": "Sin manual activo", "detalle": "sube y activa uno en el Panel de auditorías"}
     rubrica, _ = rubrica_de_version(store, version)
-    if rubrica and (para == "chats" or rubrica.get("atribucion")):
+    valida = not problemas_rubrica(rubrica)
+    if (para == "chats" and valida) or (para == "csat" and rubrica and rubrica.get("atribucion")):
         detalle = _detalle_rubrica(rubrica)
         if para == "csat":
             detalle = "atribución de negativos y " + detalle
         return {"nombre": f"Manual {version}", "detalle": detalle}
     if para == "csat":
         return {"nombre": "Criterios del equipo", "detalle": f"con secciones del manual {version}"}
-    return {"nombre": qa.PAUTA_VERSION_QA, "detalle": f"con secciones del manual {version}"}
+    return {"nombre": f"Manual {version} sin rúbrica válida",
+            "detalle": "; ".join(problemas_rubrica(rubrica)) + ": no se pueden crear lotes", "valido": False}
 
 
 def criterio_de_lote(lote):

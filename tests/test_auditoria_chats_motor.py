@@ -1159,7 +1159,7 @@ def test_lote_con_manual_activo_usa_su_rubrica(monkeypatch):
         return {"motivo_principal": "Captcha", "secciones_extra": ["6.3", "5.1"], "servicio": "Compinche"}
 
     monkeypatch.setattr(motor, "completar_json", ia)
-    lote = _crear(store, chats_por_agente=1, agentes=AGENTES[:1], pauta_version=PAUTA_VERSION_QA)
+    lote = _crear(store, chats_por_agente=1, agentes=AGENTES[:1], pauta_version=pautas.PAUTA_MANUAL)
     assert lote["pauta_version"] == pautas.PAUTA_MANUAL
     assert lote["alcance_detalle"]["manual_version"] == "v9"
     assert [c["codigo"] for c in lote["alcance_detalle"]["rubrica"]["criterios"]] == ["R01", "R02", "R03"]

@@ -595,8 +595,8 @@ def entorno_qa(entorno, monkeypatch):
     return entorno
 
 
-def test_lotes_nuevos_usan_pauta_qa_por_defecto():
-    assert herramienta.PAUTA_LOTES_NUEVOS == "QA-1.1"
+def test_lotes_nuevos_usan_la_rubrica_del_manual_por_defecto():
+    assert herramienta.PAUTA_LOTES_NUEVOS == "MANUAL"
 
 
 def test_index_sin_manual_avisa_y_no_crea(entorno, cliente, monkeypatch):

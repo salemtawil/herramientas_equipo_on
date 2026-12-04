@@ -1,0 +1,161 @@
+"""Propuesta de cambios de auditoría 1.0: nombre opcional en chat, sin respaldo automático a QA-1.1, banda con la
+nota sin redondear, provisionales fuera de promedios y criterios separados en el Panel."""
+
+import datetime
+
+import pytest
+from test_auditoria_pauta import MANUAL_MD
+
+from utils import auditoria_chats_motor as motor
+from utils import auditoria_pauta as pautas
+from utils.auditoria_chats_manual import secciones_desde_archivo
+from utils.auditoria_chats_store import AuditoriaChatsError, MemoriaAuditoriaStore
+from utils.panel_auditorias_graficos import construir_dashboard, qa_por_agente
+
+V2_NOMBRE = "- V2 Se identifica con nombre y servicio cuando corresponde al canal y contexto."
+MANUAL_NOMBRE = MANUAL_MD.replace("- V2 Se presenta.", V2_NOMBRE)
+
+
+def _pauta(texto=MANUAL_NOMBRE):
+    secciones = secciones_desde_archivo("m.md", texto.encode("utf-8"))
+    return pautas.pauta_desde_rubrica(pautas.rubrica_desde_secciones(secciones, "1.5"))
+
+
+def _resultados(pauta, **cambios):
+    resultados = {i["codigo"]: "cumple" for i in pauta.items}
+    resultados.update({k.replace("_", "."): v for k, v in cambios.items()})
+    return resultados
+
+
+# --- Nombre opcional en chat -----------------------------------------------------------------------------------
+
+
+def test_la_verificacion_de_nombre_queda_excluida():
+    assert _pauta().nombre_opcional == {"R01.V2"}
+    assert _pauta(MANUAL_MD).nombre_opcional == set()  # «Se presenta.» sin nombre: no es la regla
+    assert pautas.PAUTA_QA.nombre_opcional == set()
+
+
+def test_chat_sin_nombre_y_con_nombre_puntuan_igual():
+    pauta = _pauta()
+    sin_nombre = pauta.calcular(_resultados(pauta, R01_V2="no_cumple"))  # T01: la IA lo marcó igual
+    con_nombre = pauta.calcular(_resultados(pauta))  # T02
+    assert sin_nombre["qa"] == con_nombre["qa"] == 100.0
+    assert sin_nombre["peso_aplicable"] == 100.0  # R01 conserva su peso, repartido en V1
+
+
+def test_sin_saludo_pierde_por_saludo_nunca_por_nombre():
+    pauta = _pauta()
+    calculo = pauta.calcular(_resultados(pauta, R01_V1="no_cumple", R01_V2="no_cumple"))  # T03
+    assert calculo["qa"] == 80.0  # pierde los 20 de R01 por V1; V2 no cuenta
+
+
+def test_validacion_fuerza_no_aplica_y_quita_reclamos_de_nombre():
+    pauta = _pauta()
+    data = {
+        "verificaciones": {i["codigo"]: {"resultado": "cumple"} for i in pauta.items} | {
+            "R01.V2": {"resultado": "no_cumple", "comentario": "No dijo su nombre"}},
+        "incumplimientos": ["No se presentó con su nombre", "No validó el pago"],
+        "recomendaciones": ["Presentarse con nombre al iniciar", "Identificarse con su nombre", "Confirmar el pago"],
+        "confianza": "alta",
+    }
+    resultado = pautas.validar_evaluacion(data, set(), pauta)
+    v2 = resultado["criterios"]["R01.V2"]
+    assert v2["resultado"] == "no_aplica" and v2["excluida_por_excepcion"] is True
+    assert v2["regla"] == pautas.REGLA_NOMBRE_OPCIONAL and v2["comentario"] == pautas.MOTIVO_NOMBRE_OPCIONAL
+    assert resultado["incumplimientos"] == ["No validó el pago"]
+    assert resultado["recomendaciones"] == ["Confirmar el pago"]
+
+
+def test_no_filtra_el_nombre_del_titular():
+    assert not pautas.pide_nombre_del_agente("No confirmó el nombre del titular de la cuenta")
+    assert pautas.pide_nombre_del_agente("Debe presentarse con su nombre")
+
+
+def test_el_prompt_explica_la_regla():
+    pauta = _pauta()
+    mensajes = pautas.construir_mensajes_evaluacion(
+        pauta=pauta, transcripcion="m1 hola", agente_nombre="Ana", canal="", clasificacion={}, secciones=[],
+        metricas={}, periodo={},
+    )
+    assert "el nombre del agente es opcional" in mensajes[0]["content"]
+    assert "R01.V2 va como no_aplica" in mensajes[0]["content"]
+
+
+# --- Banda con la nota sin redondear ---------------------------------------------------------------------------
+
+
+def test_banda_se_decide_con_la_nota_sin_redondear():
+    rubrica = {
+        "version": "x",
+        "criterios": [
+            {"codigo": "R01", "nombre": "A", "peso": 89.996, "verificaciones": [{"id": "V1", "texto": "a"}]},
+            {"codigo": "R02", "nombre": "B", "peso": 10.004, "verificaciones": [{"id": "V1", "texto": "b"}]},
+        ],
+        "bandas": [{"clave": "solida", "etiqueta": "Sólida", "desde": 90.0},
+                   {"clave": "en_desarrollo", "etiqueta": "En desarrollo", "desde": 80.0},
+                   {"clave": "deficiente", "etiqueta": "Deficiente", "desde": 0.0}],
+        "cobertura_minima": 80.0,
+    }
+    calculo = pautas.pauta_desde_rubrica(rubrica).calcular({"R01.V1": "cumple", "R02.V1": "no_cumple"})
+    assert calculo["qa"] == 90.0 and calculo["estado"] == "en_desarrollo"
+
+
+# --- Sin respaldo automático a QA-1.1 --------------------------------------------------------------------------
+
+
+def _crear(store, pauta_version):
+    return motor.crear_lote(store, since=datetime.date(2026, 12, 1), until=datetime.date(2026, 12, 2),
+                            alcance="todos", detalle={}, chats_por_agente=1, agentes=[], config_ia={},
+                            pauta_version=pauta_version)
+
+
+def _store_sin_rubrica():
+    pautas._CACHE_RUBRICAS.clear()
+    store = MemoriaAuditoriaStore()
+    store.guardar_manual("3.0", [{"codigo": "1.1.1", "titulo": "Atención", "texto": "x", "orden": 0}])
+    store.registrar_version_manual("3.0", "m.pdf", 1, 1)
+    store.activar_version_manual("3.0")
+    return store
+
+
+def test_manual_sin_rubrica_no_crea_lote_ni_cae_a_qa():
+    store = _store_sin_rubrica()
+    with pytest.raises(AuditoriaChatsError, match="no tiene una rúbrica válida"):
+        _crear(store, pautas.PAUTA_MANUAL)
+    assert store.listar_lotes() == []
+    # QA-1.1 solo si se elige expresamente.
+    assert _crear(store, "QA-1.1")["pauta_version"] == "QA-1.1"
+
+
+def test_rubrica_sin_bandas_no_es_valida():
+    rubrica = _pauta().rubrica
+    assert pautas.problemas_rubrica(rubrica) == []
+    assert pautas.problemas_rubrica(dict(rubrica, bandas=[])) == ["no trae las bandas de nota"]
+    assert pautas.problemas_rubrica(None)
+
+
+# --- Provisionales fuera de promedios y criterios separados ------------------------------------------------------
+
+
+def _chat(lote, agente, qa, estado):
+    return {"batch_id": lote, "agente_id": agente, "agente_nombre": agente, "estado": "auditado", "ia_qa": qa,
+            "ia_estado": estado, "conversacion_fecha": "2026-12-01T12:00:00+00:00"}
+
+
+def test_provisional_no_entra_en_promedios_ni_ranking():
+    chats = [_chat("a", "Ana", 90, "solida"), _chat("a", "Ana", 40, "provisional"), _chat("a", "Beto", 99, "provisional")]
+    assert motor.resumen_por_agente(chats)[0]["qa_media"] == 90.0
+    assert [f["nombre"] for f in qa_por_agente(chats)] == ["Ana"]
+
+
+def test_panel_no_mezcla_criterios():
+    manual = _pauta()
+    chats = [_chat("m", "Ana", 80, "en_desarrollo"), _chat("q", "Ana", 100, "aprobado"),
+             _chat("q", "Beto", 90, "aprobado")]
+    pautas_lotes = {"m": manual, "q": pautas.PAUTA_QA}
+    tablero = construir_dashboard(chats, [], "UTC", pautas_lotes, manual)
+    assert tablero["criterio"] == "Manual 1.5" and tablero["kpis"]["qa_media"] == 80.0
+    assert {c["nombre"]: c["chats"] for c in tablero["criterios"]} == {"Manual 1.5": 1, "QA-1.1": 2}
+    otro = construir_dashboard(chats, [], "UTC", pautas_lotes, manual, "QA-1.1")
+    assert otro["kpis"]["qa_media"] == 95.0 and otro["corte"] == 85

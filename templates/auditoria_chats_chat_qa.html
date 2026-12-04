@@ -58,9 +58,15 @@
             <tr>
               <td>{{ criterio.etiqueta }}</td>
               <td>{{ criterio.peso|decimal_es(2) if manual else criterio.peso }}</td>
-              <td>{{ etiquetas_resultados.get(item.resultado, "—") }}{% if item.excluida_por_excepcion %} <span class="small">(excepción)</span>{% endif %}</td>
-              <td>{{ item.comentario or "" }}</td>
-              <td>{% for e in item.evidencias or [] %}<a href="#{{ e }}">{{ e }}</a>{% if not loop.last %}, {% endif %}{% endfor %}</td>
+              {% if criterio.codigo in pauta.nombre_opcional %}
+                <td>{{ etiquetas_resultados.get("no_aplica") }} <span class="small">(excepción)</span></td>
+                <td>{{ motivo_nombre_opcional }}</td>
+                <td></td>
+              {% else %}
+                <td>{{ etiquetas_resultados.get(item.resultado, "—") }}{% if item.excluida_por_excepcion %} <span class="small">(excepción)</span>{% endif %}</td>
+                <td>{{ item.comentario or "" }}</td>
+                <td>{% for e in item.evidencias or [] %}<a href="#{{ e }}">{{ e }}</a>{% if not loop.last %}, {% endif %}{% endfor %}</td>
+              {% endif %}
             </tr>
           {% endfor %}
         </tbody>
@@ -95,9 +101,14 @@
               <tr>
                 <td><label for="ac-criterio-{{ codigo }}">{{ criterio.etiqueta }}</label></td>
                 <td>
+                  {% if codigo in pauta.nombre_opcional %}
+                    <input type="hidden" id="ac-criterio-{{ codigo }}" name="criterio_{{ codigo }}" value="no_aplica">
+                    <span class="small">{{ motivo_nombre_opcional }}</span>
+                  {% else %}
                   <select id="ac-criterio-{{ codigo }}" name="criterio_{{ codigo }}">
                     {% for r in resultados_qa %}<option value="{{ r }}"{% if r == criterios_efectivos.get(codigo) %} selected{% endif %}>{{ etiquetas_resultados[r] }}</option>{% endfor %}
                   </select>
+                  {% endif %}
                 </td>
               </tr>
             {% endfor %}

@@ -8,6 +8,7 @@ from utils.auditoria_chats_motor import (
     _media,
     _normalizar_nombre,
     estado_efectivo,
+    qa_consolidado,
     qa_efectivo,
 )
 from utils.auditoria_pauta import CLASES_TONO, PAUTA_QA
@@ -55,7 +56,7 @@ def kpis_chats(chats, pautas=None):
     total = len(auditados)
     return {
         "chats": total,
-        "qa_media": _media(qa_efectivo(c) for c in auditados),
+        "qa_media": _media(qa_consolidado(c) for c in auditados),
         "pct_aprobados": round(buenos * 100 / total, 1) if total else None,
         "estados": [
             {"clave": clase, "etiqueta": etiqueta, "valor": valor,
@@ -75,7 +76,7 @@ def qa_por_semana(chats, tz_name):
             grupos.setdefault(_lunes_local(chat["conversacion_fecha"], tz), []).append(chat)
     return [
         {"etiqueta": _fecha_corta(lunes.isoformat()), "semana": lunes.isoformat(), "chats": len(grupo),
-         "valor": _media(qa_efectivo(c) for c in grupo)}
+         "valor": _media(qa_consolidado(c) for c in grupo)}
         for lunes, grupo in sorted(grupos.items())
     ]
 
@@ -86,9 +87,10 @@ def qa_por_agente(chats, maximo=MAX_AGENTES, corte=PAUTA_QA.corte):
         grupos.setdefault(chat.get("agente_id"), []).append(chat)
     filas = [
         {"nombre": grupo[0].get("agente_nombre") or "Sin nombre", "chats": len(grupo),
-         "valor": _media(qa_efectivo(c) for c in grupo)}
+         "valor": _media(qa_consolidado(c) for c in grupo)}
         for grupo in grupos.values()
     ]
+    filas = [f for f in filas if f["valor"] is not None]  # solo notas provisionales: fuera del ranking
     filas.sort(key=lambda f: (-(f["valor"] or 0), _normalizar_nombre(f["nombre"])))
     for fila in filas:
         fila["pct"] = max(0, min(100, fila["valor"] or 0))
@@ -186,20 +188,41 @@ def grafico_lineas(etiquetas, series, y_min=None, y_max=None):
     }
 
 
-def construir_dashboard(chats, periodos, tz_name, pautas=None, pauta_activa=PAUTA_QA):
-    """`pautas`: pauta de cada lote (id → Pauta); `pauta_activa`: la del manual activo (línea de corte)."""
+def criterios_de_chats(chats, pautas=None):
+    """Criterios (nombre de la pauta) con que se auditaron los chats: [{"nombre", "chats", "pauta"}]."""
+    por_nombre = {}
+    for chat in _auditados(chats):
+        pauta = _pauta(chat, pautas)
+        item = por_nombre.setdefault(pauta.nombre, {"nombre": pauta.nombre, "chats": 0, "pauta": pauta})
+        item["chats"] += 1
+    return sorted(por_nombre.values(), key=lambda c: -c["chats"])
+
+
+def construir_dashboard(chats, periodos, tz_name, pautas=None, pauta_activa=PAUTA_QA, criterio=None):
+    """`pautas`: pauta de cada lote (id → Pauta); `pauta_activa`: la del manual activo.
+
+    Las notas de criterios distintos no se mezclan: los gráficos de chats muestran un solo criterio, el pedido
+    (`criterio`), el activo si tiene chats o, si no, el que más chats tiene."""
+    criterios = criterios_de_chats(chats, pautas)
+    nombres = [c["nombre"] for c in criterios]
+    elegido = next((n for n in (criterio, pauta_activa.nombre) if n in nombres), nombres[0] if nombres else None)
+    pauta_elegida = next((c["pauta"] for c in criterios if c["nombre"] == elegido), pauta_activa)
+    chats = [c for c in chats if _pauta(c, pautas).nombre == elegido] if elegido else []
     semanas = qa_por_semana(chats, tz_name)
     csat = periodos_csat(periodos)
     return {
-        "corte": pauta_activa.corte,
+        "corte": pauta_elegida.corte,
         "pauta_activa": pauta_activa,
+        "pauta_criterio": pauta_elegida,
+        "criterio": elegido,
+        "criterios": [{"nombre": c["nombre"], "chats": c["chats"]} for c in criterios],
         "kpis": kpis_chats(chats, pautas),
         "semanas": semanas,
         "grafico_qa": grafico_lineas(
             [s["etiqueta"] for s in semanas],
             [{"clave": "qa", "nombre": "QA promedio", "valores": [s["valor"] for s in semanas]}],
         ),
-        "agentes": qa_por_agente(chats, corte=pauta_activa.corte),
+        "agentes": qa_por_agente(chats, corte=pauta_elegida.corte),
         "csat": csat,
         "grafico_csat": grafico_lineas(
             [p["etiqueta"] for p in csat],

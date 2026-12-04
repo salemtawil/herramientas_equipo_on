@@ -41,6 +41,7 @@
     {% if error_chatwoot %}<div class="warning top-space">{{ error_chatwoot }}</div>{% endif %}
     {% if not ia_activa %}<div class="warning top-space">Sin AUDITORIA_CHATS_AI_API_KEY los chats se eligen y se leen, pero no se auditan.</div>{% endif %}
     {% if not manual_cargado %}<div class="warning top-space">El manual de procedimientos (versión {{ version_manual }}) no está cargado en Supabase, así que no se pueden crear lotes. Súbelo y actívalo en el <a href="{{ url_for('panel_auditorias.index') }}">Panel de auditorías</a>.</div>{% endif %}
+    {% if manual_cargado and criterio and criterio.valido is defined and not criterio.valido %}<div class="warning top-space">El manual activo (versión {{ version_manual }}) no tiene una rúbrica válida, así que no se pueden crear lotes: la IA no audita con otra pauta por defecto. Sube y activa un manual con rúbrica en el <a href="{{ url_for('panel_auditorias.index') }}">Panel de auditorías</a>.</div>{% endif %}
     {% for aviso in avisos %}<div class="warning top-space">{{ aviso }}</div>{% endfor %}
 
     <div class="contextual-note top-space">

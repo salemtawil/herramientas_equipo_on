@@ -28,12 +28,12 @@
       <article class="pa-kpi">
         <span class="pa-kpi__label">Nota promedio</span>
         <strong class="pa-kpi__valor">{{ k.qa_media if k.qa_media is not none else "—" }}</strong>
-        <span class="pa-kpi__nota">{{ k.chats }} chats auditados · últimas {{ semanas_dashboard }} semanas</span>
+        <span class="pa-kpi__nota">{{ k.chats }} chats auditados con {{ dashboard.criterio or "—" }} · últimas {{ semanas_dashboard }} semanas</span>
       </article>
       <article class="pa-kpi">
         <span class="pa-kpi__label">Chats en nivel alto</span>
         <strong class="pa-kpi__valor">{{ (k.pct_aprobados ~ "%") if k.pct_aprobados is not none else "—" }}</strong>
-        <span class="pa-kpi__nota">{% if dashboard.pauta_activa.es_manual %}Bandas altas del manual ({% for b in dashboard.pauta_activa.rubrica.bandas if dashboard.pauta_activa.tono(b.clave) == "bueno" %}{{ b.etiqueta }}{% if not loop.last %}, {% endif %}{% endfor %}){% else %}Aprobados con QA-1.1 (85 o más){% endif %}</span>
+        <span class="pa-kpi__nota">{% if dashboard.pauta_criterio.es_manual %}Bandas altas del manual ({% for b in dashboard.pauta_criterio.rubrica.bandas if dashboard.pauta_criterio.tono(b.clave) == "bueno" %}{{ b.etiqueta }}{% if not loop.last %}, {% endif %}{% endfor %}){% else %}Aprobados con QA-1.1 (85 o más){% endif %}</span>
       </article>
       <article class="pa-kpi">
         <span class="pa-kpi__label">CSAT ajustado</span>
@@ -84,8 +84,17 @@
     <div class="page-section-title">
       <div>
         <h2 id="pa-chats-titulo">Calidad de chats</h2>
-        <p class="small">Chats auditados en las últimas {{ semanas_dashboard }} semanas, cada uno con la rúbrica de su lote (la del manual con que se creó, o QA-1.1 en los lotes anteriores). Si una persona revisó el chat, cuenta su nota.</p>
+        <p class="small">Chats auditados en las últimas {{ semanas_dashboard }} semanas con <strong>{{ dashboard.criterio or "—" }}</strong>. Las notas de criterios distintos no se mezclan y las provisionales no entran en promedios ni en el ranking. Si una persona revisó el chat, cuenta su nota.</p>
       </div>
+      {% if dashboard.criterios|length > 1 %}
+        <form method="get" action="{{ url_for('panel_auditorias.index') }}" class="pa-criterio-form">
+          <label class="small" for="pa-criterio">Criterio</label>
+          <select id="pa-criterio" name="criterio">
+            {% for c in dashboard.criterios %}<option value="{{ c.nombre }}"{% if c.nombre == dashboard.criterio %} selected{% endif %}>{{ c.nombre }} ({{ c.chats }} chats)</option>{% endfor %}
+          </select>
+          <button type="submit" class="secondary">Ver</button>
+        </form>
+      {% endif %}
     </div>
 
     {% if k.chats %}
@@ -120,7 +129,7 @@
 
         <article class="pa-grafico">
           <h3>Nota promedio por agente</h3>
-          <p class="small">Los {{ dashboard.agentes|length }} con más puntaje.{% if dashboard.corte is not none %} La línea marca {{ dashboard.corte|round|int }}, el inicio del nivel alto del criterio activo.{% endif %}</p>
+          <p class="small">Los {{ dashboard.agentes|length }} con más puntaje.{% if dashboard.corte is not none %} La línea marca {{ dashboard.corte|round|int }}, el inicio del nivel alto de este criterio.{% endif %}</p>
           <div class="pa-barras">
             {% for a in dashboard.agentes %}
               <div class="pa-barra" tabindex="0" data-tip="{{ a.nombre }}: QA {{ a.valor }} en {{ a.chats }} chats">

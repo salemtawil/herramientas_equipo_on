@@ -29,7 +29,8 @@ def test_criterio_vigente_para_chats_y_csat():
     }
     assert pautas.criterio_vigente(store, "csat")["detalle"].startswith("atribución de negativos")
     viejo = _store(con_rubrica=False)
-    assert pautas.criterio_vigente(viejo, "chats") == {"nombre": "QA-1.1", "detalle": "con secciones del manual 3.0"}
+    sin_rubrica = pautas.criterio_vigente(viejo, "chats")
+    assert sin_rubrica["nombre"] == "Manual 3.0 sin rúbrica válida" and sin_rubrica["valido"] is False
     assert pautas.criterio_vigente(viejo, "csat")["nombre"] == "Criterios del equipo"
     assert pautas.criterio_vigente(MemoriaAuditoriaStore(), "chats")["nombre"] == "Sin manual activo"
 

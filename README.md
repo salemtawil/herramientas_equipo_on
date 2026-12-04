@@ -254,7 +254,7 @@ Cómo funciona:
 
 ### Pauta QA-1.1 y manual de procedimientos
 
-Los lotes nuevos se evalúan con la rúbrica QA-1.1 de Compinche (17 criterios ponderados, puntaje QA de 0 a 100, fallas críticas CR01–CR10) usando las secciones aplicables del Manual de Procedimientos. Los lotes creados antes siguen mostrándose con la pauta de 7 criterios.
+QA-1.1 es la rúbrica histórica de Compinche (17 criterios ponderados, puntaje QA de 0 a 100, fallas críticas CR01–CR10) con las secciones aplicables del Manual de Procedimientos. Los lotes nuevos ya no la usan (se auditan con la rúbrica del manual activo, ver más abajo); se conserva tal cual para los lotes creados con ella. Los lotes más antiguos siguen mostrándose con la pauta de 7 criterios.
 
 - Cada chat usa **2 llamadas a la IA**: la primera identifica el motivo y los procedimientos (P01–P14); la segunda evalúa con la rúbrica y solo las secciones del manual que aplican (más las generales: 1.1.1, 1.1.3, 1.1.8 y 1.2.5). El selector muestra el cupo en chats por día (`AUDITORIA_CHATS_AI_CUPO_DIARIO` / 2).
 - El QA y el estado los calcula la app: cumple 100 %, parcial 50 %, no cumple 0 %; «no aplica» y «no verificable» no cuentan. ≥ 85 APROBADO, 70–84 NECESITA MEJORAR, < 70 NO APROBADO. Las fallas críticas que detecta la IA quedan como sospechosas (PENDIENTE DE REVISIÓN) hasta que una persona las confirma (NO APROBADO) o las descarta. El «% verificable» se muestra como indicador de confiabilidad.
@@ -284,11 +284,12 @@ Si el manual activo trae su propia rúbrica, **esa rúbrica es el criterio** de 
 Con esa rúbrica:
 
 - Los lotes nuevos de chats guardan la rúbrica dentro del lote (los ya creados no cambian si después se activa otro manual). La IA clasifica el chat y elige las secciones del caso (por ejemplo 6.x); luego evalúa cada verificación con la rúbrica, la puntuación y las instrucciones del manual, las reglas de chats y esas secciones (hasta 36.000 caracteres).
-- La app calcula la nota como dice el manual: el peso de cada criterio se reparte entre sus verificaciones aplicables; nota = puntos / peso verificable; cobertura = peso verificable / peso aplicable. Si la cobertura no llega al mínimo o falta evidencia esencial, la nota queda **provisional**; un incidente grave confirmado por una persona deja el chat en «Incumplimiento grave» sin tocar la nota.
+- La app calcula la nota como dice el manual: el peso de cada criterio se reparte entre sus verificaciones aplicables; nota = puntos / peso verificable; cobertura = peso verificable / peso aplicable. La banda y la cobertura mínima se deciden con los valores sin redondear. Si la cobertura no llega al mínimo o falta evidencia esencial, la nota queda **provisional** y no entra en promedios ni rankings; un incidente grave confirmado por una persona deja el chat en «Incumplimiento grave» sin tocar la nota.
+- **Nombre opcional en chat** (regla `CHAT_NOMBRE_OPCIONAL`): la verificación que pide identificarse o presentarse con nombre (R01 V2) queda siempre «no aplica», con peso 0 y el motivo «en chat el nombre del agente no es obligatorio», aunque la IA o el revisor marquen otra cosa. Los incumplimientos y recomendaciones que reclaman el nombre se descartan. El saludo y la contextualización se siguen evaluando.
 - La Auditoría CSAT decide cada negativo con la sección de atribución y las reglas de chats del manual (hasta 14.000 caracteres).
-- El Panel de auditorías muestra el criterio activo (criterios, verificaciones, bandas y atribución) y el dashboard usa las etiquetas y la banda de cada lote.
+- El Panel de auditorías muestra el criterio activo (criterios, verificaciones, bandas y atribución). Los gráficos de chats no mezclan criterios: muestran uno solo (el activo por defecto) y un selector permite ver los lotes de otro (por ejemplo QA-1.1).
 
-Si el manual activo no trae rúbrica, se sigue auditando con QA-1.1 y con estos criterios del equipo:
+Si el manual activo no trae una rúbrica válida (tabla de criterios y bandas), **no se pueden crear lotes de chats**: la app no cae a QA-1.1 por una extracción fallida. QA-1.1 solo se usa si se elige expresamente al crear el lote desde código. La Auditoría CSAT sí sigue con estos criterios del equipo:
 
 - `utils/auditoria_criterios_equipo.py` tiene los tiempos oficiales (los del manual: primera respuesta < 120 s, ≤ 180 s sin actualizar, seguimiento a los 5 min y cierre 10 min después) y las reglas del equipo (PMF, ladesk/crisp, no confirmar fallas, presentación flexible). Lo reciben la rúbrica QA-1.1 y la Auditoría CSAT, y el panel lo muestra.
 - La Auditoría CSAT recibe además las secciones generales del manual activo (1.1.1, 1.1.3, 1.1.7) y las del motivo que se detecta en el comentario o la transcripción (hasta 12.000 caracteres). En Modo prueba no consulta Supabase y audita sin el manual. Cada período guarda la versión del manual que usó.

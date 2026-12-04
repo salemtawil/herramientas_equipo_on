@@ -134,13 +134,17 @@ def crear_lote(
                 "Panel de auditorías antes de crear lotes."
             )
         detalle["manual_version"] = version
-        # Si el manual activo trae su rúbrica, el lote se audita con ella; si no, con QA-1.1.
-        rubrica, _ = pautas.rubrica_de_version(store, version)
-        if rubrica:
-            pauta_version = pautas.PAUTA_MANUAL
+        # Pauta MANUAL: el lote se audita con la rúbrica del manual activo, que se copia en el lote. Sin rúbrica
+        # válida no se crea: nunca se cae a QA-1.1 por una extracción fallida. QA-1.1 solo se usa si se pide.
+        if pauta_version == pautas.PAUTA_MANUAL:
+            rubrica, _ = pautas.rubrica_de_version(store, version)
+            problemas = pautas.problemas_rubrica(rubrica)
+            if problemas:
+                raise AuditoriaChatsError(
+                    f"El manual activo (versión {version}) no tiene una rúbrica válida: {'; '.join(problemas)}. "
+                    "Sube y activa en el Panel de auditorías un manual con rúbrica para crear lotes."
+                )
             detalle["rubrica"] = rubrica
-        else:
-            pauta_version = PAUTA_VERSION_QA
     try:
         chats_por_agente = int(chats_por_agente)
     except (TypeError, ValueError):
@@ -782,6 +786,11 @@ def estado_efectivo(chat):
     return chat.get("estado_final") or chat.get("ia_estado")
 
 
+def qa_consolidado(chat):
+    """QA que entra en promedios y rankings: una nota provisional (cobertura o evidencia insuficiente) no cuenta."""
+    return None if estado_efectivo(chat) == "provisional" else qa_efectivo(chat)
+
+
 def criterios_efectivos(chat):
     """Resultado por criterio con las correcciones del revisor aplicadas."""
     criterios = resultados_criterios(chat.get("ia_resultado"))
@@ -832,7 +841,7 @@ def resumen_por_agente(chats, pauta=None):
                 "por_revisar": sum(1 for c in grupo if c.get("por_revisar") and c.get("estado") != "revisado"),
                 "revisados": sum(1 for c in grupo if c.get("estado") == "revisado"),
                 "errores": sum(1 for c in grupo if c.get("estado") == "error"),
-                "qa_media": _media(qa_efectivo(c) for c in grupo),
+                "qa_media": _media(qa_consolidado(c) for c in grupo),
                 "estados": _conteo_estados(grupo, pauta),
             }
         )
@@ -965,7 +974,7 @@ def feedback_por_agente_qa(chats, pauta=None):
                 "agente_id": agente_id,
                 "agente_nombre": grupo[0].get("agente_nombre", ""),
                 "auditados": len(grupo),
-                "qa_media": _media(qa_efectivo(c) for c in grupo),
+                "qa_media": _media(qa_consolidado(c) for c in grupo),
                 "estados": _conteo_estados(grupo, pauta),
                 "fallas_confirmadas": fallas_confirmadas,
                 "puntos_fuertes": sorted(
@@ -1009,7 +1018,7 @@ def historial_semanal(chats, tz_name):
                 "chats": len(grupo),
                 "nota_efectiva_media": _media(nota_efectiva(c) for c in grupo),
                 "pct_revisado": _porcentaje(sum(1 for c in grupo if c.get("estado") == "revisado"), len(grupo)),
-                "qa_media": _media(qa_efectivo(c) for c in grupo),
+                "qa_media": _media(qa_consolidado(c) for c in grupo),
             }
         )
     return sorted(filas, key=lambda f: (_normalizar_nombre(f["agente_nombre"]), f["semana"]))

@@ -6137,6 +6137,19 @@ th {
   text-transform: uppercase;
 }
 
+.pa-criterio-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.pa-criterio-form select {
+  width: auto;
+  min-width: 0;
+  max-width: 100%;
+}
+
 .pa-bloqueo {
   flex-basis: 100%;
   max-width: 34ch;

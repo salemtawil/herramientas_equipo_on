@@ -156,7 +156,8 @@ def index():
     pauta_activa = pautas.PAUTA_QA
     if rubrica_activa and store:
         pauta_activa = pautas.pauta_desde_rubrica(pautas.rubrica_de_version(store, version_en_vigor)[0])
-    dashboard = construir_dashboard(chats, periodos, _timezone(), pautas_lotes, pauta_activa)
+    dashboard = construir_dashboard(chats, periodos, _timezone(), pautas_lotes, pauta_activa,
+                                    request.args.get("criterio"))
 
     return render_template(
         "panel_auditorias.html",
