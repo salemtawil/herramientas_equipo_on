@@ -61,8 +61,7 @@ def test_panel_muestra_versiones_y_faltantes(store):
 
 
 def test_subir_pdf_queda_como_borrador(store, monkeypatch):
-    monkeypatch.setattr(panel, "leer_paginas_pdf", lambda origen: ["pagina"])
-    monkeypatch.setattr(panel, "cortar_manual", lambda paginas: SECCIONES)
+    monkeypatch.setattr(panel, "secciones_desde_archivo", lambda nombre, contenido: SECCIONES)
     datos = {"version": "4.0", "manual": (io.BytesIO(b"%PDF-1.4"), "manual.pdf")}
     respuesta = app.test_client().post("/auditorias/manual", data=datos, content_type="multipart/form-data",
                                        follow_redirects=True)
@@ -80,7 +79,7 @@ def test_subir_rechaza_no_pdf_y_version_invalida(store):
     cliente = app.test_client()
     r = cliente.post("/auditorias/manual", content_type="multipart/form-data", follow_redirects=True,
                      data={"version": "4.0", "manual": (io.BytesIO(b"x"), "manual.docx")})
-    assert "tiene que ser un PDF" in r.get_data(as_text=True)
+    assert "tiene que ser PDF, TXT o Markdown" in r.get_data(as_text=True)
     r = cliente.post("/auditorias/manual", content_type="multipart/form-data", follow_redirects=True,
                      data={"version": "../x", "manual": (io.BytesIO(b"x"), "m.pdf")})
     assert "versión válida" in r.get_data(as_text=True)
@@ -194,3 +193,77 @@ def test_panel_dibuja_graficos(store, monkeypatch):
     monkeypatch.setattr(panel, "_chats_recientes", lambda s: list(s.chats.values()))
     html = app.test_client().get("/auditorias/").get_data(as_text=True)
     assert "QA promedio por semana" in html and "pa-svg__linea" in html and "panel_auditorias.js" in html
+
+
+# --- Manual en TXT o Markdown ------------------------------------------------
+
+from utils.auditoria_chats_manual import cortar_manual_texto, secciones_desde_archivo  # noqa: E402
+
+MANUAL_TXT = """Manual de Procesos
+ÍNDICE
+1.1.1 Atención por chat ........ 3
+1.1.2 Solicitud de llamada 4
+4.3 Política de reembolso 20
+
+1. Departamento de Customer Service
+1.1.1 Atención por chat
+Objetivo: responder rápido.
+
+| Paso | Tiempo | Acción |
+|---|---|---|
+| 1 | 5 min | Seguimiento |
+1.5 horas no es un título
+1.1.2 Solicitud de llamada
+Pedir el número.
+2. Departamento de Ventas
+2.1 Ventas
+Texto de ventas
+4.3 Política de reembolso
+No hay reembolsos.
+5. Recursos Audiovisuales
+Fotos
+"""
+
+
+def test_cortar_texto_salta_indice_y_conserva_tablas():
+    secciones = cortar_manual_texto(MANUAL_TXT)
+    assert [s["codigo"] for s in secciones] == ["1.1.1", "1.1.2", "4.3"]
+    primera = secciones[0]
+    assert primera["titulo"] == "Atención por chat"
+    assert "| 1 | 5 min | Seguimiento |" in primera["texto"] and "\n" in primera["texto"]
+    assert "Ventas" not in secciones[1]["texto"] and secciones[2]["texto"] == "No hay reembolsos."
+    assert [s["orden"] for s in secciones] == [0, 1, 2]
+
+
+def test_cortar_markdown_usa_solo_titulos_con_numeral():
+    md = "# Manual\n## 1.1 Principios\n### 1.1.1 Atención por chat\n1.2 Esto es texto\n### 1.1.2 Llamada\nOtro\n"
+    secciones = cortar_manual_texto(md)
+    assert [s["codigo"] for s in secciones] == ["1.1", "1.1.1", "1.1.2"]
+    assert secciones[1]["texto"] == "1.2 Esto es texto"
+
+
+def test_cortar_texto_ignora_numeros_fuera_de_orden():
+    secciones = cortar_manual_texto("1.6.1 Bajo rendimiento\nTexto\n1.5 Horas de espera\nMás texto\n1.6.2 Sin rechazos\nFin")
+    assert [s["codigo"] for s in secciones] == ["1.6.1", "1.6.2"]
+    assert "1.5 Horas de espera" in secciones[0]["texto"]
+
+
+def test_secciones_desde_archivo_decodifica_y_valida_formato():
+    assert secciones_desde_archivo("m.txt", "1.1.1 Atención\nHola".encode("cp1252"))[0]["titulo"] == "Atención"
+    assert secciones_desde_archivo("m.md", "﻿1.1.1 Atención\nHola".encode("utf-8"))[0]["codigo"] == "1.1.1"
+    with pytest.raises(ValueError):
+        secciones_desde_archivo("m.docx", b"x")
+
+
+def test_subir_txt_real_queda_como_borrador(store):
+    datos = {"version": "3.1", "manual": (io.BytesIO(MANUAL_TXT.encode("utf-8")), "manual.txt")}
+    r = app.test_client().post("/auditorias/manual", data=datos, content_type="multipart/form-data",
+                               follow_redirects=True)
+    assert "guardado como borrador con 3 secciones" in r.get_data(as_text=True)
+    assert [s["codigo"] for s in store.indice_manual("3.1")] == ["1.1.1", "1.1.2", "4.3"]
+
+
+def test_subir_txt_sin_secciones_explica_formato(store):
+    r = app.test_client().post("/auditorias/manual", content_type="multipart/form-data", follow_redirects=True,
+                               data={"version": "3.1", "manual": (io.BytesIO(b"sin titulos"), "m.md")})
+    assert "1.1.1 Atención por chat" in r.get_data(as_text=True)

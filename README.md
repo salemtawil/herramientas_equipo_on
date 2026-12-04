@@ -259,13 +259,14 @@ Los lotes nuevos se evalúan con la rúbrica QA-1.1 de Compinche (17 criterios p
 - Cada chat usa **2 llamadas a la IA**: la primera identifica el motivo y los procedimientos (P01–P14); la segunda evalúa con la rúbrica y solo las secciones del manual que aplican (más las generales: 1.1.1, 1.1.3, 1.1.8 y 1.2.5). El selector muestra el cupo en chats por día (`AUDITORIA_CHATS_AI_CUPO_DIARIO` / 2).
 - El QA y el estado los calcula la app: cumple 100 %, parcial 50 %, no cumple 0 %; «no aplica» y «no verificable» no cuentan. ≥ 85 APROBADO, 70–84 NECESITA MEJORAR, < 70 NO APROBADO. Las fallas críticas que detecta la IA quedan como sospechosas (PENDIENTE DE REVISIÓN) hasta que una persona las confirma (NO APROBADO) o las descarta. El «% verificable» se muestra como indicador de confiabilidad.
 - Los tiempos (primera respuesta, esperas de más de 3 min, seguimiento y cierre) los calcula la app con los segundos de Chatwoot, separando lo atribuible al agente evaluado cuando hubo traspasos.
-- El manual es de uso interno: se guarda en la tabla `chat_audit_manual` de Supabase (sin acceso desde el navegador) y no está en el repositorio. Se gestiona desde el **Panel de auditorías** (`/auditorias/`): se sube el PDF con un número de versión, queda como borrador (el panel avisa si faltan secciones que usan las auditorías), se activa y desde ahí lo usan los lotes nuevos de chats y la Auditoría CSAT. Las versiones que no están activas se pueden borrar, salvo que un lote de chats en curso o con errores por reintentar las use. Los lotes ya creados siguen con su versión.
-- PDFs de más de 4 MB (límite de Vercel) se cargan con el script; quedan como borrador y se activan en el panel:
+- El manual es de uso interno: se guarda en la tabla `chat_audit_manual` de Supabase (sin acceso desde el navegador) y no está en el repositorio. Se gestiona desde el **Panel de auditorías** (`/auditorias/`): se sube el manual (TXT o Markdown recomendado; también PDF) con un número de versión, queda como borrador (el panel avisa si faltan secciones que usan las auditorías), se activa y desde ahí lo usan los lotes nuevos de chats y la Auditoría CSAT. Las versiones que no están activas se pueden borrar, salvo que un lote de chats en curso o con errores por reintentar las use. Los lotes ya creados siguen con su versión.
+- En TXT o Markdown cada sección empieza en su propia línea con su número y título (`1.1.1 Atención por chat` o `### 1.1.1 Atención por chat`); se conservan tablas, listas y saltos de línea, y si el archivo trae un ÍNDICE al principio se salta. Los números deben ir en orden. En PDF el corte usa el ÍNDICE y el texto pierde tablas y saltos de línea.
+- Archivos de más de 4 MB (límite de Vercel) se cargan con el script; quedan como borrador y se activan en el panel:
 
 ```bash
 pip install -r requirements-dev.txt
-python scripts/cargar_manual_auditoria.py "Manual de Procedimientos.pdf" --version 3.0 --dry-run   # revisa el corte
-python scripts/cargar_manual_auditoria.py "Manual de Procedimientos.pdf" --version 3.0
+python scripts/cargar_manual_auditoria.py "Manual de Procedimientos.md" --version 3.1 --dry-run   # revisa el corte
+python scripts/cargar_manual_auditoria.py "Manual de Procedimientos.md" --version 3.1
 ```
 
 - Sin manual activo (o el de respaldo `AUDITORIA_CHATS_MANUAL_VERSION`) no se pueden crear lotes.

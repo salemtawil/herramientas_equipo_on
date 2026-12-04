@@ -1,10 +1,9 @@
 """Panel de auditorías: resumen de las auditorías y gestión del criterio que usa la IA.
 
-El Manual de procedimientos se sube como PDF, queda como borrador y se activa a mano. La versión activa la usan
+El Manual de procedimientos se sube en PDF, TXT o Markdown, queda como borrador y se activa a mano. La versión activa la usan
 los lotes nuevos de la Auditoría de chats y la Auditoría CSAT.
 """
 
-import io
 import logging
 import re
 from datetime import datetime, timedelta, timezone
@@ -12,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 from flask import Blueprint, flash, redirect, render_template, request, url_for
 
 from utils import auditoria_criterios_equipo as equipo
-from utils.auditoria_chats_manual import codigos_faltantes, cortar_manual, leer_paginas_pdf, version_manual
+from utils.auditoria_chats_manual import FORMATOS_MANUAL, codigos_faltantes, secciones_desde_archivo, version_manual
 from utils.auditoria_chats_store import AuditoriaChatsConfigError, AuditoriaChatsError, obtener_store
 from utils.auditoria_csat_store import obtener_store_csat
 from utils.chatwoot_reportes import _timezone
@@ -145,28 +144,36 @@ def subir_manual():
     if not RE_VERSION.match(version):
         return _volver("Escribe una versión válida (por ejemplo 3.1): letras, números, punto o guion.")
     if not archivo or not archivo.filename:
-        return _volver("Elige el PDF del manual.")
-    if not archivo.filename.lower().endswith(".pdf"):
-        return _volver("El manual tiene que ser un PDF.")
+        return _volver("Elige el archivo del manual.")
+    nombre = archivo.filename.lower()
+    if not nombre.endswith(FORMATOS_MANUAL):
+        return _volver("El manual tiene que ser PDF, TXT o Markdown (.md).")
     contenido = archivo.read(MAX_PDF_BYTES + 1)
     if len(contenido) > MAX_PDF_BYTES:
         return _volver(
-            f"El PDF pesa más de {MAX_PDF_BYTES // (1024 * 1024)} MB. Cárgalo con scripts/cargar_manual_auditoria.py."
+            f"El archivo pesa más de {MAX_PDF_BYTES // (1024 * 1024)} MB. Cárgalo con scripts/cargar_manual_auditoria.py."
         )
 
     try:
         if any(v["version"] == version for v in store.listar_versiones_manual()) or store.indice_manual(version):
             return _volver(f"La versión {version} ya existe. Bórrala primero o usa otro número.")
-        secciones = cortar_manual(leer_paginas_pdf(io.BytesIO(contenido)))
+        secciones = secciones_desde_archivo(nombre, contenido)
     except AuditoriaChatsError as exc:
         return _volver(mensaje_error_publico(exc, "No se pudo leer el manual guardado"))
     except Exception as exc:
-        logger.warning("No se pudo procesar el PDF del manual: %s", exc)
-        return _volver(
-            "No se pudo leer el PDF. Debe tener texto seleccionable y un ÍNDICE con los números de sección."
-        )
+        logger.warning("No se pudo procesar el archivo del manual: %s", exc)
+        if nombre.endswith(".pdf"):
+            return _volver(
+                "No se pudo leer el PDF. Debe tener texto seleccionable y un ÍNDICE con los números de sección."
+            )
+        return _volver("No se pudo leer el archivo. Guárdalo como texto UTF-8 (.txt o .md).")
     if not secciones:
-        return _volver("No se encontraron secciones de Customer Service ni Finanzas en el PDF.")
+        if nombre.endswith(".pdf"):
+            return _volver("No se encontraron secciones de Customer Service ni Finanzas en el PDF.")
+        return _volver(
+            "No se encontraron secciones. Cada sección debe empezar en su propia línea con el número y el título, "
+            "por ejemplo «1.1.1 Atención por chat» o «### 1.1.1 Atención por chat»."
+        )
 
     try:
         store.guardar_manual(version, secciones)

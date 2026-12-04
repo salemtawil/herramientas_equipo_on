@@ -105,6 +105,97 @@ def cortar_manual(paginas):
     return secciones
 
 
+# Manual en texto (TXT o Markdown): las secciones empiezan en una línea con su número y título,
+# por ejemplo «1.1.1 Atención por chat» o «### 1.1.1 Atención por chat».
+_RE_TITULO_LINEA = re.compile(r"^\s*(#{1,6}\s*)?(\d+(?:\.\d+)+)\.?\s+([A-ZÁÉÍÓÚÑ¿¡\"«(].{0,118})$")
+_RE_DEPARTAMENTO_LINEA = re.compile(r"^\s*(#{1,6}\s*)?\d+\.?\s+(Departamento\s+de\s|Recursos\s+Audiovisuales\b)", re.IGNORECASE)
+_RE_INDICE_LINEA = re.compile(r"^\s*(#{1,6}\s*)?[ÍI]NDICE\s*:?\s*$", re.IGNORECASE)
+_RE_PAGINA_FINAL = re.compile(r"[\s.·…_-]+\d{1,3}$")
+FORMATOS_MANUAL = (".pdf", ".txt", ".md")
+
+
+def _clave_codigo(codigo):
+    return tuple(int(p) for p in codigo.split("."))
+
+
+def _titulos_en_lineas(lineas):
+    """(posición, código, título, es_markdown) de cada línea que parece título de sección."""
+    titulos = []
+    for i, linea in enumerate(lineas):
+        coincidencia = _RE_TITULO_LINEA.match(linea.rstrip())
+        if coincidencia:
+            titulo = _RE_PAGINA_FINAL.sub("", coincidencia.group(3)).strip().rstrip(".").strip()
+            titulos.append((i, coincidencia.group(2), titulo, bool(coincidencia.group(1))))
+    return titulos
+
+
+def _inicio_cuerpo(lineas, titulos):
+    """Línea donde empieza el cuerpo: después del ÍNDICE, cuando su primera sección vuelve a aparecer."""
+    indice = next((i for i, linea in enumerate(lineas) if _RE_INDICE_LINEA.match(linea)), None)
+    if indice is None:
+        return 0
+    despues = [t for t in titulos if t[0] > indice]
+    if not despues:
+        return 0
+    primero = despues[0][1]
+    repetido = next((t for t in despues[1:] if t[1] == primero), None)
+    return repetido[0] if repetido else 0
+
+
+def cortar_manual_texto(texto):
+    """Divide un manual en TXT o Markdown en secciones {codigo, titulo, texto, orden}.
+
+    Conserva saltos de línea, listas y tablas. Si el archivo trae títulos Markdown (#) con número, solo se
+    usan esos. Los números deben ir en orden: una línea del cuerpo que empiece con un número menor que la
+    sección actual no se toma como título. Solo se conservan Customer Service y Finanzas.
+    """
+    lineas = str(texto or "").replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    titulos = _titulos_en_lineas(lineas)
+    if any(t[3] for t in titulos):
+        titulos = [t for t in titulos if t[3]]
+    inicio = _inicio_cuerpo(lineas, titulos)
+
+    aceptados, ultimo = [], ()
+    for posicion, codigo, titulo, _ in titulos:
+        if posicion < inicio or _clave_codigo(codigo) <= ultimo:
+            continue
+        aceptados.append((posicion, codigo, titulo))
+        ultimo = _clave_codigo(codigo)
+    cortes = [i for i, linea in enumerate(lineas) if i >= inicio and _RE_DEPARTAMENTO_LINEA.match(linea)]
+
+    secciones = []
+    for n, (posicion, codigo, titulo) in enumerate(aceptados):
+        fin = aceptados[n + 1][0] if n + 1 < len(aceptados) else len(lineas)
+        fin = min([c for c in cortes if posicion < c < fin] + [fin])
+        if codigo.split(".")[0] not in DEPARTAMENTOS_AUDITABLES:
+            continue
+        cuerpo = "\n".join(lineas[posicion + 1 : fin]).strip()
+        cuerpo = re.sub(r"\n{3,}", "\n\n", cuerpo)
+        secciones.append({"codigo": codigo, "titulo": titulo, "texto": cuerpo, "orden": len(secciones)})
+    return secciones
+
+
+def _decodificar(contenido):
+    for codificacion in ("utf-8-sig", "cp1252"):
+        try:
+            return contenido.decode(codificacion)
+        except UnicodeDecodeError:
+            continue
+    return contenido.decode("latin-1")
+
+
+def secciones_desde_archivo(nombre, contenido):
+    """Secciones del manual a partir del archivo subido (PDF, TXT o Markdown) y sus bytes."""
+    extension = os.path.splitext(str(nombre or "").lower())[1]
+    if extension not in FORMATOS_MANUAL:
+        raise ValueError("El manual tiene que ser PDF, TXT o Markdown (.md).")
+    if extension == ".pdf":
+        import io
+
+        return cortar_manual(leer_paginas_pdf(io.BytesIO(contenido)))
+    return cortar_manual_texto(_decodificar(contenido))
+
+
 def expandir_codigos(codigos, disponibles):
     """Un código padre («1.7») trae también sus subsecciones, en el orden del manual."""
     salida = []

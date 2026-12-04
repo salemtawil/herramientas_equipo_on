@@ -196,7 +196,7 @@
     <div class="page-section-title">
       <div>
         <h2 id="pa-manual-titulo">Manual de procedimientos</h2>
-        <p class="small">Al subir un PDF se corta en secciones (Customer Service y Finanzas) y queda como borrador. Al activarlo, los lotes nuevos lo usan; los lotes ya creados siguen con su versión.</p>
+        <p class="small">Al subir el manual se corta en secciones (Customer Service y Finanzas) y queda como borrador. TXT o Markdown es lo recomendado: conserva tablas, listas y saltos de línea, y cada sección empieza en una línea con su número y título (por ejemplo «1.1.1 Atención por chat»). PDF también sirve si tiene ÍNDICE. Al activarlo, los lotes nuevos lo usan; los lotes ya creados siguen con su versión.</p>
       </div>
     </div>
 
@@ -206,8 +206,8 @@
         <input type="text" id="pa-version" name="version" placeholder="Ej. 3.1" maxlength="20" required pattern="[0-9A-Za-z][0-9A-Za-z._\-]{0,19}">
       </div>
       <div class="pa-subir__campo pa-subir__archivo">
-        <label class="small" for="pa-manual">PDF del manual (máx. {{ max_mb }} MB)</label>
-        <input type="file" id="pa-manual" name="manual" accept=".pdf,application/pdf" required>
+        <label class="small" for="pa-manual">Manual en TXT, Markdown o PDF (máx. {{ max_mb }} MB)</label>
+        <input type="file" id="pa-manual" name="manual" accept=".txt,.md,.pdf,text/plain,text/markdown,application/pdf" required>
       </div>
       <button type="submit"{% if error_store %} disabled{% endif %}>Subir como borrador</button>
     </form>
