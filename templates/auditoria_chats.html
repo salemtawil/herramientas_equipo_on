@@ -150,6 +150,41 @@
         {% endfor %}
       </fieldset>
 
+      {% if agentes %}
+        <fieldset class="top-space ac-selector" data-ac-enlaces data-url="{{ url_for('auditoria_chats.enlaces_llamadas') }}">
+          <legend class="small">Enlace con Análisis de llamadas</legend>
+          <p class="small ac-selector__resumen">Revisa qué nombre de Análisis de llamadas (Multiadmin) corresponde a cada agente marcado. Al crear el lote se guarda lo que elijas aquí y se usa para traer sus llamadas.</p>
+          <div class="acciones-barra ac-solo-js-flex">
+            <button type="button" class="btn secondary" data-ac-enlaces-buscar>Buscar nombres en Análisis de llamadas</button>
+            <span class="small" data-ac-enlaces-estado aria-live="polite">Busca los nombres que aparecen en las llamadas del periodo elegido (últimos 7 días del rango).</span>
+          </div>
+          <p class="small ac-solo-js" data-ac-enlaces-vacio>Marca agentes arriba para ver sus enlaces.</p>
+          <div class="table-wrap top-space">
+            <table class="ac-enlaces">
+              <thead><tr><th>Agente (Chatwoot)</th><th>Nombre en Análisis de llamadas</th><th>Estado</th></tr></thead>
+              <tbody>
+                {% for agente in agentes %}
+                  {% set enlace = enlaces.get(agente.id, {}) %}
+                  <tr data-ac-enlace-fila="{{ agente.id }}">
+                    <td>{{ agente.nombre }}</td>
+                    <td>
+                      <input type="hidden" name="enlace_previo_{{ agente.id }}" value="{{ enlace.nombre }}" data-ac-enlace-previo>
+                      <select name="enlace_{{ agente.id }}" aria-label="Nombre en Análisis de llamadas de {{ agente.nombre }}" data-ac-enlace-select>
+                        <option value="">— Sin enlace —</option>
+                        {% for nombre in opciones_enlace %}
+                          <option value="{{ nombre }}"{% if nombre == enlace.nombre %} selected{% endif %}>{{ nombre }}</option>
+                        {% endfor %}
+                      </select>
+                    </td>
+                    <td class="small" data-ac-enlace-origen>{{ origenes_enlace.get(enlace.origen, "") }}{% if enlace.otros %} · también: {{ enlace.otros|join(", ") }}{% endif %}</td>
+                  </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        </fieldset>
+      {% endif %}
+
       <div class="top-space acciones-barra">
         <button type="submit" {% if not puede_crear %}disabled{% endif %}>Crear lote</button>
       </div>

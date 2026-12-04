@@ -22,7 +22,13 @@ from utils.auditoria_chats_rubrica import (
 from utils import auditoria_pauta as pautas
 from utils.auditoria_chats_manual import version_activa, version_manual
 from utils import multiadmin_llamadas
-from utils.auditoria_llamadas import resumen_llamadas_por_agente
+from utils.auditoria_llamadas import (
+    guardar_enlaces,
+    nombres_en_rango,
+    opciones_enlace,
+    resumen_llamadas_por_agente,
+    vista_enlaces,
+)
 from utils.auditoria_chats_store import AuditoriaChatsConfigError, AuditoriaChatsError, obtener_store
 from utils.auditoria_chats_transcripcion import _etiquetas_adjuntos, _mensajes_v2, mensajes_utiles
 from utils.chatwoot_reportes import ChatwootClient, _obtener_timezone, _timezone
@@ -218,6 +224,13 @@ def index():
         except AuditoriaChatsError as exc:
             logger.warning("No se pudo leer el criterio vigente: %s", exc)
 
+    guardados = {}
+    if store:
+        try:
+            guardados = _enlaces_guardados(store)
+        except AuditoriaChatsError as exc:
+            avisos.append(mensaje_error_publico(exc, "No se pudieron leer los enlaces con Análisis de llamadas"))
+
     estado_cola = {"lotes": [], "reanuda": None}
     if store:
         try:
@@ -229,6 +242,9 @@ def index():
     inicio, fin = motor.rango_semana_anterior(hoy_local, _timezone())
     return render_template(
         "auditoria_chats.html",
+        enlaces=vista_enlaces(agentes, [], guardados),
+        opciones_enlace=opciones_enlace([], guardados),
+        origenes_enlace=ORIGENES_ENLACE,
         cola_lotes=estado_cola["lotes"],
         cola_reanuda=_hora_local(estado_cola["reanuda"]),
         cola_activa=bool(_token_cola()),
@@ -323,6 +339,14 @@ def crear():
     except AuditoriaChatsError as exc:
         flash(mensaje_error_publico(exc, "No se pudo crear el lote"), "warning")
         return redirect(url_for("auditoria_chats.index"))
+
+    if _incluir_llamadas():
+        elegidos = {a["id"]: request.form.get(f"enlace_{a['id']}") for a in agentes if f"enlace_{a['id']}" in request.form}
+        previos = {a["id"]: request.form.get(f"enlace_previo_{a['id']}") for a in agentes}
+        try:
+            guardar_enlaces(store, [a for a in agentes if a["id"] in elegidos], elegidos, previos)
+        except AuditoriaChatsError as exc:
+            flash(mensaje_error_publico(exc, "No se pudieron guardar los enlaces con Análisis de llamadas"), "warning")
 
     if sin_cruce:
         flash(
@@ -465,6 +489,56 @@ def _incluir_llamadas():
     """La casilla envía «0» (campo oculto) y «1» si está marcada; sin el campo se incluyen."""
     valores = request.form.getlist("incluir_llamadas")
     return valores[-1] == "1" if valores else True
+
+
+ORIGENES_ENLACE = {
+    "guardado": "Enlace registrado",
+    "sugerido": "Sugerido por nombre",
+    "": "Sin enlace",
+}
+
+
+def _enlaces_guardados(store):
+    return {n: v.get("chatwoot_agente_id") for n, v in store.emparejamientos().items()}
+
+
+@auditoria_chats_bp.route("/auditoria-chats/llamadas/enlaces")
+def enlaces_llamadas():
+    """Nombres de Análisis de llamadas en el rango y el enlace propuesto para cada agente de Chatwoot."""
+    store, error_store = _store_o_error()
+    chatwoot, error_chatwoot = _chatwoot_o_error()
+    if not store or not chatwoot:
+        return jsonify({"error": error_store or error_chatwoot, "opciones": [], "llamadas": {}, "enlaces": {}})
+    since = _parsear_fecha(request.args.get("fecha_inicio"))
+    until = _parsear_fecha(request.args.get("fecha_fin"))
+    if not since or not until or since > until:
+        return jsonify({"error": "Revisa el rango de fechas.", "opciones": [], "llamadas": {}, "enlaces": {}})
+    tz = _obtener_timezone(_timezone())
+    desde = motor._epoch(since, datetime.min.time(), tz)
+    hasta = motor._epoch(until, datetime.max.time().replace(microsecond=0), tz)
+
+    error = ""
+    llamadas = {}
+    try:
+        agentes = motor.resolver_agentes("todos", {}, chatwoot.listar_agentes(), {})[0]
+        guardados = _enlaces_guardados(store)
+    except Exception as exc:  # noqa: BLE001
+        return jsonify({"error": mensaje_error_publico(exc, "No se pudieron listar los agentes"), "opciones": [], "llamadas": {}, "enlaces": {}})
+    try:
+        llamadas = nombres_en_rango(obtener_multiadmin(), desde, hasta)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("No se pudieron leer los nombres de Análisis de llamadas: %s", exc)
+        error = mensaje_error_publico(exc, "No se pudieron leer los nombres de Análisis de llamadas")
+    enlaces = vista_enlaces(agentes, llamadas, guardados)
+    return jsonify(
+        {
+            "error": error,
+            "opciones": opciones_enlace(llamadas, guardados),
+            "llamadas": llamadas,
+            "enlaces": {str(k): v for k, v in enlaces.items()},
+            "origenes": ORIGENES_ENLACE,
+        }
+    )
 
 
 def _token_cola():
