@@ -1,5 +1,5 @@
 {# Macros compartidas por la página del lote y el informe de la auditoría de chats. #}
-{% macro chats_ref(chats) %}{% if chats %} <span class="small">· {% for ch in chats %}<a href="{{ url_for('auditoria_chats.ver_chat', chat_id=ch.id) }}">#{{ ch.conversation_id }}</a>{% if not loop.last %}, {% endif %}{% endfor %}</span>{% endif %}{% endmacro %}
+{% macro chats_ref(chats) %}{% if chats %} <span class="small">· {% for ch in chats %}{% if url_ticket %}<a href="{{ url_ticket(ch.conversation_id) }}" target="_blank" rel="noopener noreferrer">#{{ ch.conversation_id }}</a>{% else %}<a href="{{ url_for('auditoria_chats.ver_chat', chat_id=ch.id) }}">#{{ ch.conversation_id }}</a>{% endif %}{% if not loop.last %}, {% endif %}{% endfor %}</span>{% endif %}{% endmacro %}
 
 {% macro tickets_ref(tickets, url_ticket) %}{% if tickets %} <span class="small">· {% for t in tickets %}{% if url_ticket %}<a href="{{ url_ticket(t) }}" target="_blank" rel="noopener noreferrer">#{{ t }}</a>{% else %}#{{ t }}{% endif %}{% if not loop.last %}, {% endif %}{% endfor %}</span>{% endif %}{% endmacro %}
 
