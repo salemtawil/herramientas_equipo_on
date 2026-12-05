@@ -159,3 +159,62 @@ def test_panel_no_mezcla_criterios():
     assert {c["nombre"]: c["chats"] for c in tablero["criterios"]} == {"Manual 1.5": 1, "QA-1.1": 2}
     otro = construir_dashboard(chats, [], "UTC", pautas_lotes, manual, "QA-1.1")
     assert otro["kpis"]["qa_media"] == 95.0 and otro["corte"] == 85
+
+
+# --- Primera respuesta: cumple con menos de 5 minutos ----------------------------------------------------------
+
+V1_PRIMERA = "- V1 Chat: primera respuesta dentro del límite aplicable."
+MANUAL_TIEMPO = MANUAL_MD.replace("- V1 Se despide.", V1_PRIMERA)
+
+
+def _datos_tiempo(pauta, resultado):
+    return {
+        "verificaciones": {i["codigo"]: {"resultado": "cumple"} for i in pauta.items} | {
+            "R03.V1": {"resultado": resultado, "comentario": "Respondió a los 3 min, por encima del objetivo de 2"}},
+        "incumplimientos": ["Primera respuesta por encima del objetivo de 2 minutos", "No validó el pago"],
+        "recomendaciones": ["Mejorar la primera respuesta", "Confirmar el pago"],
+        "confianza": "alta",
+    }
+
+
+def _metricas(segundos):
+    return {"primera_respuesta_agente": {"segundos": segundos, "desde": "m1", "hasta": "m2"}}
+
+
+@pytest.mark.parametrize("resultado", ["parcial", "no_cumple"])
+def test_responder_a_los_3_minutos_no_resta(resultado):
+    pauta = _pauta(MANUAL_TIEMPO)
+    assert pauta.primera_respuesta == {"R03.V1"}
+    evaluado = pautas.validar_evaluacion(_datos_tiempo(pauta, resultado), set(), pauta, _metricas(180))
+    v1 = evaluado["criterios"]["R03.V1"]
+    assert v1["resultado"] == "cumple" and v1["regla"] == pautas.REGLA_PRIMERA_RESPUESTA
+    assert "3 min 0 s" in v1["comentario"]
+    assert evaluado["incumplimientos"] == ["No validó el pago"]
+    assert evaluado["recomendaciones"] == ["Confirmar el pago"]
+
+
+def test_cinco_minutos_o_mas_sigue_siendo_incumplimiento():
+    pauta = _pauta(MANUAL_TIEMPO)
+    for segundos in (300, 420):
+        evaluado = pautas.validar_evaluacion(_datos_tiempo(pauta, "no_cumple"), set(), pauta, _metricas(segundos))
+        assert evaluado["criterios"]["R03.V1"]["resultado"] == "no_cumple"
+        assert len(evaluado["incumplimientos"]) == 2
+
+
+def test_sin_metrica_no_se_toca_la_primera_respuesta():
+    pauta = _pauta(MANUAL_TIEMPO)
+    evaluado = pautas.validar_evaluacion(_datos_tiempo(pauta, "no_aplica"), set(), pauta, _metricas(90))
+    assert evaluado["criterios"]["R03.V1"]["resultado"] == "no_aplica"  # una excepción no se convierte en cumple
+    evaluado = pautas.validar_evaluacion(_datos_tiempo(pauta, "parcial"), set(), pauta, {})
+    assert evaluado["criterios"]["R03.V1"]["resultado"] == "parcial"
+
+
+def test_el_prompt_y_los_criterios_del_equipo_dicen_5_minutos():
+    from utils import auditoria_criterios_equipo as equipo
+
+    assert equipo.PRIMERA_RESPUESTA_SEG == 300
+    mensajes = pautas.construir_mensajes_evaluacion(
+        pauta=_pauta(MANUAL_TIEMPO), transcripcion="m1 hola", agente_nombre="Ana", canal="", clasificacion={},
+        secciones=[], metricas={}, periodo={},
+    )
+    assert "menos de 5 minutos" in mensajes[0]["content"]

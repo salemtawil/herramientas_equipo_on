@@ -14,6 +14,7 @@ import re
 import unicodedata
 
 from utils import auditoria_chats_rubrica as qa
+from utils import auditoria_criterios_equipo as equipo
 from utils.auditoria_chats_pauta import SATISFACCION, _lista_textos
 
 PAUTA_MANUAL = "MANUAL"
@@ -38,6 +39,20 @@ _RE_TEXTO_NOMBRE = re.compile(
     r"|\bnombre del agente\b",
     re.IGNORECASE,
 )
+
+
+# Regla CHAT_PRIMERA_RESPUESTA_5MIN: la primera respuesta del agente cumple si llega antes de 5 minutos desde que el
+# chat le quedó asignado. Responder a los 2 o 3 minutos no resta: el objetivo de 2 minutos no se usa para puntuar.
+REGLA_PRIMERA_RESPUESTA = "CHAT_PRIMERA_RESPUESTA_5MIN"
+_RE_VERIFICACION_PRIMERA_RESPUESTA = re.compile(r"\bprimera\s+respuesta\b", re.IGNORECASE)
+_RE_TEXTO_PRIMERA_RESPUESTA = re.compile(r"\bprimera\s+respuesta\b", re.IGNORECASE)
+
+
+def segundos_primera_respuesta(metricas):
+    """Segundos de la primera respuesta atribuible al agente evaluado, o None si no se pudo medir."""
+    dato = (metricas or {}).get("primera_respuesta_agente") or {}
+    segundos = dato.get("segundos") if isinstance(dato, dict) else None
+    return segundos if isinstance(segundos, (int, float)) else None
 
 
 def pide_nombre_del_agente(texto):
@@ -368,6 +383,11 @@ class Pauta:
             i["codigo"] for i in items
             if version == PAUTA_MANUAL and _RE_VERIFICACION_NOMBRE.search(i["etiqueta"].split(" · ", 1)[-1])
         }
+        # Verificaciones de primera respuesta, que cumplen si el agente respondió antes de 5 minutos.
+        self.primera_respuesta = {
+            i["codigo"] for i in items
+            if version == PAUTA_MANUAL and _RE_VERIFICACION_PRIMERA_RESPUESTA.search(i["etiqueta"].split(" · ", 1)[-1])
+        }
 
     @property
     def es_manual(self):
@@ -624,6 +644,10 @@ def construir_mensajes_evaluacion(*, pauta, transcripcion, agente_nombre, canal,
         "(tampoco profesionalismo, empatía, claridad ni apertura) y no genera recomendaciones. "
         + (f"{', '.join(sorted(pauta.nombre_opcional))} va como no_aplica. " if pauta.nombre_opcional else "")
         + "El saludo y la contextualización se evalúan cuando correspondan.\n"
+        f"- Primera respuesta: cumple si el agente respondió en menos de {equipo.PRIMERA_RESPUESTA_SEG // 60} minutos "
+        "(«primera_respuesta_agente», desde que el chat le quedó asignado). Responder a los 2, 3 o 4 minutos no es "
+        "incumplimiento ni cumplimiento parcial y no genera recomendaciones; el objetivo de 2 minutos no se usa para "
+        "puntuar.\n"
         "- No calcules pesos, nota, cobertura ni banda: los calcula el sistema con la sección de puntuación del manual.\n"
         "- falta_evidencia_esencial: true si falta evidencia esencial según el manual (precisión, gestión, "
         "autorizaciones o un incidente material); explica el motivo en motivo_provisional.\n"
@@ -656,7 +680,7 @@ def _evidencias(valores, ids_validos):
     return qa._evidencias(valores, ids_validos)
 
 
-def validar_evaluacion(data, ids_validos, pauta):
+def validar_evaluacion(data, ids_validos, pauta, metricas=None):
     if not isinstance(data, dict):
         raise ValueError("La respuesta de la IA no es un objeto.")
     crudas = data.get("verificaciones")
@@ -689,8 +713,22 @@ def validar_evaluacion(data, ids_validos, pauta):
         criterios[codigo] = {"resultado": "no_aplica", "evidencias": [], "comentario": MOTIVO_NOMBRE_OPCIONAL,
                              "excluida_por_excepcion": True, "regla": REGLA_NOMBRE_OPCIONAL}
 
+    segundos = segundos_primera_respuesta(metricas)
+    a_tiempo = segundos is not None and segundos < equipo.PRIMERA_RESPUESTA_SEG
+    if a_tiempo:
+        for codigo in pauta.primera_respuesta:
+            if criterios[codigo]["resultado"] in ("parcial", "no_cumple"):
+                criterios[codigo] = {
+                    "resultado": "cumple", "evidencias": criterios[codigo]["evidencias"],
+                    "comentario": f"Cumple: el agente respondió a los {int(segundos) // 60} min {int(segundos) % 60} s, "
+                                  f"antes del límite de {equipo.PRIMERA_RESPUESTA_SEG // 60} min.",
+                    "excluida_por_excepcion": False, "regla": REGLA_PRIMERA_RESPUESTA,
+                }
+
     def _sin_nombre(textos):
-        return [t for t in textos if not pide_nombre_del_agente(t)]
+        # Quita los reclamos de nombre y, si respondió a tiempo, los de primera respuesta.
+        return [t for t in textos if not pide_nombre_del_agente(t)
+                and not (a_tiempo and _RE_TEXTO_PRIMERA_RESPUESTA.search(str(t or "")))]
 
     incidentes = []
     for incidente in data.get("incidentes") if isinstance(data.get("incidentes"), list) else []:

@@ -2,13 +2,14 @@
 
 Único lugar a editar si cambian los tiempos o las reglas del equipo. Los procedimientos detallados salen
 del Manual de procedimientos activo (Supabase), que se gestiona desde el Panel de auditorías.
-Tiempos: los del Manual 3.0 (decisión del equipo, 2026-11-30).
+Tiempos: los del Manual 3.0 (decisión del equipo, 2026-11-30), salvo la primera respuesta, que desde 2026-12-05
+cumple con menos de 5 minutos: responder a los 2 o 3 minutos no resta puntos.
 """
 
 import unicodedata
 
 # Tiempos oficiales del manual.
-PRIMERA_RESPUESTA_SEG = 120
+PRIMERA_RESPUESTA_SEG = 300
 CONTINUIDAD_SEG = 180
 SEGUIMIENTO_INACTIVIDAD_MIN = 5
 CIERRE_TRAS_SEGUIMIENTO_MIN = 10
@@ -16,7 +17,8 @@ MAXIMO_SIN_RESPUESTA_MIN = SEGUIMIENTO_INACTIVIDAD_MIN + CIERRE_TRAS_SEGUIMIENTO
 CIERRE_USUARIO_SIN_PENALIZAR_MIN = 3
 
 TIEMPOS = [
-    f"Primera respuesta: menos de {PRIMERA_RESPUESTA_SEG} segundos.",
+    f"Primera respuesta: menos de {PRIMERA_RESPUESTA_SEG // 60} minutos ({PRIMERA_RESPUESTA_SEG} segundos). "
+    "Responder antes de ese límite no resta puntos.",
     f"Continuidad: en un chat activo no pasan más de {CONTINUIDAD_SEG} segundos sin una actualización pertinente.",
     f"Inactividad del usuario: a los {SEGUIMIENTO_INACTIVIDAD_MIN} min se envía un seguimiento (preguntar si sigue "
     f"en línea); si pasan otros {CIERRE_TRAS_SEGUIMIENTO_MIN} min sin respuesta, se despide y cierra. Nunca más de "

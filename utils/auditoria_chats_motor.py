@@ -453,7 +453,7 @@ def _evaluar_chat_qa(store, lote, config_ia):
             mensajes = construir_mensajes_evaluacion(secciones=secciones, **datos)
         data, modelo = _llamar_ia(mensajes, config_ia)
         if pauta.es_manual:
-            resultado = pautas.validar_evaluacion(data, set(detalle.get("ids") or []), pauta)
+            resultado = pautas.validar_evaluacion(data, set(detalle.get("ids") or []), pauta, datos["metricas"])
         else:
             resultado = validar_evaluacion(data, set(detalle.get("ids") or []))
     except ERRORES_IA as exc:
