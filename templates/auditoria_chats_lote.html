@@ -11,7 +11,15 @@
       <div>
         <p class="small"><a href="{{ url_for('auditoria_chats.index') }}">← Auditoría de chats</a></p>
         <h1>{{ lote.etiqueta }}</h1>
-        <p>{{ fecha_lote(lote.since) }} – {{ fecha_lote(lote.until) }} · {{ (lote.agentes or [])|length }} agentes × {{ lote.chats_por_agente }} chats · {{ lote.modelo }}</p>
+        {% if lote.alcance == "especificos" %}
+          {% set pedidos = lote.alcance_detalle or {} %}
+          <p>{{ fecha_lote(lote.since) }} – {{ fecha_lote(lote.until) }} · {{ (pedidos.conversaciones or [])|length }} chats pedidos · {{ (lote.agentes or [])|length }} agentes · {{ lote.modelo }}</p>
+          {% if pedidos.omitidos %}
+            <p class="small">No se auditan: {% for o in pedidos.omitidos %}{% if url_ticket %}<a href="{{ url_ticket(o.id) }}" target="_blank" rel="noopener noreferrer">#{{ o.id }}</a>{% else %}#{{ o.id }}{% endif %} ({{ o.motivo }}){% if not loop.last %}, {% endif %}{% endfor %}.</p>
+          {% endif %}
+        {% else %}
+          <p>{{ fecha_lote(lote.since) }} – {{ fecha_lote(lote.until) }} · {{ (lote.agentes or [])|length }} agentes × {{ lote.chats_por_agente }} chats · {{ lote.modelo }}</p>
+        {% endif %}
         {{ criterio_ia(criterio, "Criterio de este lote") }}
       </div>
       <span class="hero-badge{% if terminado %} is-ready{% endif %}" data-ac-estado>{{ estado_texto }}</span>

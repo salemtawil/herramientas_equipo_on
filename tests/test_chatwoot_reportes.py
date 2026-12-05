@@ -389,6 +389,20 @@ def test_mensajes_de_conversacion_pagina_con_before():
     assert llamadas == [{}, {"before": 30}, {"before": 10}]
 
 
+def test_conversacion_lee_el_detalle():
+    urls = []
+
+    def get_falso(url, headers=None, params=None, timeout=None):
+        urls.append(url)
+        return _RespuestaJson({"id": 99, "meta": {"assignee": {"id": 20, "name": "Ana"}}})
+
+    with patch("utils.chatwoot_reportes.requests.get", get_falso):
+        conversacion = _cliente_prueba().conversacion(99)
+
+    assert conversacion["meta"]["assignee"]["id"] == 20
+    assert urls == ["https://chat.test/api/v1/accounts/2/conversations/99"]
+
+
 def test_url_conversacion():
     assert _cliente_prueba().url_conversacion(5) == "https://chat.test/app/accounts/2/conversations/5"
 

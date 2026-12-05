@@ -1,6 +1,7 @@
 """Motor de lotes de la auditoría de chats: un paso por petición."""
 
 import random
+import re
 import unicodedata
 from datetime import datetime, time, timedelta, timezone
 
@@ -47,6 +48,9 @@ from utils.ia_chat import IAConfigError, IARateLimitError, IARespuestaError, IAT
 CHATS_POR_AGENTE_DEFAULT = 10
 CHATS_POR_AGENTE_MAX = 20
 MAX_PAGINAS_MUESTREO = 10
+# Lotes de chats específicos: tope de chats por lote y cuántos se consultan en Chatwoot por paso.
+MAX_CHATS_ESPECIFICOS = 50
+CARGAS_POR_PASO = 10
 MAX_INTENTOS_IA = 2
 # Un paso nunca dura más de 60 s (límite de Vercel): pasado ese margen, el chat «procesando» quedó abandonado.
 SEGUNDOS_PROCESANDO_ABANDONADO = 75
@@ -120,11 +124,8 @@ def _epoch(dia, hora, tz):
     return int(datetime.combine(dia, hora, tzinfo=tz).timestamp())
 
 
-def crear_lote(
-    store, *, since, until, alcance, detalle, chats_por_agente, agentes, config_ia, pauta_version=PAUTA_VERSION,
-    incluir_llamadas=True, en_cola=False,
-):
-    tz = _obtener_timezone(_timezone())
+def _detalle_pauta(store, detalle, pauta_version):
+    """Copia en el detalle del lote la versión del manual (y su rúbrica) que exige la pauta."""
     detalle = dict(detalle or {})
     if pauta_version in PAUTAS_QA:
         version = version_activa(store)
@@ -145,6 +146,15 @@ def crear_lote(
                     "Sube y activa en el Panel de auditorías un manual con rúbrica para crear lotes."
                 )
             detalle["rubrica"] = rubrica
+    return detalle
+
+
+def crear_lote(
+    store, *, since, until, alcance, detalle, chats_por_agente, agentes, config_ia, pauta_version=PAUTA_VERSION,
+    incluir_llamadas=True, en_cola=False,
+):
+    tz = _obtener_timezone(_timezone())
+    detalle = _detalle_pauta(store, detalle, pauta_version)
     try:
         chats_por_agente = int(chats_por_agente)
     except (TypeError, ValueError):
@@ -280,6 +290,117 @@ def _muestrear_agente(store, lote, agente, chatwoot, rng):
         cambios["estado"] = "auditando"
     store.actualizar_lote(lote["id"], cambios)
     return f"{agente.get('nombre')}: {len(elegidas)} chats elegidos de {len(disponibles)} disponibles."
+
+
+_PATRON_CONVERSACION = re.compile(r"conversations/(\d+)")
+
+
+def ids_de_conversaciones(texto):
+    """Números de conversación de un texto con enlaces de Chatwoot, «#123» o «123», sin repetir y en orden."""
+    ids, invalidos = [], []
+    for parte in re.split(r"[\s,;]+", texto or ""):
+        if not parte:
+            continue
+        enlace = _PATRON_CONVERSACION.search(parte)
+        valor = enlace.group(1) if enlace else parte.lstrip("#")
+        if valor.isdigit() and int(valor) > 0:
+            if int(valor) not in ids:
+                ids.append(int(valor))
+        else:
+            invalidos.append(parte)
+    return ids, invalidos
+
+
+def crear_lote_especificos(
+    store, *, conversaciones, config_ia, pauta_version=PAUTA_VERSION, en_cola=False, bandejas_nombres=None
+):
+    """Lote con los chats indicados: el agente de cada uno es el asignado en Chatwoot. No incluye llamadas."""
+    conversaciones = [int(c) for c in conversaciones][:MAX_CHATS_ESPECIFICOS]
+    if not conversaciones:
+        raise AuditoriaChatsError("Indica al menos un chat (enlace o número de conversación).")
+    detalle = {"conversaciones": conversaciones, "cargadas": 0, "omitidos": []}
+    if bandejas_nombres:
+        detalle["bandejas_nombres"] = {str(k): v for k, v in bandejas_nombres.items()}
+    detalle = _detalle_pauta(store, detalle, pauta_version)
+    ahora = int(datetime.now(timezone.utc).timestamp())
+    cantidad = len(conversaciones)
+    return store.crear_lote(
+        {
+            "etiqueta": f"Chats específicos · {cantidad} chat{'' if cantidad == 1 else 's'}",
+            "since": ahora,
+            "until": ahora,
+            "alcance": "especificos",
+            "alcance_detalle": detalle,
+            "chats_por_agente": max(1, min(CHATS_POR_AGENTE_MAX, cantidad)),
+            "agentes": [],
+            "agentes_muestreados": [],
+            "reservas": {},
+            "estado": "muestreando",
+            "modelo": config_ia.get("model", ""),
+            "pauta_version": pauta_version,
+            "en_cola": bool(en_cola),
+            **({"llamadas_estado": "omitido"} if pauta_version in PAUTAS_QA else {}),
+        }
+    )
+
+
+def es_lote_especifico(lote):
+    return (lote or {}).get("alcance") == "especificos"
+
+
+def _cargar_especificos(store, lote, chatwoot):
+    """Consulta en Chatwoot los siguientes chats pedidos y los agrega al lote con su agente asignado."""
+    detalle = dict(lote.get("alcance_detalle") or {})
+    pedidas = [int(c) for c in detalle.get("conversaciones") or []]
+    hecho = int(detalle.get("cargadas") or 0)
+    tanda = pedidas[hecho : hecho + CARGAS_POR_PASO]
+    omitidos = list(detalle.get("omitidos") or [])
+    agentes = {int(a["id"]): a for a in lote.get("agentes") or []}
+    ya_auditadas = store.conversaciones_auditadas(tanda)
+    filas = []
+    for cid in tanda:
+        if cid in ya_auditadas:
+            omitidos.append({"id": cid, "motivo": "ya se auditó en otro lote"})
+            hecho += 1
+            continue
+        try:
+            conversacion = chatwoot.conversacion(cid)
+        except Exception as exc:
+            if "404" not in str(exc):
+                # Falla pasajera: se guarda lo avanzado y se reintenta este chat en el próximo paso.
+                break
+            omitidos.append({"id": cid, "motivo": "no se pudo leer en Chatwoot"})
+            hecho += 1
+            continue
+        hecho += 1
+        asignado = (conversacion.get("meta") or {}).get("assignee") or {}
+        if asignado.get("id") is None:
+            omitidos.append({"id": cid, "motivo": "sin agente asignado"})
+            continue
+        agente = agentes.setdefault(
+            int(asignado["id"]), {"id": int(asignado["id"]), "nombre": asignado.get("name") or "", "turno": None}
+        )
+        filas.append(_fila_chat(lote, agente, conversacion))
+    store.insertar_chats(filas)
+
+    detalle.update(cargadas=hecho, omitidos=omitidos)
+    cambios = {"alcance_detalle": detalle, "agentes": list(agentes.values())}
+    if hecho >= len(pedidas):
+        chats = store.listar_chats(lote["id"])
+        fechas = [int(datetime.fromisoformat(c["conversacion_fecha"]).timestamp()) for c in chats if c.get("conversacion_fecha")]
+        if fechas:
+            cambios.update(since=min(fechas), until=max(fechas))
+        por_agente = {}
+        for chat in chats:
+            por_agente[int(chat["agente_id"])] = por_agente.get(int(chat["agente_id"]), 0) + 1
+        cambios["agentes_muestreados"] = [
+            {"id": agente_id, "encontrados": n, "elegidos": n} for agente_id, n in por_agente.items()
+        ]
+        cambios["estado"] = "auditando"
+    store.actualizar_lote(lote["id"], cambios)
+    if hecho == int((lote.get("alcance_detalle") or {}).get("cargadas") or 0):
+        return _respuesta(store, lote["id"], "error", f"No se pudo leer el chat #{tanda[0]} en Chatwoot; se reintentará.")
+    return _respuesta(store, lote["id"], "muestreo", f"Chats cargados: {hecho} de {len(pedidas)}.")
 
 
 def _reponer_desde_reserva(store, lote_id, chat):
@@ -719,6 +840,9 @@ def ejecutar_paso(store, lote_id, chatwoot, config_ia, rng=None, multiadmin=None
         lote = store.obtener_lote(lote_id)
 
     _recuperar_abandonados(store, store.listar_chats(lote_id))
+
+    if es_lote_especifico(lote) and lote.get("estado") == "muestreando":
+        return _cargar_especificos(store, lote, chatwoot)
 
     muestreados = {int(m["id"]) for m in lote.get("agentes_muestreados") or []}
     pendientes_muestreo = [a for a in lote.get("agentes") or [] if int(a["id"]) not in muestreados]

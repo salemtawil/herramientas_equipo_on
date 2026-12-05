@@ -270,6 +270,7 @@ def index():
         ia_modelo=config_ia["model"],
         ia_respaldo=config_ia["model_respaldo"],
         avisos=avisos,
+        max_chats_especificos=motor.MAX_CHATS_ESPECIFICOS,
         puede_crear=bool(store and chatwoot and not error_chatwoot and manual_cargado
                          and (criterio or {}).get("valido", True)),
     )
@@ -354,6 +355,43 @@ def crear():
             "Estos integrantes del turno no se encontraron en Chatwoot y no se auditarán: " + ", ".join(sin_cruce),
             "warning",
         )
+    return redirect(url_for("auditoria_chats.ver_lote", lote_id=lote["id"]))
+
+
+@auditoria_chats_bp.route("/auditoria-chats/lotes/especificos", methods=["POST"])
+def crear_especificos():
+    """Lote con los chats que se indican (enlaces o números de conversación de Chatwoot)."""
+    store, error_store = _store_o_error()
+    chatwoot, error_chatwoot = _chatwoot_o_error()
+    if not store or not chatwoot:
+        flash(error_store or error_chatwoot, "warning")
+        return redirect(url_for("auditoria_chats.index"))
+
+    ids, invalidos = motor.ids_de_conversaciones(request.form.get("chats", ""))
+    if not ids:
+        flash("Pega al menos un enlace o número de chat de Chatwoot.", "warning")
+        return redirect(url_for("auditoria_chats.index"))
+    try:
+        bandejas = {str(b["id"]): b["nombre"] for b in _listar_bandejas(chatwoot)}
+    except Exception:  # noqa: BLE001 - el canal solo da contexto a la IA
+        bandejas = {}
+    try:
+        lote = motor.crear_lote_especificos(
+            store,
+            conversaciones=ids,
+            config_ia=obtener_config_ia(),
+            pauta_version=PAUTA_LOTES_NUEVOS,
+            en_cola=True,
+            bandejas_nombres=bandejas,
+        )
+    except AuditoriaChatsError as exc:
+        flash(mensaje_error_publico(exc, "No se pudo crear el lote"), "warning")
+        return redirect(url_for("auditoria_chats.index"))
+
+    if invalidos:
+        flash("Se ignoró lo que no es un enlace o número de chat: " + ", ".join(invalidos[:10]), "warning")
+    if len(ids) > motor.MAX_CHATS_ESPECIFICOS:
+        flash(f"Solo se auditan los primeros {motor.MAX_CHATS_ESPECIFICOS} chats.", "warning")
     return redirect(url_for("auditoria_chats.ver_lote", lote_id=lote["id"]))
 
 

@@ -1192,3 +1192,62 @@ def test_lote_con_manual_sin_rubrica_sigue_con_qa(monkeypatch):
     pautas._CACHE_RUBRICAS.clear()
     lote = _crear(_store_qa(), chats_por_agente=1, agentes=AGENTES[:1], pauta_version=PAUTA_VERSION_QA)
     assert lote["pauta_version"] == PAUTA_VERSION_QA and "rubrica" not in lote["alcance_detalle"]
+
+
+# ---------------------------------------------------------------------------
+# Lotes de chats específicos
+# ---------------------------------------------------------------------------
+
+
+class ChatwootConDetalle(ChatwootFalso):
+    def __init__(self, asignados):
+        super().__init__({})
+        self.asignados = asignados  # {conversation_id: (agente_id, nombre) | None}
+
+    def conversacion(self, conversation_id):
+        if conversation_id not in self.asignados:
+            raise RuntimeError("Chatwoot respondio 404")
+        asignado = self.asignados[conversation_id]
+        meta = {"assignee": {"id": asignado[0], "name": asignado[1]}} if asignado else {}
+        return {"id": conversation_id, "created_at": BASE_TS + conversation_id, "inbox_id": 7, "meta": meta}
+
+
+def test_ids_de_conversaciones_acepta_enlaces_numeros_y_almohadilla():
+    texto = (
+        "https://chat.test/app/accounts/2/conversations/123\n"
+        "#456, 789 https://chat.test/app/accounts/2/conversations/123?x=1 hola"
+    )
+    ids, invalidos = motor.ids_de_conversaciones(texto)
+    assert ids == [123, 456, 789]
+    assert invalidos == ["hola"]
+
+
+def test_lote_especifico_audita_solo_los_chats_pedidos(monkeypatch):
+    monkeypatch.delenv("AUDITORIA_CHATS_MANUAL_VERSION", raising=False)
+    store = _store_qa()
+    ia = IAFalsaQA()
+    monkeypatch.setattr(motor, "completar_json", ia)
+    # 300 ya se auditó en otro lote: no se repite.
+    store.insertar_chats([{"batch_id": "otro", "conversation_id": 300, "agente_id": 1, "estado": "auditado"}])
+    lote = motor.crear_lote_especificos(
+        store, conversaciones=[101, 102, 200, 300, 404], config_ia=CONFIG_IA, pauta_version=PAUTA_VERSION_QA,
+        en_cola=True, bandejas_nombres={"7": "WhatsApp"},
+    )
+    assert lote["alcance"] == "especificos" and lote["en_cola"] is True
+    assert lote["llamadas_estado"] == "omitido"
+    assert lote["etiqueta"] == "Chats específicos · 5 chats"
+
+    chatwoot = ChatwootConDetalle({101: (1, "Ana Pérez"), 102: (2, "Luis Gómez"), 200: None, 300: (1, "Ana Pérez")})
+    paso = _correr_contando(store, lote["id"], chatwoot, ia)
+    assert paso["accion"] == "fin"
+
+    chats = store.listar_chats(lote["id"])
+    assert sorted((c["conversation_id"], c["agente_id"], c["agente_nombre"]) for c in chats) == [
+        (101, 1, "Ana Pérez"), (102, 2, "Luis Gómez")
+    ]
+    assert all(c["estado"] == "auditado" for c in chats)
+    lote = store.obtener_lote(lote["id"])
+    assert sorted(a["id"] for a in lote["agentes"]) == [1, 2]
+    assert lote["since"] == BASE_TS + 101 and lote["until"] == BASE_TS + 102
+    omitidos = {o["id"]: o["motivo"] for o in lote["alcance_detalle"]["omitidos"]}
+    assert omitidos == {200: "sin agente asignado", 300: "ya se auditó en otro lote", 404: "no se pudo leer en Chatwoot"}

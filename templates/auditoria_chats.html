@@ -192,6 +192,22 @@
     </form>
   </section>
 
+  <section class="card" aria-labelledby="ac-especificos-titulo">
+    <div class="page-section-title">
+      <div>
+        <h2 id="ac-especificos-titulo">Auditar chats específicos</h2>
+        <p class="small">Pega los enlaces de Chatwoot o los números de los chats (uno por línea o separados por comas, máx. {{ max_chats_especificos }}). Cada chat se audita con el agente que tiene asignado en Chatwoot; los que ya se auditaron en otro lote o no tienen agente se omiten. No incluye llamadas.</p>
+      </div>
+    </div>
+    <form method="post" action="{{ url_for('auditoria_chats.crear_especificos') }}" data-processing-message="Creando el lote...">
+      <label class="small" for="ac-chats-especificos">Chats</label>
+      <textarea id="ac-chats-especificos" name="chats" rows="4" required placeholder="https://…/app/accounts/2/conversations/12345&#10;#12346"></textarea>
+      <div class="top-space acciones-barra">
+        <button type="submit" {% if not puede_crear %}disabled{% endif %}>Auditar estos chats</button>
+      </div>
+    </form>
+  </section>
+
   {% if cola_lotes %}
   <section class="card" aria-labelledby="ac-cola-ejecucion-titulo">
     <div class="page-section-title">

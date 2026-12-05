@@ -9,7 +9,7 @@ create table if not exists public.chat_audit_batches (
   etiqueta text not null default '',
   since bigint not null,
   until bigint not null,
-  alcance text not null check (alcance in ('todos', 'turno', 'agentes')),
+  alcance text not null check (alcance in ('todos', 'turno', 'agentes', 'especificos')),
   alcance_detalle jsonb not null default '{}'::jsonb,
   chats_por_agente integer not null default 10 check (chats_por_agente between 1 and 20),
   agentes jsonb not null default '[]'::jsonb,
@@ -163,3 +163,8 @@ create index if not exists chat_audit_batches_cola_idx on public.chat_audit_batc
 --       'Content-Type', 'application/json'),
 --     timeout_milliseconds := 60000);
 -- $$);
+
+-- Lotes de chats específicos (enlaces o números de conversación pegados a mano).
+alter table public.chat_audit_batches drop constraint if exists chat_audit_batches_alcance_check;
+alter table public.chat_audit_batches add constraint chat_audit_batches_alcance_check
+  check (alcance in ('todos', 'turno', 'agentes', 'especificos'));

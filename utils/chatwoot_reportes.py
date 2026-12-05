@@ -534,6 +534,10 @@ class ChatwootClient:
             params = {"before": min(m["id"] for m in pagina if m.get("id") is not None)}
         return sorted(mensajes.values(), key=lambda m: (m.get("created_at") or 0, m.get("id") or 0))
 
+    def conversacion(self, conversation_id):
+        """Detalle de una conversación: agente asignado (`meta.assignee`), bandeja y fecha de creación."""
+        return self.get(f"/api/v1/accounts/{self.account_id}/conversations/{int(conversation_id)}")
+
     def url_conversacion(self, conversation_id):
         return f"{self.base_url}/app/accounts/{self.account_id}/conversations/{int(conversation_id)}"
 

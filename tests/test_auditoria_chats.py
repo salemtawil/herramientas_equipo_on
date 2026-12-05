@@ -35,6 +35,9 @@ class ChatwootFalso:
             return []
         return [{"id": agente_id * 10 + i, "created_at": BASE_TS + i} for i in range(3)]
 
+    def conversacion(self, conversation_id):
+        return {"id": conversation_id, "created_at": BASE_TS, "inbox_id": 7, "meta": {"assignee": {"id": 2, "name": "Luis Gómez"}}}
+
     def mensajes_de_conversacion(self, conversation_id, max_paginas=5):
         return [
             {"id": 1, "message_type": 0, "content": "Hola, necesito ayuda", "created_at": BASE_TS},
@@ -894,3 +897,34 @@ def test_crear_lote_guarda_los_enlaces_elegidos(entorno_qa, cliente):
 def test_crear_lote_solo_chats_no_toca_enlaces(entorno_qa, cliente):
     _crear_lote(cliente, agentes=["2"], incluir_llamadas=["0"], enlace_2="Luis G.", enlace_previo_2="")
     assert entorno_qa.emparejamientos() == {}
+
+
+def test_index_muestra_formulario_de_chats_especificos(entorno, cliente):
+    html = cliente.get("/auditoria-chats/").get_data(as_text=True)
+    assert "Auditar chats específicos" in html
+    assert 'action="/auditoria-chats/lotes/especificos"' in html and 'name="chats"' in html
+
+
+def test_crear_lote_de_chats_especificos_y_procesarlo(entorno, cliente):
+    respuesta = cliente.post(
+        "/auditoria-chats/lotes/especificos",
+        data={"chats": "https://chat.test/app/accounts/2/conversations/501\n#502 basura"},
+    )
+    lote = entorno.listar_lotes()[0]
+    assert respuesta.headers["Location"].endswith(f"/auditoria-chats/lote/{lote['id']}")
+    assert lote["alcance"] == "especificos" and lote["en_cola"] is True
+    assert lote["alcance_detalle"]["conversaciones"] == [501, 502]
+    for _ in range(30):
+        datos = cliente.post(f"/auditoria-chats/lote/{lote['id']}/paso", headers={"Accept": "application/json"}).get_json()
+        if datos["accion"] == "fin":
+            break
+    assert datos["accion"] == "fin"
+    chats = entorno.listar_chats(lote["id"])
+    assert sorted(c["conversation_id"] for c in chats) == [501, 502]
+    html = cliente.get(f"/auditoria-chats/lote/{lote['id']}").get_data(as_text=True)
+    assert "Luis Gómez" in html and "Chats específicos" in html
+
+
+def test_crear_lote_de_chats_especificos_sin_chats_no_crea(entorno, cliente):
+    cliente.post("/auditoria-chats/lotes/especificos", data={"chats": "  nada "})
+    assert entorno.listar_lotes() == []
