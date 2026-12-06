@@ -102,6 +102,8 @@
                 <td><span class="small">{{ "Admin" if fila.role == "administrator" else ("Agente" if fila.role == "agent" else (fila.role or "—")) }}</span></td>
                 <td>
                   <input type="hidden" name="agent_id" value="{{ fila.agent_id }}">
+                  <input type="hidden" name="shift_original" value="{{ fila.shift_id }}">
+                  {% if fila.active %}<input type="hidden" name="activo_original" value="{{ fila.agent_id }}">{% endif %}
                   <select name="shift_id" aria-label="Turno de {{ fila.name }}" data-original="{{ fila.shift_id }}" data-ws-cambio>
                     {% for turno in turnos if turno.active or turno.id == fila.shift_id %}
                       <option value="{{ turno.id }}" {% if turno.id == fila.shift_id %}selected{% endif %}>{{ turno.name }}{% if not turno.active %} (oculto){% endif %}</option>

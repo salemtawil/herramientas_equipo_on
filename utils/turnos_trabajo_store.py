@@ -385,12 +385,14 @@ def obtener_turnos_configurados(excluir_sin_turno=True):
     }
 
     for agent_id, agent in agents.items():
+        nombre = nombre_completo(agent)
         if not agent.get("active", True):
+            if nombre:
+                sin_turno.add(normalizar_texto(nombre))
             continue
 
         shift_id = assignments.get(agent_id, SIN_TURNO_ID)
         turno_nombre = nombres_turnos.get(shift_id)
-        nombre = nombre_completo(agent)
         if not turno_nombre:
             if nombre:
                 sin_turno.add(normalizar_texto(nombre))
@@ -451,33 +453,59 @@ def listar_agentes_chatwoot():
     try:
         from utils.chatwoot_reportes import ChatwootClient, _normalizar_lista_respuesta
 
-        return _normalizar_lista_respuesta(ChatwootClient().listar_agentes())
+        agentes = _normalizar_lista_respuesta(ChatwootClient().listar_agentes())
     except Exception as exc:
         raise TurnosTrabajoStorageError("No se pudo leer la lista de agentes de Chatwoot.") from exc
+    if not agentes:
+        raise TurnosTrabajoStorageError("Chatwoot no devolvió agentes. Revisa la configuración de la cuenta.")
+    return agentes
 
 
 def guardar_respaldo_v1(estado):
     """Copia completa del estado previo a la migración, en Supabase o en archivo."""
     if usar_supabase():
         client = _crear_supabase_client()
+        existente = _ejecutar_supabase(
+            client.table(SUPABASE_TABLE).select("id").eq("id", SUPABASE_BACKUP_V1_ID).limit(1)
+        )
+        if getattr(existente, "data", None):
+            return  # el primer respaldo es el bueno: nunca se sobrescribe
         _ejecutar_supabase(
-            client.table(SUPABASE_TABLE).upsert(
+            client.table(SUPABASE_TABLE).insert(
                 {"id": SUPABASE_BACKUP_V1_ID, "state": estado, "updated_at": _ahora_iso()}
             )
         )
         return
 
     ruta = os.path.join(os.path.dirname(obtener_store_path()) or ".", BACKUP_V1_FILENAME)
+    if os.path.exists(ruta):
+        return
     os.makedirs(os.path.dirname(ruta) or ".", exist_ok=True)
     with open(ruta, "w", encoding="utf-8") as fh:
         json.dump(estado, fh, ensure_ascii=False, indent=2)
+
+
+def _cargar_estado_estricto():
+    """Lee el estado real, sin el archivo temporal de respaldo si Supabase falla."""
+    if usar_supabase():
+        return cargar_estado_supabase()
+    return cargar_estado()
+
+
+def _guardar_estado_estricto(estado):
+    """Guarda el estado; si Supabase falla, lanza el error en vez de usar /tmp."""
+    if usar_supabase():
+        estado["history"] = list(estado.get("history") or [])[:HISTORIAL_MAX]
+        guardar_estado_supabase(estado)
+        return
+    guardar_estado(estado)
 
 
 def obtener_vista_previa_migracion():
     """Resumen de la migración sin guardar nada. ``None`` si ya es v2."""
     from utils.turnos_migracion import previsualizar_migracion
 
-    estado = cargar_estado()
+    estado = _cargar_estado_estricto()
     if es_estado_v2(estado):
         return None
     return previsualizar_migracion(estado, listar_agentes_chatwoot())
@@ -486,7 +514,7 @@ def obtener_vista_previa_migracion():
 def confirmar_migracion():
     from utils.turnos_migracion import previsualizar_migracion
 
-    estado = cargar_estado()
+    estado = _cargar_estado_estricto()
     if es_estado_v2(estado):
         return {"ya_migrado": True}
 
@@ -505,7 +533,7 @@ def confirmar_migracion():
         f"{resumen['descartados']} descartados.",
         after=resumen,
     )
-    guardar_estado(nuevo)
+    _guardar_estado_estricto(nuevo)
     return resumen
 
 
@@ -579,14 +607,20 @@ def sincronizar_con_chatwoot():
 
 
 def guardar_cambios_agentes(filas):
-    """Aplica ``(agent_id, shift_id, activo)``; ignora agentes o turnos inexistentes."""
+    """Aplica ``(agent_id, shift_id, activo[, shift_original, activo_original])``.
+
+    Ignora agentes o turnos inexistentes. Con los valores originales (los que vio
+    el formulario), solo aplica los campos que el usuario cambió: así una pestaña
+    vieja no revierte lo que otro admin guardó después.
+    """
     estado = cargar_estado()
     agents = estado.get("agents", {})
     shifts = {shift["id"] for shift in estado.get("shifts", [])}
     assignments = estado.setdefault("assignments", {})
     cambios = []
 
-    for agent_id, shift_id, activo in filas:
+    for fila in filas:
+        agent_id, shift_id, activo = fila[:3]
         agent_id = str(agent_id or "").strip()
         shift_id = str(shift_id or "").strip()
         if agent_id not in agents or shift_id not in shifts:
@@ -595,6 +629,12 @@ def guardar_cambios_agentes(filas):
         agent = agents[agent_id]
         antes = assignments.get(agent_id, SIN_TURNO_ID)
         activo = bool(activo)
+        if len(fila) >= 5:
+            shift_original, activo_original = str(fila[3] or "").strip(), bool(fila[4])
+            if shift_id == shift_original:
+                shift_id = antes
+            if activo == activo_original:
+                activo = bool(agent.get("active", True))
         if antes == shift_id and bool(agent.get("active", True)) == activo:
             continue
 

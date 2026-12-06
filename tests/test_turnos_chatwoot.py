@@ -354,3 +354,80 @@ def test_turno_visible_y_quitar_desde_rutas(cliente, estado_v2):
 def test_rutas_eliminadas(cliente, estado_v2):
     for ruta in ["/turnos-trabajo/importar", "/turnos-trabajo/vaciar-agentes", "/turnos-trabajo/mover-masivo"]:
         assert cliente.post(ruta).status_code == 404
+
+
+# ---------- Revisión final ----------
+
+
+def test_migracion_no_usa_lectura_de_respaldo_si_supabase_falla(estado_v1, monkeypatch):
+    def lectura_falla():
+        raise store.TurnosTrabajoStorageError("No se pudo leer o guardar turnos en Supabase.")
+
+    escrituras = []
+    monkeypatch.setattr(store, "usar_supabase", lambda: True)
+    monkeypatch.setattr(store, "cargar_estado_supabase", lectura_falla)
+    monkeypatch.setattr(store, "guardar_estado_supabase", lambda estado, client=None: escrituras.append(estado))
+    monkeypatch.setattr(store, "guardar_respaldo_v1", lambda estado: escrituras.append("respaldo"))
+    monkeypatch.setattr(store, "listar_agentes_chatwoot", lambda: CW)
+    with pytest.raises(store.TurnosTrabajoStorageError):
+        store.confirmar_migracion()
+    with pytest.raises(store.TurnosTrabajoStorageError):
+        store.obtener_vista_previa_migracion()
+    assert escrituras == []
+
+
+def test_migracion_falla_si_no_se_puede_guardar_en_supabase(estado_v1, monkeypatch):
+    def escritura_falla(estado, client=None):
+        raise store.TurnosTrabajoStorageError("No se pudo leer o guardar turnos en Supabase.")
+
+    monkeypatch.setattr(store, "usar_supabase", lambda: True)
+    monkeypatch.setattr(store, "cargar_estado_supabase", lambda: json.loads(json.dumps(V1)))
+    monkeypatch.setattr(store, "guardar_estado_supabase", escritura_falla)
+    monkeypatch.setattr(store, "guardar_respaldo_v1", lambda estado: None)
+    monkeypatch.setattr(store, "listar_agentes_chatwoot", lambda: CW)
+    with pytest.raises(store.TurnosTrabajoStorageError):
+        store.confirmar_migracion()
+
+
+def test_respaldo_existente_no_se_sobrescribe(estado_v1, monkeypatch):
+    estado_v1.write_text('{"marca": "original"}', encoding="utf-8")
+    monkeypatch.setattr(store, "listar_agentes_chatwoot", lambda: CW)
+    store.confirmar_migracion()
+    assert json.loads(estado_v1.read_text("utf-8")) == {"marca": "original"}
+    assert store.es_estado_v2(store.cargar_estado())
+
+
+def test_formulario_viejo_no_revierte_cambios_de_otros(cliente, estado_v2):
+    # Otro admin ya movió a cw:1 a Admin; esta pestaña vieja aún lo muestra en Madrugada.
+    store.guardar_cambios_agentes([("cw:1", "admin", True)])
+    cliente.post(
+        "/turnos-trabajo/guardar",
+        data={
+            "agent_id": ["cw:1", "cw:3"],
+            "shift_id": ["madrugada", "madrugada"],
+            "shift_original": ["madrugada", "sin-turno"],
+            "activo_original": ["cw:1", "cw:3"],
+            "activo": ["cw:1", "cw:3"],
+        },
+    )
+    estado = store.cargar_estado()
+    assert estado["assignments"]["cw:1"] == "admin"
+    assert estado["assignments"]["cw:3"] == "madrugada"
+
+
+def test_agente_sin_reportes_no_hereda_turno_por_primer_nombre(estado_v2):
+    store.guardar_cambios_agentes([("cw:3", "sin-turno", False)])
+    cfg = store.obtener_turnos_configurados()
+    assert obtener_turno("Diego Cova", cfg) == "Sin asignar"
+
+
+def test_chatwoot_sin_agentes_se_rechaza(monkeypatch):
+    import utils.chatwoot_reportes as cw
+
+    class ClienteVacio:
+        def listar_agentes(self):
+            return {"error": "cuenta inválida"}
+
+    monkeypatch.setattr(cw, "ChatwootClient", ClienteVacio)
+    with pytest.raises(store.TurnosTrabajoStorageError, match="Chatwoot no devolvió agentes"):
+        store.listar_agentes_chatwoot()

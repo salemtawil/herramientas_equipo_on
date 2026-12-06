@@ -105,11 +105,19 @@ def guardar_cambios():
     agent_ids = request.form.getlist("agent_id")
     shift_ids = request.form.getlist("shift_id")
     activos = set(request.form.getlist("activo"))
+    originales = request.form.getlist("shift_original")
+    activos_originales = set(request.form.getlist("activo_original"))
+
+    if len(originales) == len(agent_ids):
+        filas = [
+            (agent_id, shift_id, agent_id in activos, original, agent_id in activos_originales)
+            for agent_id, shift_id, original in zip(agent_ids, shift_ids, originales)
+        ]
+    else:
+        filas = [(agent_id, shift_id, agent_id in activos) for agent_id, shift_id in zip(agent_ids, shift_ids)]
 
     try:
-        cambios = store.guardar_cambios_agentes(
-            (agent_id, shift_id, agent_id in activos) for agent_id, shift_id in zip(agent_ids, shift_ids)
-        )
+        cambios = store.guardar_cambios_agentes(filas)
         flash(f"{cambios} cambios guardados." if cambios else "No había cambios para guardar.", "success")
     except Exception as exc:
         logger.exception("Error guardando cambios de turnos")
