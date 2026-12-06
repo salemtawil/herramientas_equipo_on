@@ -173,7 +173,7 @@ Estas medidas reducen riesgos accidentales y de navegador. **No son control de a
 - `Content-Security-Policy-Report-Only`: solo observa, no bloquea nada y no envía reportes a ningún servidor. Hoy registraría los `<script>` en línea de las plantillas, los `onclick`/`onload` de Usuarios activos y los `style=""` que dibujan barras en Reporte de agentes y Auditoría CSAT. Hay que moverlos a `static/` antes de pasar a una CSP que bloquee.
 - No se envía HSTS: antes hay que confirmar que el dominio definitivo y todos sus subdominios sirven solo HTTPS.
 - Caché: HTML, JSON y descargas llevan `Cache-Control: no-store`. `styles.css` y `app.js` pedidos con su versión actual (`?v=`, ver `ASSET_VERSIONS` en `app.py`) llevan `public, max-age=31536000, immutable` y `Vercel-CDN-Cache-Control: public, max-age=86400`; cualquier otra versión, o un archivo estático sin versión, lleva `no-cache`. En Vercel `/static/` lo sirve la misma función de Flask (por `vercel.json`), así que estas cabeceras son las que aplican. **Al cambiar `styles.css` o `app.js`, sube su número en `ASSET_VERSIONS`.**
-- Confirmación explícita (diálogo accesible; sin JavaScript el formulario se envía como antes) para eliminar una reserva, desactivar turnos y horarios de breaks, limpiar asignaciones, vaciar agentes y crear un Google Sheet. Limpiar y vaciar siguen exigiendo escribir `SI`/`BORRAR`.
+- Confirmación explícita (diálogo accesible; sin JavaScript el formulario se envía como antes) para eliminar una reserva, desactivar turnos y horarios de breaks, limpiar asignaciones de turnos, confirmar la migración de turnos a Chatwoot y crear un Google Sheet. Limpiar sigue exigiendo escribir `SI`.
 - Los formularios `POST` bloquean el doble envío mientras la petición está en curso; conservan el nombre y valor del botón pulsado y, en las descargas, se liberan a los pocos segundos.
 - `/usuarios-activos/compinche/promo-diagnostico` solo acepta `POST` (un `GET` devuelve `405` sin llamar a servicios externos). La respuesta JSON no cambió.
 - Almacenamiento de turnos: al arrancar se registra el modo (`local`, `temporal`, `supabase` o `fallback`) sin URL, claves ni texto de excepciones. En Panel principal, Turnos de trabajo y Reporte de agentes aparece un aviso si en Vercel se guarda en `/tmp` porque Supabase no está configurado, o si Supabase falló y se usó `/tmp`.
@@ -402,7 +402,15 @@ Cómo funciona:
 - La pantalla muestra reconciliación de filas recibidas, filas válidas usadas, duplicados, no auditables y casos finales. También permite descargar la reconciliación y los casos no auditables.
 - La pantalla marca alertas de casos raros cuando un agente llama más de `3` veces al mismo número dentro de `10 minutos`.
 - Si faltan columnas opcionales como `TicketId` o fecha de contestación, la herramienta advierte que la trazabilidad o la clasificación tendrá menos evidencia.
-- La asignación de turno usa coincidencia exacta de nombre y luego coincidencias flexibles por primer nombre/prefijo según la configuración de turnos.
+- La asignación de turno usa coincidencia exacta de nombre y luego coincidencias flexibles por primer nombre/prefijo según la configuración de turnos. Un agente conocido que está en Sin turno (o en un turno oculto) queda «Sin asignar» y no hereda el turno de otro con el mismo primer nombre.
+
+## Turnos de trabajo
+
+- La lista de agentes viene de Chatwoot (`CHATWOOT_*`, solo lectura). Cada agente se identifica por su ID de Chatwoot (`cw:<id>`). El botón «Sincronizar con Chatwoot» agrega los agentes nuevos en Sin turno y marca «Fuera de Chatwoot» a los que ya no están; esos conservan su turno hasta que se pulsa «Quitar».
+- La pantalla es una sola tabla: selector de turno y casilla «Reportes» por agente, filtros (Sin turno, Nuevos, Fuera de Chatwoot), buscador y un botón «Guardar cambios» que guarda todo junto.
+- Los turnos se pueden ocultar o mostrar, pero no renombrar: los horarios y metas de los reportes dependen de sus nombres. Un turno oculto no aparece en el selector ni en los reportes.
+- Migración única: mientras el estado guardado sea el anterior (versión 1), la pantalla muestra «Migrar a Chatwoot» con una vista previa (migrados, conservados fuera de Chatwoot, descartados). Al confirmar se guarda un respaldo completo en la fila `main-backup-v1` de `work_shift_state` (o `turnos_trabajo.backup-v1.json` junto al store local).
+- Ya no existe la importación de `agents.csv` ni «Vaciar lista», y los CSV del reporte de agentes ya no crean agentes. No hay variables de entorno nuevas.
 
 ## Reporte de agentes con Chatwoot
 
