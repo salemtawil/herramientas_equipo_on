@@ -7,7 +7,7 @@ from datetime import date, datetime
 
 from flask import Blueprint, Response, abort, flash, redirect, render_template, request, url_for
 
-from utils import multiadmin_nps, nps_calculo, nps_comentarios, nps_ia, nps_informe, nps_periodo
+from utils import multiadmin_nps, nps_calculo, nps_comentarios, nps_ia, nps_informe, nps_periodo, nps_sugerencias
 from utils.nps_informe_store import MemoriaNpsInformeStore, NpsInformeConfigError, NpsInformeError
 from utils.nps_informe_store import obtener_store as obtener_store_informes
 from utils.nps_seguimiento_store import ESTADOS, MemoriaNpsStore, NpsConfigError, NpsError, obtener_store
@@ -32,6 +32,10 @@ COLORES_SISTEMAS = {
 # Modo prueba: seguimiento, criterios e informes viven solo en la memoria del proceso; nunca tocan Supabase.
 STORE_PRUEBA = MemoriaNpsStore()
 STORE_INFORMES_PRUEBA = MemoriaNpsInformeStore()
+STORE_SUGERENCIAS_PRUEBA = nps_sugerencias.MemoriaNpsSugerenciasStore()
+
+# Pestañas de Comentarios: los grupos de puntaje y, aparte, las sugerencias (de cualquier puntaje).
+PESTANAS_COMENTARIOS = dict(nps_comentarios.GRUPOS_PUNTAJE, sugerencia="Sugerencias")
 
 
 def _store_informes(prueba):
@@ -40,6 +44,15 @@ def _store_informes(prueba):
     try:
         return obtener_store_informes(), ""
     except NpsInformeConfigError as exc:
+        return None, str(exc)
+
+
+def _store_sugerencias(prueba):
+    if prueba:
+        return STORE_SUGERENCIAS_PRUEBA, ""
+    try:
+        return nps_sugerencias.obtener_store(), ""
+    except nps_sugerencias.NpsSugerenciasConfigError as exc:
         return None, str(exc)
 
 
@@ -523,15 +536,21 @@ def ver_informe(informe_id):
 def _filtros_comentarios(args):
     base = _filtros(args)
     tipo = args.get("tipo") or nps_comentarios.TIPO_DEFECTO
+    sug_estado = args.get("sug_estado") or "nueva"
     return dict(
         base,
-        tipo=tipo if tipo in nps_comentarios.GRUPOS_PUNTAJE else nps_comentarios.TIPO_DEFECTO,
+        tipo=tipo if tipo in PESTANAS_COMENTARIOS else nps_comentarios.TIPO_DEFECTO,
+        sug_estado=sug_estado if sug_estado in nps_sugerencias.FILTROS_ESTADO else "nueva",
         q=(args.get("q") or "").strip()[:100],
     )
 
 
 def _comentarios_filtrados(filtros):
-    """(lunes, por_sistema, comentarios de la pestaña elegida, contador de cada pestaña)."""
+    """Comentarios de la pestaña elegida con su revisión de sugerencia.
+
+    Devuelve (lunes, por_sistema, filas de la pestaña, contador de cada pestaña, aviso del almacén). Cada fila
+    trae `sugerencia` (detectada o marcada a mano), `revision` (lo guardado) y `sug_estado`.
+    """
     lunes = nps_periodo.lunes_del_rango(filtros["desde"], filtros["hasta"])
     por_sistema = multiadmin_nps.listar_todos(
         *nps_periodo.rango_ms(filtros["desde"], filtros["hasta"]), claves=filtros["sistemas"]
@@ -539,12 +558,37 @@ def _comentarios_filtrados(filtros):
     filas = nps_comentarios.con_comentario(por_sistema, multiadmin_nps.NOMBRES)
     semana = filtros["semana"] if filtros["semana"] in lunes else None
     con_filtros = nps_comentarios.filtrar(filas, "", semana, "todos", filtros["q"])
-    filtradas = [f for f in con_filtros if f["grupo"] == filtros["tipo"]]
-    return lunes, por_sistema, filtradas, nps_comentarios.conteo_por_grupo(con_filtros)
+
+    revisiones, aviso = {}, ""
+    store, error_store = _store_sugerencias(filtros["prueba"])
+    if store and con_filtros:
+        try:
+            revisiones = store.sugerencias([(f["sistema"], f["id"]) for f in con_filtros if f["id"]])
+        except nps_sugerencias.NpsSugerenciasError as exc:
+            aviso = str(exc)
+    elif not store:
+        aviso = error_store
+    for f in con_filtros:
+        revision = revisiones.get((f["sistema"], f["id"]))
+        f["revision"] = revision or {}
+        f["sugerencia"] = bool(revision) or nps_sugerencias.es_sugerencia(f["comentario"])
+        f["sug_estado"] = nps_sugerencias.estado_de(revision)
+
+    sugerencias = [f for f in con_filtros if f["sugerencia"]]
+    conteo = dict(nps_comentarios.conteo_por_grupo(con_filtros),
+                  sugerencia=sum(1 for f in sugerencias if f["sug_estado"] == "nueva"))
+    conteo_estados = {e: sum(1 for f in sugerencias if f["sug_estado"] == e) for e in nps_sugerencias.ESTADOS}
+    if filtros["tipo"] == "sugerencia":
+        filtradas = [f for f in sugerencias if filtros["sug_estado"] in ("todas", f["sug_estado"])]
+    else:
+        filtradas = [f for f in con_filtros if f["grupo"] == filtros["tipo"]]
+    return lunes, por_sistema, filtradas, conteo, conteo_estados, aviso
 
 
 def _params_comentarios(filtros, **cambios):
     params = dict(nps_periodo.params(filtros), tipo=filtros["tipo"])
+    if filtros["tipo"] == "sugerencia" and filtros["sug_estado"] != "nueva":
+        params["sug_estado"] = filtros["sug_estado"]
     if filtros["semana"]:
         params["semana"] = filtros["semana"].isoformat()
     if filtros["q"]:
@@ -558,8 +602,9 @@ def _params_comentarios(filtros, **cambios):
 @nps_sistemas_bp.route("/nps-sistemas/comentarios", methods=["GET"])
 def comentarios():
     filtros = _filtros_comentarios(request.args)
-    lunes, por_sistema, filtradas, conteo_grupos = _comentarios_filtrados(filtros)
+    lunes, por_sistema, filtradas, conteo_grupos, conteo_sug, aviso_sug = _comentarios_filtrados(filtros)
     pagina_filas, pagina, total_paginas = nps_comentarios.paginar(filtradas, request.args.get("pagina"))
+    volver = url_for("nps_sistemas.comentarios", **_params_comentarios(filtros, pagina=pagina if pagina > 1 else None))
     return render_template(
         "nps_comentarios.html",
         filtros=filtros,
@@ -570,8 +615,15 @@ def comentarios():
         total=len(filtradas),
         pagina=pagina,
         total_paginas=total_paginas,
-        grupos_puntaje=nps_comentarios.GRUPOS_PUNTAJE,
+        grupos_puntaje=PESTANAS_COMENTARIOS,
         conteo_grupos=conteo_grupos,
+        conteo_sug=conteo_sug,
+        aviso_sug=aviso_sug,
+        sug_estados=nps_sugerencias.ESTADOS,
+        sug_filtros=nps_sugerencias.FILTROS_ESTADO,
+        destinos=nps_sugerencias.DESTINOS,
+        volver=volver,
+        revisado_por_defecto=request.cookies.get(COOKIE_POR, "")[:MAX_POR],
         categorias=nps_comentarios.CATEGORIAS,
         params_comentarios=lambda **cambios: _params_comentarios(filtros, **cambios),
         **_contexto_periodo(filtros),
@@ -583,7 +635,7 @@ def comentarios():
 @nps_sistemas_bp.route("/nps-sistemas/comentarios.csv", methods=["GET"])
 def comentarios_csv():
     filtros = _filtros_comentarios(request.args)
-    _, _, filtradas, _ = _comentarios_filtrados(filtros)
+    _, _, filtradas, _, _, _ = _comentarios_filtrados(filtros)
     salida = io.StringIO()
     escritor = csv.writer(salida)
     escritor.writerow(["Sistema", "Puntaje", "Tipo", "Comentario", "Nombre", "Teléfono", "Fecha"])
@@ -591,7 +643,7 @@ def comentarios_csv():
         puntaje = "" if f["puntaje"] is None else int(f["puntaje"])
         escritor.writerow([f["sistema_nombre"], puntaje, nps_comentarios.CATEGORIAS.get(f["categoria"], ""),
                            f["comentario"], f["nombre"], f["telefono"], f["fecha"]])
-    sufijo = {"bajo": "puntaje-bajo", "alto": "puntaje-alto"}[filtros["tipo"]]
+    sufijo = {"bajo": "puntaje-bajo", "alto": "puntaje-alto", "sugerencia": "sugerencias"}[filtros["tipo"]]
     nombre = f"comentarios-nps-{sufijo}-{nps_calculo.hoy().isoformat()}.csv"
     return Response(
         "\ufeff" + salida.getvalue(),
@@ -675,3 +727,191 @@ def detractores_a_sheets():
         sistema_etiqueta="" if un_sistema else "Varios sistemas (NPS)",
         nombre_hoja_sugerido=f"Detractores NPS · {nombre_sistema} · {nps_calculo.hoy().strftime('%d-%m-%Y')}",
     )
+
+
+# ---------------------------------------------------------------------------
+# Sugerencias: revisión y escalado
+# ---------------------------------------------------------------------------
+
+MAX_RESUMEN = 300
+SUG_PREFIJO_VOLVER = "/nps-sistemas/comentarios"
+
+
+def _volver_seguro(valor):
+    """Solo se vuelve a la página de comentarios (evita redirecciones a otros sitios)."""
+    valor = str(valor or "")
+    return valor if valor.startswith(SUG_PREFIJO_VOLVER) and "//" not in valor else url_for("nps_sistemas.comentarios")
+
+
+@nps_sistemas_bp.route("/nps-sistemas/sugerencias", methods=["POST"])
+def guardar_sugerencia():
+    form = request.form
+    prueba = form.get("prueba") == "1"
+    volver = _volver_seguro(form.get("volver"))
+    sistema = form.get("sistema") or ""
+    respuesta_id = (form.get("respuesta_id") or "").strip()
+    marcar = form.get("accion") == "marcar"
+    estado = "nueva" if marcar else (form.get("estado") or "")
+    escalar_gerencia = not marcar and form.get("escalar_gerencia") == "1"
+    escalar_dev = not marcar and form.get("escalar_dev") == "1"
+    if sistema not in multiadmin_nps.NOMBRES or not respuesta_id or estado not in nps_sugerencias.ESTADOS:
+        flash("No se pudo guardar: la sugerencia o el estado no son válidos.", "warning")
+        return redirect(volver)
+    if estado == "escalada" and not (escalar_gerencia or escalar_dev):
+        flash("Para escalar, marca Gerencia, Dev o ambos.", "warning")
+        return redirect(volver)
+
+    store, error_store = _store_sugerencias(prueba)
+    if not store:
+        flash(f"{error_store} Usa el Modo prueba para probar sin guardar.", "warning")
+        return redirect(volver)
+
+    revisado_por = (form.get("revisado_por") or "").strip()[:MAX_POR]
+    try:
+        puntaje = float(form.get("puntaje")) if form.get("puntaje") not in (None, "") else None
+    except ValueError:
+        puntaje = None
+    try:
+        respondido_ms = int(form.get("respondido_ms") or 0)
+    except ValueError:
+        respondido_ms = 0
+    datos = {
+        "estado": estado,
+        "nombre": (form.get("nombre") or "")[:200],
+        "telefono": (form.get("telefono") or "")[:40],
+        "puntaje": puntaje,
+        "comentario": (form.get("comentario") or "")[:2000],
+        "respondido_en": datetime.fromtimestamp(respondido_ms / 1000, nps_calculo.ZONA).isoformat() if respondido_ms else None,
+    }
+    if marcar:
+        datos["manual"] = True
+    else:
+        datos.update(
+            escalar_gerencia=escalar_gerencia,
+            escalar_dev=escalar_dev,
+            resumen=(form.get("resumen") or "").strip()[:MAX_RESUMEN],
+            nota=(form.get("nota") or "").strip()[:MAX_NOTA],
+            revisado_por=revisado_por,
+        )
+    try:
+        fila = store.guardar(sistema, respuesta_id, datos)
+    except nps_sugerencias.NpsSugerenciasError as exc:
+        logger.warning("No se pudo guardar la sugerencia de NPS: %s", exc)
+        flash(str(exc), "warning")
+        return redirect(volver)
+
+    sufijo = " (Modo prueba, no se guardó en Supabase)" if prueba else ""
+    if marcar:
+        flash(f"Comentario marcado como sugerencia; ya aparece en la pestaña Sugerencias{sufijo}.", "success")
+    else:
+        destinos = [n for c, n in nps_sugerencias.DESTINOS.items() if fila.get(f"escalar_{c}")]
+        detalle = f" a {' y '.join(destinos)}" if fila.get("estado") == "escalada" and destinos else ""
+        flash(f"Sugerencia guardada como «{nps_sugerencias.ESTADOS[fila['estado']]}»{detalle}{sufijo}.", "success")
+    return _recordar_por(redirect(volver), revisado_por)
+
+
+def _fecha_iso_local(valor, formato="%d/%m/%Y"):
+    try:
+        momento = datetime.fromisoformat(str(valor).replace("Z", "+00:00"))
+    except ValueError:
+        return ""
+    if momento.tzinfo is None:
+        momento = momento.replace(tzinfo=nps_calculo.ZONA)
+    return momento.astimezone(nps_calculo.ZONA).strftime(formato)
+
+
+def _escaladas(args):
+    """(destino, periodo, filas) de las sugerencias escaladas a un destino en el rango de fechas de escalado."""
+    destino = args.get("destino") if args.get("destino") in nps_sugerencias.DESTINOS else "gerencia"
+    periodo = nps_periodo.leer(args)
+    periodo["prueba"] = args.get("prueba") == "1"
+    store, error_store = _store_sugerencias(periodo["prueba"])
+    if not store:
+        return destino, periodo, [], error_store
+    desde_ms, hasta_ms = nps_periodo.rango_ms(periodo["desde"], periodo["hasta"])
+    desde_iso = datetime.fromtimestamp(desde_ms / 1000, nps_calculo.ZONA).isoformat()
+    hasta_iso = datetime.fromtimestamp(hasta_ms / 1000, nps_calculo.ZONA).isoformat()
+    try:
+        filas = store.escaladas(destino, desde_iso, hasta_iso)
+    except nps_sugerencias.NpsSugerenciasError as exc:
+        return destino, periodo, [], str(exc)
+    filas = [f for f in filas if f.get("sistema") in periodo["sistemas"]]
+    return destino, periodo, filas, ""
+
+
+def _agrupar_escaladas(filas, destino):
+    """Por sistema y, dentro, por resumen igual (sin mayúsculas ni acentos): cuántos usuarios piden lo mismo."""
+    from utils.auditoria_chats_transcripcion import anonimizar
+
+    sistemas = {}
+    for f in filas:
+        resumen = (f.get("resumen") or "").strip()
+        clave_resumen = nps_comentarios.normalizar_texto(resumen) or f"sin-resumen-{f.get('respuesta_id')}"
+        grupos = sistemas.setdefault(f["sistema"], {})
+        grupo = grupos.setdefault(clave_resumen, {"resumen": resumen, "citas": []})
+        comentario = f.get("comentario") or ""
+        grupo["citas"].append({
+            "comentario": anonimizar(comentario) if destino == "gerencia" else comentario,
+            "telefono": (f.get("telefono") or "") if destino == "dev" else "",  # Gerencia no ve teléfonos
+            "puntaje": None if f.get("puntaje") is None else int(float(f["puntaje"])),
+            "respondido": _fecha_iso_local(f.get("respondido_en")) if f.get("respondido_en") else "",
+            "nota": f.get("nota") or "",
+            "revisado_por": f.get("revisado_por") or "",
+            "escalado": _fecha_iso_local(f.get("escalado_en")),
+            "tambien": [n for c, n in nps_sugerencias.DESTINOS.items() if c != destino and f.get(f"escalar_{c}")],
+        })
+    salida = []
+    for clave, _ in multiadmin_nps.SISTEMAS:
+        if clave not in sistemas:
+            continue
+        grupos = sorted(sistemas[clave].values(), key=lambda g: len(g["citas"]), reverse=True)
+        salida.append({"clave": clave, "nombre": multiadmin_nps.NOMBRES[clave], "grupos": grupos,
+                       "total": sum(len(g["citas"]) for g in grupos)})
+    return salida
+
+
+@nps_sistemas_bp.route("/nps-sistemas/sugerencias/escaladas", methods=["GET"])
+def sugerencias_escaladas():
+    from tools.auditoria_chats import _logo_informe
+
+    destino, periodo, filas, error = _escaladas(request.args)
+    params = dict(nps_periodo.params(periodo), **({"prueba": "1"} if periodo["prueba"] else {}))
+    return render_template(
+        "nps_sugerencias_escaladas.html",
+        destino=destino,
+        destinos=nps_sugerencias.DESTINOS,
+        periodo=periodo,
+        sistemas_agrupados=_agrupar_escaladas(filas, destino),
+        total=len(filas),
+        error=error,
+        params=params,
+        etiqueta_periodo=nps_periodo.etiqueta(periodo["desde"], periodo["hasta"]),
+        etiqueta_sistemas=nps_periodo.etiqueta_sistemas(periodo),
+        hoy_iso=nps_calculo.hoy().isoformat(),
+        generado=datetime.now(nps_calculo.ZONA).strftime("%d/%m/%Y %H:%M"),
+        logo=_logo_informe(),
+    )
+
+
+@nps_sistemas_bp.route("/nps-sistemas/sugerencias/escaladas.csv", methods=["GET"])
+def sugerencias_escaladas_csv():
+    destino, _, filas, _ = _escaladas(request.args)
+    salida = io.StringIO()
+    escritor = csv.writer(salida)
+    encabezado = ["Sistema", "Resumen", "Puntaje", "Comentario"]
+    if destino == "dev":
+        encabezado.append("Teléfono")
+    encabezado += ["Fecha de respuesta", "Nota", "Revisado por", "Escalado el", "Escalado a"]
+    escritor.writerow(encabezado)
+    for s in _agrupar_escaladas(filas, destino):
+        for g in s["grupos"]:
+            for c in g["citas"]:
+                fila = [s["nombre"], g["resumen"], "" if c["puntaje"] is None else c["puntaje"], c["comentario"]]
+                if destino == "dev":
+                    fila.append(c["telefono"])
+                fila += [c["respondido"], c["nota"], c["revisado_por"], c["escalado"],
+                         ", ".join([nps_sugerencias.DESTINOS[destino]] + c["tambien"])]
+                escritor.writerow(fila)
+    nombre = f"sugerencias-nps-{destino}-{nps_calculo.hoy().isoformat()}.csv"
+    return Response("\ufeff" + salida.getvalue(), mimetype="text/csv",
+                    headers={"Content-Disposition": f'attachment; filename="{nombre}"'})

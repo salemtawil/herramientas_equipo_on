@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sugerencias de usuarios para {{ destinos[destino] }} · {{ etiqueta_periodo }}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='auditoria_informe.css', v=asset_version('auditoria_informe.css')) }}">
+</head>
+<body class="informe">
+
+<nav class="informe-barra nps-escaladas-barra" aria-label="Acciones">
+  <a href="{{ url_for('nps_sistemas.comentarios', tipo='sugerencia', **({'prueba': '1'} if periodo.prueba else {})) }}">← Volver a sugerencias</a>
+  {% for clave, texto in destinos.items() %}
+    <a class="nps-escaladas-destino{% if clave == destino %} activo{% endif %}" href="{{ url_for('nps_sistemas.sugerencias_escaladas', destino=clave, **params) }}">Para {{ texto }}</a>
+  {% endfor %}
+  <form method="get" action="{{ url_for('nps_sistemas.sugerencias_escaladas') }}" class="nps-escaladas-fechas">
+    <input type="hidden" name="destino" value="{{ destino }}">
+    {% if periodo.prueba %}<input type="hidden" name="prueba" value="1">{% endif %}
+    {% if not periodo.todos %}{% for c in periodo.sistemas %}<input type="hidden" name="sistemas" value="{{ c }}">{% endfor %}{% endif %}
+    <label>Escaladas del <input type="date" name="desde" value="{{ periodo.desde.isoformat() }}" max="{{ hoy_iso }}"></label>
+    <label>al <input type="date" name="hasta" value="{{ periodo.hasta.isoformat() }}" max="{{ hoy_iso }}"></label>
+    <button type="submit">Ver</button>
+  </form>
+  <button type="button" data-ac-imprimir>Descargar PDF</button>
+  <a href="{{ url_for('nps_sistemas.sugerencias_escaladas_csv', destino=destino, **params) }}">CSV</a>
+  <span>En la ventana de impresión elige «Guardar como PDF».{% if periodo.prueba %} Modo prueba: solo se ven las sugerencias guardadas en memoria.{% endif %}</span>
+</nav>
+
+<section class="portada">
+  <img class="portada__logo" src="{{ url_for('static', filename=logo) }}" alt="Compinche">
+  <p class="portada__marca">Experiencia de cliente · Voz del usuario</p>
+  <h1>Sugerencias de los usuarios para {{ destinos[destino] }}</h1>
+  <p class="portada__periodo">Escaladas entre {{ etiqueta_periodo }}</p>
+  <dl class="portada__datos">
+    <div><dt>Sugerencias</dt><dd>{{ total }}</dd></div>
+    <div><dt>Sistemas</dt><dd>{{ etiqueta_sistemas }}</dd></div>
+    <div><dt>Origen</dt><dd>Comentarios de NPS revisados por el equipo de soporte</dd></div>
+    <div><dt>Generado</dt><dd>{{ generado }}</dd></div>
+  </dl>
+</section>
+
+{% if error %}<p class="nota">{{ error }}</p>{% endif %}
+
+{% for s in sistemas_agrupados %}
+<section class="seccion nps-bloque">
+  <h2>{{ s.nombre }} <span class="nota">· {{ s.total }} sugerencia{{ "s" if s.total != 1 }}</span></h2>
+  {% for g in s.grupos %}
+    <article class="nps-riesgo nps-riesgo--medio nps-sugerencia">
+      <h3>{{ g.resumen or "Sin resumen" }}{% if g.citas|length > 1 %} <span class="nota">· {{ g.citas|length }} usuarios</span>{% endif %}</h3>
+      <table class="tabla tabla--compacta nps-anexo">
+        <thead><tr><th class="nps-num">Puntaje</th>{% if destino == "dev" %}<th>Teléfono</th>{% endif %}<th>Lo que dijo el usuario</th><th>Nota del equipo</th><th class="nps-num">Respondió</th></tr></thead>
+        <tbody>
+          {% for c in g.citas %}
+            <tr>
+              <td class="nps-num">{{ c.puntaje if c.puntaje is not none else "—" }}/10</td>
+              {% if destino == "dev" %}<td class="nps-anexo__telefono">{{ c.telefono or "—" }}</td>{% endif %}
+              <td>«{{ c.comentario }}»</td>
+              <td>{{ c.nota }}<br><span class="nota">{% if c.revisado_por %}{{ c.revisado_por }} · {% endif %}escalado {{ c.escalado }}{% if c.tambien %} · también a {{ c.tambien|join(", ") }}{% endif %}</span></td>
+              <td class="nps-num">{{ c.respondido }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </article>
+  {% endfor %}
+</section>
+{% else %}
+<section class="seccion">
+  <p class="nota">No hay sugerencias escaladas a {{ destinos[destino] }} en estas fechas. Escálalas desde la pestaña Sugerencias de Comentarios.</p>
+</section>
+{% endfor %}
+
+<p class="nota nps-pie">Sugerencias detectadas en los comentarios de NPS y revisadas por el equipo; el resumen lo escribe quien revisa. Las sugerencias con el mismo resumen se agrupan.{% if destino == "gerencia" %} Sin teléfonos; los datos de contacto escritos en el comentario se ocultan.{% endif %}</p>
+
+<script src="{{ url_for('static', filename='auditoria_chats.js', v=asset_version('auditoria_chats.js')) }}" defer></script>
+</body>
+</html>

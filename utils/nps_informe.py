@@ -7,7 +7,7 @@ import calendar
 import json
 from datetime import date, datetime, timedelta
 
-from utils import nps_calculo, nps_periodo
+from utils import nps_calculo, nps_periodo, nps_sugerencias
 from utils.auditoria_chats_transcripcion import anonimizar
 
 TIPOS = {"semanal": "Semanal", "mensual": "Mensual", "personalizado": "Personalizado"}
@@ -191,12 +191,15 @@ def seleccionar_comentarios(por_sistema, desde_ms, hasta_ms, nombres):
             categoria = nps_calculo.categoria(r.get("puntaje"))
             if not texto or not categoria:
                 continue
+            sugerencia = nps_sugerencias.es_sugerencia(texto)
             candidatos.append({
                 "sistema": nombres.get(clave, clave),
                 "categoria": categoria,
                 "puntaje": int(r["puntaje"]),
                 "texto": anonimizar(texto)[:MAX_LARGO_COMENTARIO],
-                "_orden": (ORDEN_CATEGORIA[categoria], r["puntaje"], -(r["creado_ms"] or 0)),
+                "sugerencia": sugerencia,
+                # Las posibles sugerencias van primero (de cualquier puntaje), luego detractores, pasivos, promotores.
+                "_orden": (0 if sugerencia else 1, ORDEN_CATEGORIA[categoria], r["puntaje"], -(r["creado_ms"] or 0)),
             })
     candidatos.sort(key=lambda c: c["_orden"])
     return [{k: v for k, v in c.items() if k != "_orden"} for c in candidatos[:MAX_COMENTARIOS]]
@@ -226,21 +229,27 @@ def _numeros_para_ia(datos):
 
 
 def construir_prompt(criterio, datos, comentarios):
-    lineas = [f"[{c['sistema']} · {c['categoria']} · {c['puntaje']}/10] {c['texto']}" for c in comentarios]
+    lineas = [
+        f"[{c['sistema']} · {c['categoria']} · {c['puntaje']}/10{' · posible sugerencia' if c.get('sugerencia') else ''}] {c['texto']}"
+        for c in comentarios
+    ]
     return "\n\n".join([
         "CRITERIO DEL EQUIPO (síguelo al evaluar):\n" + criterio.strip(),
         "DEFINICIONES: NPS = % promotores (9-10) − % detractores (0-6), de −100 a 100. "
         f"Un sistema con menos de {nps_calculo.MINIMO_CONFIABLE} respuestas es poco confiable.",
         "NÚMEROS CALCULADOS POR LA APP (no los cambies):\n" + json.dumps(_numeros_para_ia(datos), ensure_ascii=False),
-        f"COMENTARIOS DEL PERIODO ({len(comentarios)}, anonimizados, primero detractores):\n"
+        f"COMENTARIOS DEL PERIODO ({len(comentarios)}, anonimizados; primero los que parecen sugerencias, luego detractores):\n"
         + ("\n".join(lineas) if lineas else "No hubo comentarios en el periodo."),
         "RESPONDE SOLO CON ESTE JSON:\n"
         '{"resumen_ejecutivo": ["3 a 5 frases"], '
         '"sistemas": [{"clave": "clave del sistema", "estado": "estable|atencion|riesgo", "lectura": "1-2 frases", "temas": ["tema"]}], '
         '"riesgos": [{"sistema": "clave o general", "nivel": "alto|medio|bajo", "descripcion": "...", "evidencia": "...", "recomendacion": "..."}], '
         '"temas_detractores": [{"tema": "...", "menciones": 0, "sistemas": ["clave"], "ejemplo": "cita breve"}], '
+        '"sugerencias": [{"tema": "qué piden o proponen los usuarios", "menciones": 0, "sistemas": ["clave"], "ejemplo": "cita breve"}], '
         '"recomendaciones": ["acción concreta"]}\n'
-        "Incluye en `sistemas` un elemento por cada clave de sistema con datos.",
+        "Incluye en `sistemas` un elemento por cada clave de sistema con datos. "
+        "En `sugerencias` pon solo lo que los usuarios proponen o piden (mejoras, funciones nuevas, cambios); "
+        "no repitas quejas sin propuesta. Agrupa las parecidas y cuenta cuántos comentarios piden lo mismo.",
     ])
 
 
@@ -288,24 +297,28 @@ def validar_analisis(data, claves_validas):
         })
     riesgos = [r for r in riesgos if r["descripcion"]]
     riesgos.sort(key=lambda r: list(NIVELES_RIESGO).index(r["nivel"]))
-    temas = []
-    for t in _lista_dicts(data.get("temas_detractores")):
-        if not _txt(t.get("tema")):
-            continue
-        try:
-            menciones = max(0, int(t.get("menciones") or 0))
-        except (TypeError, ValueError):
-            menciones = 0
-        temas.append({
-            "tema": _txt(t.get("tema"), 120),
-            "menciones": menciones,
-            "sistemas": [c for c in _lista_txt(t.get("sistemas"), 8) if c in claves_validas],
-            "ejemplo": _txt(t.get("ejemplo"), 400),
-        })
+    def temas(lista):
+        salida = []
+        for t in _lista_dicts(lista):
+            if not _txt(t.get("tema")):
+                continue
+            try:
+                menciones = max(0, int(t.get("menciones") or 0))
+            except (TypeError, ValueError):
+                menciones = 0
+            salida.append({
+                "tema": _txt(t.get("tema"), 120),
+                "menciones": menciones,
+                "sistemas": [c for c in _lista_txt(t.get("sistemas"), 8) if c in claves_validas],
+                "ejemplo": _txt(t.get("ejemplo"), 400),
+            })
+        return salida
+
     return {
         "resumen_ejecutivo": _lista_txt(data.get("resumen_ejecutivo"), 6),
         "sistemas": sistemas,
         "riesgos": riesgos[:12],
-        "temas_detractores": temas[:10],
+        "temas_detractores": temas(data.get("temas_detractores"))[:10],
+        "sugerencias": temas(data.get("sugerencias"))[:12],
         "recomendaciones": _lista_txt(data.get("recomendaciones"), 8),
     }

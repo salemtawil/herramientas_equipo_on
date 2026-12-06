@@ -598,3 +598,24 @@ li {
 .nps-anexo__puntaje--promotor {
   color: var(--ok-texto);
 }
+
+/* Sugerencias escaladas */
+.nps-escaladas-barra {
+  flex-wrap: wrap;
+}
+
+.nps-escaladas-destino.activo {
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.nps-escaladas-fechas {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.nps-sugerencia h3 {
+  margin-bottom: 6px;
+}

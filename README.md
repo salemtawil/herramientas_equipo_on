@@ -363,6 +363,10 @@ Cómo funciona:
 - **Seguimiento**: en Supabase (`nps_followups`) solo se guardan el estado (pendiente, contactado o resuelto), la nota, quién lo atendió y una copia del detractor.
 - **Modo prueba**: el NPS es real, pero el seguimiento se guarda solo en memoria. Úsalo mientras el `.env` local apunte a producción.
 
+### Sugerencias de los usuarios
+
+En Comentarios, la pestaña **Sugerencias** muestra los comentarios de cualquier puntaje que proponen o piden algo. Se detectan con una lista de frases («deberían», «sería bueno», «me gustaría», «agreguen»…) en `utils/nps_sugerencias.py`, y cualquier comentario se puede marcar a mano con «Es sugerencia». Cada una se revisa con un estado (nueva, revisada, escalada o descartada), un resumen, una nota y la opción de escalar a **Gerencia** y/o **Dev**. La página «Sugerencias escaladas» (`/nps-sistemas/sugerencias/escaladas`) arma un documento imprimible o CSV por destino para entregarlo a mano: Dev incluye teléfonos y Gerencia no. Ejecuta `supabase_nps_suggestions.sql` una vez; en Modo prueba se guarda en memoria. El informe con IA agrega la sección «Sugerencias de los usuarios».
+
 ### Informe ejecutivo con IA
 
 En la sección «Informe ejecutivo con IA» de `/nps-sistemas/` se genera un informe para dirección, semanal o mensual, con tendencias y riesgos por sistema. Cada informe queda guardado y se descarga en PDF desde su página imprimible (`/nps-sistemas/informes/<id>`).

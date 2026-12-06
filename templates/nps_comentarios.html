@@ -12,8 +12,15 @@
         <h1>Comentarios de NPS</h1>
         <p>Solo las respuestas que traen comentario, para leer qué dicen los usuarios de cada sistema.</p>
       </div>
-      <a class="btn secondary" href="{{ url_for('nps_sistemas.index', **params_comentarios(tipo=None, q=None, semana=None)) }}">Volver a NPS</a>
+      <a class="btn secondary" href="{{ url_for('nps_sistemas.index', **params_comentarios(tipo=None, q=None, semana=None, sug_estado=None)) }}">Volver a NPS</a>
     </div>
+
+    {% with mensajes = get_flashed_messages(with_categories=true) %}
+      {% for categoria, texto in mensajes %}
+        <div class="{% if categoria == 'success' %}success{% else %}warning{% endif %} top-space">{{ texto }}</div>
+      {% endfor %}
+    {% endwith %}
+    {% if filtros.prueba %}<div class="warning top-space">Modo prueba: la revisión de sugerencias no se guarda en Supabase y se pierde al reiniciar.</div>{% endif %}
 
     {{ selector(filtros, url_for('nps_sistemas.comentarios'), ocultos={'tipo': filtros.tipo, 'q': filtros.q}, con_prueba=false) }}
 
@@ -63,26 +70,98 @@
         </a>
       {% endfor %}
     </nav>
+    {% set es_sug = filtros.tipo == "sugerencia" %}
     <div class="page-section-title top-space">
       <div>
         <h2 id="nps-com-titulo">{{ grupos_puntaje[filtros.tipo] }}</h2>
-        <p class="small">{{ total }} comentario{{ "s" if total != 1 }} con estos filtros, del más reciente al más antiguo.</p>
+        {% if es_sug %}
+          <p class="small">Comentarios de cualquier puntaje que piden o proponen algo (detectados por frases como «deberían», «sería bueno», «me gustaría», o marcados a mano). Revísalos y escala a Gerencia o Dev los que hagan falta.</p>
+        {% else %}
+          <p class="small">{{ total }} comentario{{ "s" if total != 1 }} con estos filtros, del más reciente al más antiguo.</p>
+        {% endif %}
       </div>
-      {% if total %}<a class="btn secondary" href="{{ url_csv }}">Descargar CSV</a>{% endif %}
+      <div class="nps-acciones-titulo">
+        {% if es_sug %}<a class="btn secondary" href="{{ url_for('nps_sistemas.sugerencias_escaladas', **({'prueba': '1'} if filtros.prueba else {})) }}">Sugerencias escaladas</a>{% endif %}
+        {% if total %}<a class="btn secondary" href="{{ url_csv }}">Descargar CSV</a>{% endif %}
+      </div>
     </div>
 
+    {% if aviso_sug %}<div class="warning">{{ aviso_sug }} Ejecuta <code>supabase_nps_suggestions.sql</code> en Supabase o usa el Modo prueba.</div>{% endif %}
+
+    {% if es_sug %}
+      <nav class="nps-subfiltro" aria-label="Sugerencias por estado">
+        {% for valor, texto in sug_filtros.items() %}
+          <a class="btn-mini{% if valor == filtros.sug_estado %} activo{% endif %}" href="{{ url_comentarios(sug_estado=(None if valor == 'nueva' else valor), pagina=None) }}">
+            {{ texto }}{% if valor in conteo_sug %} ({{ conteo_sug[valor] }}){% endif %}
+          </a>
+        {% endfor %}
+      </nav>
+    {% endif %}
+
+    {% macro ocultos_comentario(f) %}
+      <input type="hidden" name="sistema" value="{{ f.sistema }}">
+      <input type="hidden" name="respuesta_id" value="{{ f.id }}">
+      <input type="hidden" name="nombre" value="{{ f.nombre }}">
+      <input type="hidden" name="telefono" value="{{ f.telefono }}">
+      <input type="hidden" name="puntaje" value="{{ f.puntaje if f.puntaje is not none else '' }}">
+      <input type="hidden" name="comentario" value="{{ f.comentario }}">
+      <input type="hidden" name="respondido_ms" value="{{ f.creado_ms or '' }}">
+      <input type="hidden" name="volver" value="{{ volver }}">
+      {% if filtros.prueba %}<input type="hidden" name="prueba" value="1">{% endif %}
+    {% endmacro %}
+
     {% if filas %}
-      <div class="table-wrap">
+      <div class="table-wrap top-space">
         <table class="nps-det-tabla">
-          <thead><tr><th scope="col">Sistema</th><th scope="col" class="nps-num">Puntaje</th><th scope="col">Comentario</th><th scope="col">Usuario</th><th scope="col">Fecha</th></tr></thead>
+          <thead><tr><th scope="col">Sistema</th><th scope="col" class="nps-num">Puntaje</th><th scope="col">Comentario</th><th scope="col">Usuario</th><th scope="col">Fecha</th><th scope="col">{{ "Revisión" if es_sug else "Sugerencia" }}</th></tr></thead>
           <tbody>
             {% for f in filas %}
+              {% set rev = f.revision %}
               <tr>
                 <td>{{ f.sistema_nombre }}</td>
                 <td class="nps-num"><span class="nps-tipo nps-tipo--{{ f.categoria or 'sin' }}" title="{{ categorias.get(f.categoria, 'Sin puntaje') }}">{{ f.puntaje|int if f.puntaje is not none else "—" }}/10</span></td>
                 <td class="nps-comentario nps-comentario--ancho">{{ f.comentario }}</td>
                 <td class="nps-usuario"><strong>{{ f.nombre or "Sin nombre" }}</strong><span class="small">{{ f.telefono }}</span></td>
                 <td class="nps-fecha">{{ f.fecha }}</td>
+                <td>
+                  {% if es_sug %}
+                    <form method="post" action="{{ url_for('nps_sistemas.guardar_sugerencia') }}" class="nps-seguimiento">
+                      {{ ocultos_comentario(f) }}
+                      <label class="nps-seguimiento__campo">
+                        <span class="small">Estado</span>
+                        <select name="estado">
+                          {% for valor, texto in sug_estados.items() %}<option value="{{ valor }}"{% if valor == f.sug_estado %} selected{% endif %}>{{ texto }}</option>{% endfor %}
+                        </select>
+                      </label>
+                      <fieldset class="nps-seguimiento__campo nps-escalar">
+                        <legend class="small">Escalar a</legend>
+                        {% for clave, texto in destinos.items() %}
+                          <label class="ac-agente"><input type="checkbox" name="escalar_{{ clave }}" value="1"{% if rev.get('escalar_' ~ clave) %} checked{% endif %}><span>{{ texto }}</span></label>
+                        {% endfor %}
+                      </fieldset>
+                      <label class="nps-seguimiento__campo nps-seguimiento__nota">
+                        <span class="small">Resumen (lo que leerán Gerencia y Dev)</span>
+                        <input type="text" name="resumen" maxlength="300" value="{{ rev.get('resumen', '') }}" placeholder="Ej.: Piden retiros más rápidos">
+                      </label>
+                      <label class="nps-seguimiento__campo nps-seguimiento__nota">
+                        <span class="small">Nota</span>
+                        <textarea name="nota" rows="2" maxlength="500">{{ rev.get('nota', '') }}</textarea>
+                      </label>
+                      <label class="nps-seguimiento__campo">
+                        <span class="small">Revisado por</span>
+                        <input type="text" name="revisado_por" maxlength="80" value="{{ rev.get('revisado_por') or revisado_por_defecto }}">
+                      </label>
+                      <button type="submit" class="btn-mini">Guardar</button>
+                    </form>
+                  {% elif f.sugerencia %}
+                    <a class="chip nps-chip-sug" href="{{ url_comentarios(tipo='sugerencia', pagina=None) }}">Sugerencia</a>
+                  {% elif f.id %}
+                    <form method="post" action="{{ url_for('nps_sistemas.guardar_sugerencia') }}">
+                      {{ ocultos_comentario(f) }}
+                      <button type="submit" name="accion" value="marcar" class="btn-mini">Es sugerencia</button>
+                    </form>
+                  {% endif %}
+                </td>
               </tr>
             {% endfor %}
           </tbody>
@@ -96,7 +175,7 @@
         </nav>
       {% endif %}
     {% else %}
-      <p class="small">No hay comentarios con estos filtros.</p>
+      <p class="small top-space">{% if es_sug %}No hay sugerencias {{ sug_filtros[filtros.sug_estado]|lower }} con estos filtros.{% else %}No hay comentarios con estos filtros.{% endif %}</p>
     {% endif %}
   </section>
 </div>

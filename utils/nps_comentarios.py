@@ -50,6 +50,7 @@ def con_comentario(por_sistema, nombres):
             if not texto:
                 continue
             filas.append({
+                "id": r.get("id") or "",
                 "sistema": clave,
                 "sistema_nombre": nombres.get(clave, clave),
                 "puntaje": r.get("puntaje"),

@@ -6628,3 +6628,34 @@ a.nps-resumen-sistemas__item:hover,
   gap: 8px;
   font-weight: 600;
 }
+
+/* Sugerencias de NPS */
+.nps-acciones-titulo {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.nps-subfiltro {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+
+.nps-escalar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1, 4px) var(--space-3);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.nps-pestanas__item--sugerencia.activo .nps-pestanas__cuenta {
+  color: var(--warning-text);
+}
+
+.nps-chip-sug {
+  text-decoration: none;
+}

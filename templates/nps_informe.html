@@ -146,6 +146,30 @@
   <p class="nota">Se analizaron {{ datos.comentarios_enviados or 0 }} comentarios del periodo, sin nombres ni teléfonos.</p>
 </section>
 
+{% if analisis.sugerencias is defined %}
+<section class="seccion nps-bloque">
+  <h2>Sugerencias de los usuarios</h2>
+  {% if analisis.sugerencias %}
+    <p class="nota">Lo que los usuarios proponen o piden en sus comentarios, agrupado por la IA.</p>
+    <table class="tabla">
+      <thead><tr><th>Qué piden</th><th class="nps-num">Menciones</th><th>Sistemas</th><th>Ejemplo</th></tr></thead>
+      <tbody>
+        {% for t in analisis.sugerencias %}
+          <tr>
+            <td><strong>{{ t.tema }}</strong></td>
+            <td class="nps-num">{{ t.menciones or "—" }}</td>
+            <td>{% for c in t.sistemas %}{{ nombres.get(c, c) }}{% if not loop.last %}, {% endif %}{% else %}—{% endfor %}</td>
+            <td>{% if t.ejemplo %}«{{ t.ejemplo }}»{% endif %}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% else %}
+    <p class="nota">La IA no encontró sugerencias de los usuarios en el periodo.</p>
+  {% endif %}
+</section>
+{% endif %}
+
 <section class="seccion nps-bloque">
   <h2>Recomendaciones</h2>
   {% if analisis.recomendaciones %}
