@@ -229,6 +229,33 @@ def chats_por_agente(chats, maximo=MAX_PORCIONES):
     return {"total": total, "porciones": porciones}
 
 
+# Tono del estado del chat → (clave, etiqueta) para el resultado por agente; el color es el del tono.
+RESULTADOS_TONO = (("bueno", "Positivos"), ("medio", "Intermedios"), ("malo", "Negativos"), ("neutro", "Sin nota final"))
+
+
+def resultados_por_agente(chats, pautas=None, maximo=MAX_AGENTES):
+    """Chats de cada agente por resultado (positivos, intermedios, negativos, sin nota final).
+
+    La barra de cada agente mide sus chats frente al agente con más chats; los segmentos son su reparto."""
+    grupos = {}
+    for chat in _auditados(chats):
+        estado = estado_efectivo(chat)
+        tono = _pauta(chat, pautas).tono(estado) if estado else "neutro"
+        grupo = grupos.setdefault(chat.get("agente_id"), {
+            "nombre": chat.get("agente_nombre") or "Sin nombre", "total": 0, **{t: 0 for t, _ in RESULTADOS_TONO}})
+        grupo[tono] += 1
+        grupo["total"] += 1
+    filas = sorted(grupos.values(), key=lambda f: (-f["total"], _normalizar_nombre(f["nombre"])))[:maximo]
+    tope = max((f["total"] for f in filas), default=0) or 1
+    for fila in filas:
+        fila["segmentos"] = [
+            {"clave": CLASES_TONO[tono], "etiqueta": etiqueta, "valor": fila[tono],
+             "pct": round(fila[tono] * 100 / fila["total"], 1), "ancho": round(fila[tono] * 100 / tope, 2)}
+            for tono, etiqueta in RESULTADOS_TONO if fila[tono]
+        ]
+    return filas
+
+
 def criterios_de_chats(chats, pautas=None):
     """Criterios (nombre de la pauta) con que se auditaron los chats: [{"nombre", "chats", "pauta"}]."""
     por_nombre = {}
@@ -265,6 +292,7 @@ def construir_dashboard(chats, periodos, tz_name, pautas=None, pauta_activa=PAUT
         ),
         "agentes": qa_por_agente(chats, corte=pauta_elegida.corte),
         "reparto_agentes": chats_por_agente(chats),
+        "resultados_agentes": resultados_por_agente(chats, pautas),
         "csat": csat,
         "grafico_csat": grafico_lineas(
             [p["etiqueta"] for p in csat],

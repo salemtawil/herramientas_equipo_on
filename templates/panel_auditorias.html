@@ -149,6 +149,38 @@
           </div>
         </article>
 
+        <article class="pa-grafico pa-grafico--ancho">
+          <h3>Resultados por agente</h3>
+          <p class="small">Chats de cada agente según su resultado{% if dashboard.pauta_criterio.es_manual %}: positivos son las bandas altas del manual ({% for b in dashboard.pauta_criterio.rubrica.bandas if dashboard.pauta_criterio.tono(b.clave) == "bueno" %}{{ b.etiqueta }}{% if not loop.last %}, {% endif %}{% endfor %}), negativos las bajas y los incumplimientos graves{% else %}: positivos son los aprobados con QA-1.1{% endif %}. Sin nota final son los provisionales y pendientes. El largo de la barra es la cantidad de chats.</p>
+          <ul class="pa-leyenda">
+            {% for clave, etiqueta in [("aprobado", "Positivos"), ("necesita_mejorar", "Intermedios"), ("no_aprobado", "Negativos"), ("pendiente", "Sin nota final")] %}
+              <li><span class="pa-leyenda__marca pa-estado--{{ clave }}" aria-hidden="true"></span>{{ etiqueta }}</li>
+            {% endfor %}
+          </ul>
+          <div class="pa-barras">
+            {% for a in dashboard.resultados_agentes %}
+              <div class="pa-barra pa-barra--apilada">
+                <span class="pa-barra__nombre">{{ a.nombre }}</span>
+                <span class="pa-barra__pista pa-barra__pista--libre">
+                  {% for s in a.segmentos %}
+                    <span class="pa-apilada__seg pa-estado--{{ s.clave }}" style="width: {{ s.ancho }}%" tabindex="0" data-tip="{{ a.nombre }} · {{ s.etiqueta }}: {{ s.valor }} ({{ s.pct }}%)"></span>
+                  {% endfor %}
+                </span>
+                <strong class="pa-barra__valor">{{ a.total }}</strong>
+              </div>
+            {% endfor %}
+          </div>
+          <details class="pa-datos">
+            <summary class="small">Ver datos</summary>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Agente</th><th>Positivos</th><th>Intermedios</th><th>Negativos</th><th>Sin nota final</th><th>Total</th></tr></thead>
+                <tbody>{% for a in dashboard.resultados_agentes %}<tr><td>{{ a.nombre }}</td><td>{{ a.bueno }}</td><td>{{ a.medio }}</td><td>{{ a.malo }}</td><td>{{ a.neutro }}</td><td>{{ a.total }}</td></tr>{% endfor %}</tbody>
+              </table>
+            </div>
+          </details>
+        </article>
+
         <article class="pa-grafico">
           <h3>Nota promedio por agente</h3>
           <p class="small">Los {{ dashboard.agentes|length }} con más puntaje.{% if dashboard.corte is not none %} La línea marca {{ dashboard.corte|round|int }}, el inicio del nivel alto de este criterio.{% endif %}</p>

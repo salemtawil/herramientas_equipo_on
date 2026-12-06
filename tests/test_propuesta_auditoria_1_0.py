@@ -241,3 +241,19 @@ def test_torta_de_un_solo_agente_es_un_circulo():
 
     torta = chats_por_agente([_chat("a", "Ana", 90, "solida"), _chat("a", "Ana", 40, "provisional")])
     assert torta["porciones"] == [{"nombre": "Ana", "chats": 2, "pct": 100.0, "clase": "cat-1", "trazo": None}]
+
+
+def test_resultados_por_agente_separa_positivos_y_negativos():
+    from utils.panel_auditorias_graficos import resultados_por_agente
+
+    manual = _pauta()
+    bandas = [b["clave"] for b in manual.rubrica["bandas"]]
+    chats = [_chat("m", "Ana", 95, bandas[0]), _chat("m", "Ana", 95, bandas[0]), _chat("m", "Ana", 40, bandas[-1]),
+             _chat("m", "Ana", 50, "provisional"), _chat("m", "Beto", 30, "incumplimiento_grave")]
+    filas = resultados_por_agente(chats, {"m": manual})
+    ana, beto = filas
+    assert (ana["nombre"], ana["total"], ana["bueno"], ana["malo"], ana["neutro"]) == ("Ana", 4, 2, 1, 1)
+    assert [s["clave"] for s in ana["segmentos"]] == ["aprobado", "no_aprobado", "pendiente"]
+    assert ana["segmentos"][0] == {"clave": "aprobado", "etiqueta": "Positivos", "valor": 2, "pct": 50.0,
+                                   "ancho": 50.0}
+    assert beto["malo"] == 1 and beto["segmentos"][0]["ancho"] == 25.0  # barra relativa al agente con más chats
