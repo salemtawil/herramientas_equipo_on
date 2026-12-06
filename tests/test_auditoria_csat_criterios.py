@@ -72,3 +72,61 @@ def test_bandas_de_rubrica_sin_solaparse():
     texto = criterios.construir_instrucciones()
     assert "menos de 60%" in texto and "entre 60% y 69%" in texto and "70% o más" in texto
     assert "menos de 70%" not in texto
+
+
+# --- Incidencias del sistema ---------------------------------------------------------------------------------------
+
+INCIDENCIAS = [
+    {"id": "a", "fecha_inicio": "2026-12-03", "fecha_fin": "2026-12-03", "hora_inicio": "10:00", "hora_fin": "14:00",
+     "sistema": "He llegado", "descripcion": "No se podía marcar la llegada."},
+    {"id": "b", "fecha_inicio": "2026-12-05", "fecha_fin": "2026-12-05", "hora_inicio": None, "hora_fin": None,
+     "sistema": "Captcha", "descripcion": "x"},
+]
+
+
+def test_caso_csat_trae_incidencias_de_su_dia():
+    caso = csat.construir_caso_auditoria_ia({"row_id": "1", "fecha_iso": "2026-12-03T11:00:00"}, INCIDENCIAS)
+    assert [i["sistema"] for i in caso["incidencias_sistema"]] == ["He llegado"]
+    otro = csat.construir_caso_auditoria_ia({"row_id": "2", "fecha_iso": "2026-12-04T11:00:00"}, INCIDENCIAS)
+    assert "incidencias_sistema" not in otro
+    payload = csat.construir_payload_lote_auditoria_ia([{"row_id": "1", "fecha_iso": "2026-12-03T11:00:00"}],
+                                                       incidencias=INCIDENCIAS)
+    assert '"He llegado"' in payload
+
+
+def test_instrucciones_csat_explican_incidencias():
+    texto = criterios.construir_instrucciones()
+    assert "incidencias_sistema" in texto and "no autoriza al agente a confirmar la falla" in texto
+
+
+def test_proveedor_sigue_si_falla_leer_incidencias(monkeypatch):
+    from utils.auditoria_chats_store import AuditoriaChatsConfigError
+
+    def sin_store():
+        raise AuditoriaChatsConfigError("sin Supabase")
+
+    enviados = []
+
+    def completar(mensajes, config, timeout=60):
+        enviados.append(mensajes)
+        return {"resultados": []}
+
+    monkeypatch.setattr(csat, "obtener_store_manual", sin_store)
+    monkeypatch.setattr(csat, "completar_json", completar)
+    csat.auditar_lote_con_proveedor([{"row_id": "0", "fecha_iso": "2026-12-03T11:00:00"}],
+                                    {"model": "m", "api_key": "k"})
+    assert enviados and "incidencias_sistema" not in enviados[0][1]["content"].split("Casos:", 1)[1]
+
+
+def test_proveedor_envia_las_incidencias_del_dia(monkeypatch):
+    from utils.auditoria_chats_store import MemoriaAuditoriaStore
+    import datetime
+
+    store = MemoriaAuditoriaStore()
+    hoy = datetime.date.today().isoformat()
+    store.crear_incidencia(dict(INCIDENCIAS[0], fecha_inicio=hoy, fecha_fin=hoy))
+    enviados = []
+    monkeypatch.setattr(csat, "obtener_store_manual", lambda: store)
+    monkeypatch.setattr(csat, "completar_json", lambda m, c, timeout=60: enviados.append(m) or {"resultados": []})
+    csat.auditar_lote_con_proveedor([{"row_id": "0", "fecha_iso": f"{hoy}T11:00:00"}], {"model": "m", "api_key": "k"})
+    assert '"He llegado"' in enviados[0][1]["content"].split("Casos:", 1)[1]

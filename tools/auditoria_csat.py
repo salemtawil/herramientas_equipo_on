@@ -36,6 +36,7 @@ from utils.estado_temporal import limpiar_estados_temporales_expirados
 from utils.auditoria_csat_criterios import DEFINICIONES_MOTIVOS
 from utils.auditoria_chats_manual import expandir_codigos, version_activa
 from utils.auditoria_chats_store import obtener_store as obtener_store_manual
+from utils import auditoria_incidencias as incidencias_sistema
 from utils.auditoria_criterios_equipo import TOPE_MANUAL_CSAT, secciones_csat
 from utils.auditoria_csat_criterios import SeccionesManual
 from utils.auditoria_pauta import criterio_vigente, rubrica_de_version, secciones_para_csat
@@ -509,7 +510,7 @@ def limitar_texto(valor, max_chars):
     return texto[:max_chars] + "\n[Texto truncado por límite operativo]"
 
 
-def construir_caso_auditoria_ia(fila):
+def construir_caso_auditoria_ia(fila, incidencias=None):
     transcript = limitar_texto(
         fila.get("transcripcion_conversacion"),
         CSAT_IA_MAX_TRANSCRIPT_CHARS,
@@ -531,6 +532,11 @@ def construir_caso_auditoria_ia(fila):
     }
     if fila.get("metricas_tiempo"):
         caso["metricas_tiempo"] = fila["metricas_tiempo"]
+    del_dia = incidencias_sistema.para_fecha(
+        incidencias or [], incidencias_sistema.dia_local(fila.get("fecha_iso"), _obtener_timezone(_timezone()))
+    )
+    if del_dia:
+        caso["incidencias_sistema"] = del_dia
     return caso
 
 
@@ -566,11 +572,20 @@ def secciones_manual_para_lote(estado, filas):
         return [], ""
 
 
-def construir_payload_lote_auditoria_ia(filas, secciones=None):
+def _incidencias_sistema():
+    """Incidencias del sistema registradas en el Panel. Si no se pueden leer, la auditoría sigue sin ellas."""
+    try:
+        return incidencias_sistema.leer(obtener_store_manual())
+    except Exception as exc:
+        logger.warning("Auditoría CSAT sin incidencias del sistema: %s", exc)
+        return []
+
+
+def construir_payload_lote_auditoria_ia(filas, secciones=None, incidencias=None):
     contenido = {
         "motivos_permitidos": MOTIVOS_INCONFORMIDAD,
         "definiciones_motivos": DEFINICIONES_MOTIVOS,
-        "casos": [construir_caso_auditoria_ia(fila) for fila in filas],
+        "casos": [construir_caso_auditoria_ia(fila, incidencias) for fila in filas],
     }
     return construir_instrucciones_auditoria_ia(secciones) + "\n\nCasos:\n" + json.dumps(contenido, ensure_ascii=False, indent=2)
 
@@ -642,7 +657,7 @@ def esquema_lote_auditoria_ia():
     }
 
 
-def mensajes_auditoria_ia(filas, secciones=None):
+def mensajes_auditoria_ia(filas, secciones=None, incidencias=None):
     esquema = json.dumps(esquema_lote_auditoria_ia(), ensure_ascii=False)
     return [
         {
@@ -652,7 +667,7 @@ def mensajes_auditoria_ia(filas, secciones=None):
                 f"que cumpla este esquema: {esquema}"
             ),
         },
-        {"role": "user", "content": construir_payload_lote_auditoria_ia(filas, secciones)},
+        {"role": "user", "content": construir_payload_lote_auditoria_ia(filas, secciones, incidencias)},
     ]
 
 
@@ -672,7 +687,7 @@ def motivo_fallo_ia(exc):
 
 def auditar_lote_con_proveedor(filas, config, secciones=None):
     """Audita el lote con la IA compartida; si el modelo principal está saturado o sin cupo, usa el de respaldo."""
-    mensajes = mensajes_auditoria_ia(filas, secciones)
+    mensajes = mensajes_auditoria_ia(filas, secciones, _incidencias_sistema())
     modelos = [config["model"]]
     if config.get("model_respaldo") and config["model_respaldo"] != config["model"]:
         modelos.append(config["model_respaldo"])
