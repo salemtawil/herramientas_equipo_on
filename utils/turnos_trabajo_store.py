@@ -14,12 +14,26 @@ SUPABASE_TABLE = "work_shift_state"
 SUPABASE_STATE_ID = "main"
 SIN_TURNO_ID = "sin-turno"
 SIN_TURNO_LABEL = "Sin turno"
+HISTORIAL_MAX = 200
 _STORAGE_WARNING = ""
 logger = logging.getLogger(__name__)
 
 
 class TurnosTrabajoStorageError(Exception):
     pass
+
+
+class ConfigTurnos(dict):
+    """``{nombre_turno: [nombres]}`` con los nombres de agentes conocidos sin turno.
+
+    ``sin_turno`` guarda (normalizados) los agentes activos que están en Sin turno
+    o en un turno oculto: así ``obtener_turno`` no les adjudica el turno de otra
+    persona con el mismo primer nombre.
+    """
+
+    def __init__(self, *args, sin_turno=frozenset(), **kwargs):
+        super().__init__(*args, **kwargs)
+        self.sin_turno = frozenset(sin_turno)
 
 
 def obtener_store_path():
@@ -164,6 +178,9 @@ def limpiar_campo(valor):
 
 
 def nombre_completo(agent):
+    nombre_chatwoot = str(agent.get("name") or "").strip()
+    if nombre_chatwoot:
+        return nombre_chatwoot
     nombre = str(agent.get("first_name") or "").strip()
     apellido = str(agent.get("last_name") or "").strip()
     return f"{nombre} {apellido}".strip() or str(agent.get("user_id") or "").strip()
@@ -270,6 +287,7 @@ def cargar_estado_archivo():
 
 
 def guardar_estado(estado):
+    estado["history"] = list(estado.get("history") or [])[:HISTORIAL_MAX]
     if usar_supabase():
         try:
             guardar_estado_supabase(estado)
@@ -373,6 +391,7 @@ def obtener_turnos_configurados(excluir_sin_turno=True):
     agents = estado.get("agents", {})
     assignments = estado.get("assignments", {})
     config = {}
+    sin_turno = set()
 
     for turno in turnos:
         shift_id = turno.get("id")
@@ -394,17 +413,20 @@ def obtener_turnos_configurados(excluir_sin_turno=True):
 
         shift_id = assignments.get(agent_id, SIN_TURNO_ID)
         turno_nombre = nombres_turnos.get(shift_id)
+        nombre = nombre_completo(agent)
         if not turno_nombre:
+            if nombre:
+                sin_turno.add(normalizar_texto(nombre))
             continue
 
-        nombre = nombre_completo(agent)
         if nombre:
             config[turno_nombre].append(nombre)
 
     for turno, nombres in config.items():
         config[turno] = sorted(set(nombres), key=normalizar_texto)
 
-    return config
+    asignados = {normalizar_texto(n) for nombres in config.values() for n in nombres}
+    return ConfigTurnos(config, sin_turno=sin_turno - asignados)
 
 
 def mover_agente(agent_id, shift_id):

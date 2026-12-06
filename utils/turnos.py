@@ -1,5 +1,5 @@
 from utils.transformaciones import limpiar_texto
-from utils.turnos_trabajo_store import obtener_turnos_configurados
+from utils.turnos_trabajo_store import normalizar_texto, obtener_turnos_configurados
 
 
 def cargar_turnos_fijos():
@@ -37,6 +37,10 @@ def obtener_turno(nombre_completo, turnos_config=None):
             agente_normalizado = normalizar_nombre(agente)
             if agente_normalizado and nombre_normalizado.startswith(agente_normalizado + " "):
                 return turno
+
+    # Un agente conocido sin turno no hereda el turno de otro con su primer nombre.
+    if normalizar_texto(nombre_completo) in getattr(turnos_config, "sin_turno", frozenset()):
+        return "Sin asignar"
 
     for turno, lista_agentes in turnos_config.items():
         for agente in lista_agentes:
