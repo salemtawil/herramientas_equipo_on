@@ -6153,6 +6153,15 @@ th {
   gap: var(--space-3);
 }
 
+.pa-incidencia-form__descripcion {
+  flex: 1 1 260px;
+}
+
+.pa-incidencia-form__descripcion textarea {
+  width: 100%;
+  resize: vertical;
+}
+
 .pa-subir__campo {
   display: grid;
   gap: 2px;

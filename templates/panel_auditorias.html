@@ -334,6 +334,67 @@
     <p class="small top-space">Los lotes ya creados siguen con la rúbrica con que se crearon. Un manual queda bloqueado para borrar mientras lo usa un lote en curso (por ejemplo, uno con errores que todavía se puede reintentar).</p>
   </section>
 
+  <section class="card" aria-labelledby="pa-incidencias-titulo">
+    <div class="page-section-title">
+      <div>
+        <h2 id="pa-incidencias-titulo">Incidencias del sistema</h2>
+        <p class="small">Registra las fallas del sistema de cada día (por ejemplo, «se cayó el He llegado»). La IA de chats y la de CSAT las reciben para las conversaciones de esas fechas: si el problema del cliente vino de la falla, no se lo cargan al agente. Las incidencias no autorizan al agente a confirmar la falla al cliente. Valen para lo que se audite después de registrarlas.</p>
+      </div>
+    </div>
+
+    <form method="post" action="{{ url_for('panel_auditorias.crear_incidencia') }}" class="pa-subir pa-incidencia-form">
+      <div class="pa-subir__campo">
+        <label class="small" for="pa-inc-fecha-inicio">Fecha</label>
+        <input type="date" id="pa-inc-fecha-inicio" name="fecha_inicio" required>
+      </div>
+      <div class="pa-subir__campo">
+        <label class="small" for="pa-inc-hora-inicio">Desde (opcional)</label>
+        <input type="time" id="pa-inc-hora-inicio" name="hora_inicio">
+      </div>
+      <div class="pa-subir__campo">
+        <label class="small" for="pa-inc-fecha-fin">Hasta el día (opcional)</label>
+        <input type="date" id="pa-inc-fecha-fin" name="fecha_fin">
+      </div>
+      <div class="pa-subir__campo">
+        <label class="small" for="pa-inc-hora-fin">Hasta la hora (opcional)</label>
+        <input type="time" id="pa-inc-hora-fin" name="hora_fin">
+      </div>
+      <div class="pa-subir__campo">
+        <label class="small" for="pa-inc-sistema">Sistema afectado</label>
+        <input type="text" id="pa-inc-sistema" name="sistema" maxlength="{{ max_sistema }}" placeholder="Ej. He llegado" required>
+      </div>
+      <div class="pa-subir__campo pa-incidencia-form__descripcion">
+        <label class="small" for="pa-inc-descripcion">Qué falló y qué veía el cliente</label>
+        <textarea id="pa-inc-descripcion" name="descripcion" rows="2" maxlength="{{ max_descripcion }}" required></textarea>
+      </div>
+      <button type="submit"{% if error_store %} disabled{% endif %}>Registrar incidencia</button>
+    </form>
+
+    {% if incidencias %}
+      <div class="table-wrap top-space">
+        <table>
+          <thead><tr><th>Fecha</th><th>Sistema</th><th>Descripción</th><th>Acciones</th></tr></thead>
+          <tbody>
+            {% for i in incidencias %}
+              <tr>
+                <td>{{ etiqueta_incidencia(i).split(" (", 1)[1][:-1] }}</td>
+                <td>{{ i.sistema }}</td>
+                <td>{{ i.descripcion }}</td>
+                <td>
+                  <form method="post" action="{{ url_for('panel_auditorias.borrar_incidencia', incidencia_id=i.id) }}">
+                    <button type="submit" class="btn secondary" aria-label="Borrar la incidencia {{ etiqueta_incidencia(i) }}">Borrar</button>
+                  </form>
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% elif not error_store %}
+      <p class="small top-space">No hay incidencias registradas en los últimos {{ dias_incidencias }} días.</p>
+    {% endif %}
+  </section>
+
   {% if rubrica_activa %}
   {% set r = rubrica_activa %}
   <section class="card" aria-labelledby="pa-reglas-titulo">

@@ -322,3 +322,39 @@ def pautas_secciones():
     from utils.auditoria_chats_manual import secciones_desde_archivo
 
     return secciones_desde_archivo("m.md", MANUAL_MD.encode("utf-8"))
+
+
+# --- Incidencias del sistema ---------------------------------------------------------------------------------------
+
+INCIDENCIA = {"fecha_inicio": "2099-12-03", "hora_inicio": "10:00", "fecha_fin": "", "hora_fin": "14:00",
+              "sistema": "He llegado", "descripcion": "No se podía marcar la llegada."}
+
+
+def test_panel_lista_incidencias(store):
+    html = app.test_client().get("/auditorias/").get_data(as_text=True)
+    assert "Incidencias del sistema" in html and "No hay incidencias registradas en los últimos 60 días." in html
+    store.crear_incidencia({**INCIDENCIA, "fecha_fin": "2099-12-03"})
+    html = app.test_client().get("/auditorias/").get_data(as_text=True)
+    assert "He llegado (03/12, 10:00–14:00)" in html and "No se podía marcar la llegada." in html
+    assert "no autorizan al agente a confirmar la falla" in html
+
+
+def test_crear_incidencia_desde_panel(store):
+    r = app.test_client().post("/auditorias/incidencias", data=INCIDENCIA, follow_redirects=True)
+    assert "Incidencia registrada." in r.get_data(as_text=True)
+    [fila] = store.listar_incidencias("2000-01-01")
+    assert fila["fecha_fin"] == "2099-12-03" and fila["sistema"] == "He llegado"
+
+
+def test_crear_incidencia_invalida_no_guarda(store):
+    r = app.test_client().post("/auditorias/incidencias", data={**INCIDENCIA, "fecha_fin": "2099-12-01"},
+                               follow_redirects=True)
+    assert "La fecha de fin no puede ser anterior al inicio." in r.get_data(as_text=True)
+    assert store.listar_incidencias("2000-01-01") == []
+
+
+def test_borrar_incidencia(store):
+    fila = store.crear_incidencia({**INCIDENCIA, "fecha_fin": "2099-12-03"})
+    r = app.test_client().post(f"/auditorias/incidencias/{fila['id']}/borrar", follow_redirects=True)
+    assert "Incidencia borrada." in r.get_data(as_text=True)
+    assert store.listar_incidencias("2000-01-01") == []

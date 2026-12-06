@@ -11,6 +11,7 @@ from datetime import datetime, timedelta, timezone
 from flask import Blueprint, flash, redirect, render_template, request, url_for
 
 from utils import auditoria_criterios_equipo as equipo
+from utils import auditoria_incidencias as incidencias_sistema
 from utils.auditoria_chats_manual import FORMATOS_MANUAL, codigos_faltantes, secciones_desde_archivo, version_manual
 from utils.auditoria_chats_store import AuditoriaChatsConfigError, AuditoriaChatsError, obtener_store
 from utils.auditoria_csat_store import obtener_store_csat
@@ -131,6 +132,7 @@ def index():
     store, error_store = _store_o_error()
     avisos = []
     versiones, activa, respaldo, lote, chats, pautas_lotes = [], None, None, None, [], {}
+    incidencias = []
     if store:
         try:
             versiones, activa, respaldo = _datos_manual(store)
@@ -148,6 +150,15 @@ def index():
         except AuditoriaChatsError as exc:
             avisos.append(mensaje_error_publico(exc, "No se pudieron leer los chats auditados"))
         pautas_lotes = _pautas_por_lote(store)
+        try:
+            incidencias = store.listar_incidencias(
+                (datetime.now(timezone.utc).date() - timedelta(days=incidencias_sistema.DIAS_LISTA)).isoformat()
+            )
+        except AuditoriaChatsError as exc:
+            avisos.append(
+                mensaje_error_publico(exc, "No se pudieron leer las incidencias del sistema")
+                + " Ejecuta supabase_audit_incidents.sql en Supabase."
+            )
     periodos, error_csat = _periodos_csat()
     if error_csat:
         avisos.append(error_csat)
@@ -176,6 +187,11 @@ def index():
         reglas=equipo.REGLAS,
         referenciados=equipo.codigos_referenciados(),
         max_mb=MAX_PDF_BYTES // (1024 * 1024),
+        incidencias=incidencias,
+        etiqueta_incidencia=incidencias_sistema.etiqueta,
+        dias_incidencias=incidencias_sistema.DIAS_LISTA,
+        max_sistema=incidencias_sistema.MAX_SISTEMA,
+        max_descripcion=incidencias_sistema.MAX_DESCRIPCION,
     )
 
 
@@ -275,3 +291,31 @@ def borrar_manual(version):
     except AuditoriaChatsError as exc:
         return _volver(mensaje_error_publico(exc, "No se pudo borrar el manual"))
     return _volver(f"Manual {version} borrado.", "success")
+
+
+@panel_auditorias_bp.route("/auditorias/incidencias", methods=["POST"])
+def crear_incidencia():
+    store, error_store = _store_o_error()
+    if not store:
+        return _volver(error_store)
+    try:
+        datos = incidencias_sistema.validar(request.form)
+    except ValueError as exc:
+        return _volver(str(exc))
+    try:
+        store.crear_incidencia(datos)
+    except AuditoriaChatsError as exc:
+        return _volver(mensaje_error_publico(exc, "No se pudo guardar la incidencia"))
+    return _volver("Incidencia registrada. La IA la tendrá en cuenta en lo que se audite desde ahora.", "success")
+
+
+@panel_auditorias_bp.route("/auditorias/incidencias/<incidencia_id>/borrar", methods=["POST"])
+def borrar_incidencia(incidencia_id):
+    store, error_store = _store_o_error()
+    if not store:
+        return _volver(error_store)
+    try:
+        store.borrar_incidencia(incidencia_id)
+    except AuditoriaChatsError as exc:
+        return _volver(mensaje_error_publico(exc, "No se pudo borrar la incidencia"))
+    return _volver("Incidencia borrada.", "success")
