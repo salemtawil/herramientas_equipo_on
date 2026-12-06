@@ -34,6 +34,7 @@ from utils.auditoria_chats_transcripcion import _etiquetas_adjuntos, _mensajes_v
 from utils.chatwoot_reportes import ChatwootClient, _obtener_timezone, _timezone
 from utils.errores import mensaje_error_publico
 from utils.ia_chat import obtener_config_ia
+from utils.panel_auditorias_graficos import chats_por_agente, resultados_por_agente
 from utils.turnos_trabajo_store import obtener_turnos_configurados
 
 auditoria_chats_bp = Blueprint("auditoria_chats", __name__)
@@ -520,6 +521,8 @@ def informe(lote_id):
         llamadas=sorted(llamadas, key=lambda l: (nombres.get(int(l["agente_id"]), ""), l.get("fecha") or "")),
         nombres=nombres,
         url_chatwoot=_url_ticket(),
+        reparto_agentes=chats_por_agente(auditados),
+        resultados_agentes=resultados_por_agente(auditados, {lote["id"]: pauta}),
         **contexto,
     )
 

@@ -309,6 +309,126 @@ li {
   font-size: 8pt;
 }
 
+/* Gráficos del resumen: torta de chats por agente y resultados por agente */
+.graficos {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 14px;
+  margin-top: 14px;
+  break-inside: avoid;
+}
+
+.grafico {
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--linea);
+  border-radius: 8px;
+}
+
+.grafico h3 {
+  margin: 0 0 8px;
+}
+
+.torta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.torta__svg {
+  flex: 0 0 auto;
+  width: 130px;
+  height: 130px;
+}
+
+.torta__porcion {
+  stroke: #ffffff;
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+
+.leyenda {
+  display: grid;
+  flex: 1 1 150px;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 8.5pt;
+}
+
+.leyenda li {
+  display: grid;
+  grid-template-columns: 10px minmax(0, 1fr) auto 44px;
+  align-items: center;
+  gap: 6px;
+}
+
+.leyenda li .nota {
+  text-align: right;
+}
+
+.leyenda--fila {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-bottom: 8px;
+}
+
+.leyenda--fila li {
+  display: flex;
+}
+
+.leyenda__marca {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+}
+
+.cat--cat-1 { fill: #257de0; background: #257de0; }
+.cat--cat-2 { fill: #f47230; background: #f47230; }
+.cat--cat-3 { fill: #00b894; background: #00b894; }
+.cat--cat-4 { fill: #f2a600; background: #f2a600; }
+.cat--cat-5 { fill: #ee7fac; background: #ee7fac; }
+.cat--otros { fill: #898781; background: #898781; }
+
+.res--aprobado { fill: #0ca30c; background: #0ca30c; }
+.res--necesita_mejorar { fill: #fab219; background: #fab219; }
+.res--no_aprobado { fill: #d03b3b; background: #d03b3b; }
+.res--pendiente { fill: #898781; background: #898781; }
+
+.barra {
+  display: grid;
+  grid-template-columns: minmax(80px, 30%) minmax(0, 1fr) 28px;
+  align-items: center;
+  gap: 2px 8px;
+  margin-bottom: 6px;
+  font-size: 8.5pt;
+  break-inside: avoid;
+}
+
+.barra__nombre {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.barra__pista {
+  display: block;
+  width: 100%;
+  height: 10px;
+}
+
+.barra__valor {
+  text-align: right;
+}
+
+.barra__detalle {
+  grid-column: 2 / -1;
+  font-size: 7.5pt;
+}
+
 @media print {
   .informe-barra {
     display: none;

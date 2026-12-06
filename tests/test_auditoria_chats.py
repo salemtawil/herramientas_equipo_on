@@ -684,6 +684,8 @@ def test_informe_pdf_del_lote_qa(entorno_qa, cliente):
     assert "llamadas con conversación" in html and "82,5" in html
     for texto in ("Ana Pérez", "Atención por mensajes", "Atención por llamadas", "Atiende con calma", "Anexo"):
         assert texto in html
+    assert "Chats auditados por agente" in html and "Resultados por agente" in html
+    assert 'class="torta__porcion cat--cat-1"' in html and 'class="res--' in html
     assert "5559876543" not in html
     assert not re.search(r"<script(?![^>]*\bsrc=)[^>]*>", html)
     assert ' style="' not in html and " onclick=" not in html

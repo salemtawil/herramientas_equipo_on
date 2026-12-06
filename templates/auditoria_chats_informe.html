@@ -56,6 +56,45 @@
     </tbody>
   </table>
   <p class="nota">El QA de mensajes y el puntaje de llamadas usan rúbricas distintas y no se combinan.</p>
+
+  {% if reparto_agentes.total %}
+  <div class="graficos">
+    <div class="grafico">
+      <h3>Chats auditados por agente</h3>
+      <div class="torta">
+        <svg class="torta__svg" viewBox="0 0 200 200" role="img" aria-label="{% for p in reparto_agentes.porciones %}{{ p.nombre }}: {{ p.chats }} chats ({{ p.pct }}%); {% endfor %}">
+          {% for p in reparto_agentes.porciones %}
+            {% if p.trazo %}<path class="torta__porcion cat--{{ p.clase }}" d="{{ p.trazo }}"></path>
+            {% else %}<circle class="torta__porcion cat--{{ p.clase }}" cx="100" cy="100" r="90"></circle>{% endif %}
+          {% endfor %}
+        </svg>
+        <ul class="leyenda">
+          {% for p in reparto_agentes.porciones %}
+            <li><span class="leyenda__marca cat--{{ p.clase }}" aria-hidden="true"></span><span>{{ p.nombre }}</span><strong>{{ p.chats }}</strong><span class="nota">{{ p.pct|decimal_es }} %</span></li>
+          {% endfor %}
+        </ul>
+      </div>
+    </div>
+    <div class="grafico">
+      <h3>Resultados por agente</h3>
+      <ul class="leyenda leyenda--fila">
+        {% for clave, etiqueta in [("aprobado", "Positivos"), ("necesita_mejorar", "Intermedios"), ("no_aprobado", "Negativos"), ("pendiente", "Sin nota final")] %}
+          <li><span class="leyenda__marca res--{{ clave }}" aria-hidden="true"></span>{{ etiqueta }}</li>
+        {% endfor %}
+      </ul>
+      {% for a in resultados_agentes %}
+        <div class="barra">
+          <span class="barra__nombre">{{ a.nombre }}</span>
+          {% set pos = namespace(x=0) %}
+          <svg class="barra__pista" viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true">{% for seg in a.segmentos %}<rect class="res--{{ seg.clave }}" x="{{ pos.x }}" y="0" width="{{ [seg.ancho - 0.6, 0.6]|max }}" height="10"></rect>{% set pos.x = pos.x + seg.ancho %}{% endfor %}</svg>
+          <strong class="barra__valor">{{ a.total }}</strong>
+          <span class="barra__detalle nota">{% for seg in a.segmentos %}{{ seg.etiqueta }} {{ seg.valor }}{% if not loop.last %} · {% endif %}{% endfor %}</span>
+        </div>
+      {% endfor %}
+      <p class="nota">{% if pauta.es_manual %}Positivos: bandas altas del manual ({% for b in pauta.rubrica.bandas if pauta.tono(b.clave) == "bueno" %}{{ b.etiqueta }}{% if not loop.last %}, {% endif %}{% endfor %}). Negativos: bandas bajas e incumplimientos graves.{% else %}Positivos: aprobados con QA-1.1.{% endif %} Sin nota final: provisionales y pendientes.</p>
+    </div>
+  </div>
+  {% endif %}
 </section>
 
 {% for bloque in feedback_agentes %}
