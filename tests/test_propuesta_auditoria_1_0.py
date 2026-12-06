@@ -218,3 +218,26 @@ def test_el_prompt_y_los_criterios_del_equipo_dicen_5_minutos():
         secciones=[], metricas={}, periodo={},
     )
     assert "menos de 5 minutos" in mensajes[0]["content"]
+
+
+# --- Torta de chats auditados por agente --------------------------------------------------------------------------
+
+
+def test_torta_reparte_chats_por_agente_y_agrupa_otros():
+    from utils.panel_auditorias_graficos import chats_por_agente
+
+    chats = [_chat("a", f"Agente {n}", 90, "solida") for n in range(7) for _ in range(7 - n)]
+    torta = chats_por_agente(chats)
+    assert torta["total"] == 28
+    nombres = [p["nombre"] for p in torta["porciones"]]
+    assert nombres[:5] == [f"Agente {n}" for n in range(5)] and nombres[5] == "Otros (2 agentes)"
+    assert [p["clase"] for p in torta["porciones"]] == ["cat-1", "cat-2", "cat-3", "cat-4", "cat-5", "otros"]
+    assert torta["porciones"][5]["chats"] == 3 and torta["porciones"][0]["pct"] == 25.0
+    assert all(p["trazo"].startswith("M100,100") for p in torta["porciones"])
+
+
+def test_torta_de_un_solo_agente_es_un_circulo():
+    from utils.panel_auditorias_graficos import chats_por_agente
+
+    torta = chats_por_agente([_chat("a", "Ana", 90, "solida"), _chat("a", "Ana", 40, "provisional")])
+    assert torta["porciones"] == [{"nombre": "Ana", "chats": 2, "pct": 100.0, "clase": "cat-1", "trazo": None}]

@@ -127,6 +127,28 @@
           </ul>
         </article>
 
+        {% set reparto = dashboard.reparto_agentes %}
+        <article class="pa-grafico">
+          <h3>Chats auditados por agente</h3>
+          <p class="small">Cuántos de los {{ reparto.total }} chats auditados atendió cada agente.</p>
+          <div class="pa-torta">
+            <svg class="pa-torta__svg" viewBox="0 0 200 200" role="img" aria-label="{% for p in reparto.porciones %}{{ p.nombre }}: {{ p.chats }} chats ({{ p.pct }}%); {% endfor %}">
+              {% for p in reparto.porciones %}
+                {% if p.trazo %}
+                  <path class="pa-torta__porcion pa-cat--{{ p.clase }}" d="{{ p.trazo }}" tabindex="0" data-tip="{{ p.nombre }}: {{ p.chats }} chats ({{ p.pct }}%)"></path>
+                {% else %}
+                  <circle class="pa-torta__porcion pa-cat--{{ p.clase }}" cx="100" cy="100" r="90" tabindex="0" data-tip="{{ p.nombre }}: {{ p.chats }} chats ({{ p.pct }}%)"></circle>
+                {% endif %}
+              {% endfor %}
+            </svg>
+            <ul class="pa-leyenda pa-leyenda--lista">
+              {% for p in reparto.porciones %}
+                <li><span class="pa-leyenda__marca pa-cat--{{ p.clase }}" aria-hidden="true"></span><span>{{ p.nombre }}</span><strong>{{ p.chats }}</strong><span class="small">{{ p.pct }}%</span></li>
+              {% endfor %}
+            </ul>
+          </div>
+        </article>
+
         <article class="pa-grafico">
           <h3>Nota promedio por agente</h3>
           <p class="small">Los {{ dashboard.agentes|length }} con más puntaje.{% if dashboard.corte is not none %} La línea marca {{ dashboard.corte|round|int }}, el inicio del nivel alto de este criterio.{% endif %}</p>

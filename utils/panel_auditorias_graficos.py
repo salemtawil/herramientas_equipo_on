@@ -1,5 +1,6 @@
 """Datos y geometría de los gráficos del Panel de auditorías (SVG y barras dibujados en el servidor)."""
 
+import math
 from datetime import datetime
 
 from utils.auditoria_chats_motor import (
@@ -15,6 +16,7 @@ from utils.auditoria_pauta import CLASES_TONO, PAUTA_QA
 from utils.chatwoot_reportes import _obtener_timezone
 
 MAX_AGENTES = 10
+MAX_PORCIONES = 5  # agentes con color propio en la torta; el resto va en «Otros»
 MAX_PERIODOS_CSAT = 8
 
 # Lienzo de los gráficos de líneas (unidades del viewBox).
@@ -188,6 +190,45 @@ def grafico_lineas(etiquetas, series, y_min=None, y_max=None):
     }
 
 
+def _porcion(desde, hasta, radio=90, centro=100):
+    """Trazo SVG de una porción de torta entre dos fracciones (0–1) de la vuelta, empezando arriba."""
+    if hasta - desde >= 0.9999:
+        return None  # vuelta completa: se dibuja como círculo
+
+    def punto(fraccion):
+        angulo = 2 * math.pi * fraccion - math.pi / 2
+        return round(centro + radio * math.cos(angulo), 2), round(centro + radio * math.sin(angulo), 2)
+
+    (x1, y1), (x2, y2) = punto(desde), punto(hasta)
+    grande = 1 if hasta - desde > 0.5 else 0
+    return f"M{centro},{centro} L{x1},{y1} A{radio},{radio} 0 {grande} 1 {x2},{y2} Z"
+
+
+def chats_por_agente(chats, maximo=MAX_PORCIONES):
+    """Reparto de los chats auditados entre agentes para la torta: los `maximo` con más chats y «Otros»."""
+    grupos = {}
+    for chat in _auditados(chats):
+        grupo = grupos.setdefault(chat.get("agente_id"), {"nombre": chat.get("agente_nombre") or "Sin nombre", "chats": 0})
+        grupo["chats"] += 1
+    filas = sorted(grupos.values(), key=lambda f: (-f["chats"], _normalizar_nombre(f["nombre"])))
+    total = sum(f["chats"] for f in filas)
+    if len(filas) > maximo:
+        resto = filas[maximo:]
+        otros = f"Otros ({len(resto)} agente{'s' if len(resto) > 1 else ''})"
+        filas = filas[:maximo] + [{"nombre": otros, "chats": sum(f["chats"] for f in resto),
+                                   "otros": True}]
+    porciones, acumulado = [], 0
+    for indice, fila in enumerate(filas):
+        desde, acumulado = acumulado, acumulado + fila["chats"]
+        porciones.append({
+            "nombre": fila["nombre"], "chats": fila["chats"],
+            "pct": round(fila["chats"] * 100 / total, 1),
+            "clase": "otros" if fila.get("otros") else f"cat-{indice + 1}",
+            "trazo": _porcion(desde / total, acumulado / total),
+        })
+    return {"total": total, "porciones": porciones}
+
+
 def criterios_de_chats(chats, pautas=None):
     """Criterios (nombre de la pauta) con que se auditaron los chats: [{"nombre", "chats", "pauta"}]."""
     por_nombre = {}
@@ -223,6 +264,7 @@ def construir_dashboard(chats, periodos, tz_name, pautas=None, pauta_activa=PAUT
             [{"clave": "qa", "nombre": "QA promedio", "valores": [s["valor"] for s in semanas]}],
         ),
         "agentes": qa_por_agente(chats, corte=pauta_elegida.corte),
+        "reparto_agentes": chats_por_agente(chats),
         "csat": csat,
         "grafico_csat": grafico_lineas(
             [p["etiqueta"] for p in csat],
