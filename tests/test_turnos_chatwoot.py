@@ -180,3 +180,177 @@ def test_confirmar_con_chatwoot_caido_no_cambia_nada(estado_v1, monkeypatch):
         store.confirmar_migracion()
     assert not store.es_estado_v2(store.cargar_estado())
     assert not estado_v1.exists()
+
+
+# ---------- Task 3: sincronización, guardado en lote, visibilidad ----------
+
+
+def test_sync_agrega_actualiza_y_marca_salidos(estado_v2, monkeypatch):
+    monkeypatch.setattr(
+        store,
+        "listar_agentes_chatwoot",
+        lambda: [
+            {"id": 1, "name": "Diego Bravo", "email": "a@x.com", "role": "agent"},
+            {"id": 3, "name": "Diego Cova", "email": "dc@x.com", "role": "agent"},
+            {"id": 4, "name": "Ana Ofi", "email": "ana@x.com", "role": "agent"},
+            {"id": 9, "name": "Nueva", "email": "n@x.com", "role": "agent"},
+        ],
+    )
+    assert store.sincronizar_con_chatwoot() == {"nuevos": 1, "actualizados": 3, "salieron": 1}
+    estado = store.cargar_estado()
+    assert estado["agents"]["cw:1"]["name"] == "Diego Bravo"
+    assert estado["assignments"]["cw:1"] == "madrugada"
+    assert estado["agents"]["cw:9"]["nuevo"] is True
+    assert estado["assignments"]["cw:9"] == "sin-turno"
+    assert estado["agents"]["cw:2"]["in_chatwoot"] is False
+    assert estado["assignments"]["cw:2"] == "madrugada"
+    assert estado["last_sync_at"]
+
+
+def test_sync_exige_migracion(estado_v1, monkeypatch):
+    monkeypatch.setattr(store, "listar_agentes_chatwoot", lambda: CW)
+    with pytest.raises(ValueError):
+        store.sincronizar_con_chatwoot()
+
+
+def test_sync_vuelve_a_marcar_agente_que_regresa(estado_v2, monkeypatch):
+    estado = store.cargar_estado()
+    estado["agents"]["cw:2"]["in_chatwoot"] = False
+    store.guardar_estado(estado)
+    monkeypatch.setattr(store, "listar_agentes_chatwoot", lambda: [{"id": 2, "name": "Maria Rivas", "email": "m@x.com"}])
+    store.sincronizar_con_chatwoot()
+    assert store.cargar_estado()["agents"]["cw:2"]["in_chatwoot"] is True
+
+
+def test_guardar_cambios_ignora_filas_invalidas(estado_v2):
+    cambios = store.guardar_cambios_agentes(
+        [("cw:99", "madrugada", True), ("cw:1", "nope", True), ("cw:3", "madrugada", False), ("cw:2", "madrugada", True)]
+    )
+    assert cambios == 1
+    estado = store.cargar_estado()
+    assert estado["assignments"]["cw:3"] == "madrugada"
+    assert estado["agents"]["cw:3"]["active"] is False
+    assert estado["history"][0]["action"] == "bulk_update_agents"
+
+
+def test_guardar_cambios_quita_marca_de_nuevo(estado_v2):
+    estado = store.cargar_estado()
+    estado["agents"]["cw:3"]["nuevo"] = True
+    store.guardar_estado(estado)
+    store.guardar_cambios_agentes([("cw:3", "admin", True)])
+    assert store.cargar_estado()["agents"]["cw:3"]["nuevo"] is False
+
+
+def test_ocultar_y_mostrar_turno(estado_v2):
+    store.set_turno_visible("madrugada", False)
+    assert "Madrugada" not in store.obtener_turnos_configurados()
+    store.set_turno_visible("madrugada", True)
+    assert "Madrugada" in store.obtener_turnos_configurados()
+
+
+def test_no_se_puede_ocultar_sin_turno(estado_v2):
+    with pytest.raises(ValueError):
+        store.set_turno_visible("sin-turno", False)
+
+
+def test_quitar_solo_fuera_de_chatwoot(estado_v2):
+    with pytest.raises(ValueError):
+        store.quitar_agente("cw:1")
+    estado = store.cargar_estado()
+    estado["agents"]["cw:1"]["in_chatwoot"] = False
+    store.guardar_estado(estado)
+    store.quitar_agente("cw:1")
+    estado = store.cargar_estado()
+    assert "cw:1" not in estado["agents"] and "cw:1" not in estado["assignments"]
+
+
+def test_construir_tabla(estado_v2):
+    filas = store.construir_tabla(store.cargar_estado())
+    assert [f["name"] for f in filas] == ["Ana Ofi", "Diego B", "Diego Cova", "Maria Rivas"]
+    assert filas[1] == {
+        "agent_id": "cw:1", "name": "Diego B", "email": "a@x.com", "role": "agent",
+        "shift_id": "madrugada", "active": True, "nuevo": False, "in_chatwoot": True,
+    }
+
+
+def test_reporte_agentes_ya_no_crea_agentes(estado_v2):
+    import pandas as pd
+
+    from tools.reporte_agentes import construir_contexto_reporte
+
+    df = pd.DataFrame([{"First Name": "Persona", "Last Name": "Nueva", "User ID": "", "Email": ""}])
+    try:
+        construir_contexto_reporte(df, store.obtener_turnos_configurados())
+    except Exception:
+        pass  # el resto del reporte no importa aquí
+    assert len(store.cargar_estado()["agents"]) == 4
+
+
+# ---------- Task 4: rutas ----------
+
+from app import app as flask_app
+
+
+@pytest.fixture
+def cliente():
+    return flask_app.test_client()
+
+
+def test_guardar_desde_formulario(cliente, estado_v2):
+    respuesta = cliente.post(
+        "/turnos-trabajo/guardar",
+        data={"agent_id": ["cw:3", "cw:1"], "shift_id": ["madrugada", "madrugada"], "activo": ["cw:1"]},
+    )
+    assert respuesta.status_code == 302
+    estado = store.cargar_estado()
+    assert estado["assignments"]["cw:3"] == "madrugada"
+    assert estado["agents"]["cw:3"]["active"] is False
+    assert estado["agents"]["cw:1"]["active"] is True
+
+
+def test_sincronizar_con_chatwoot_caido_avisa(cliente, estado_v2, monkeypatch):
+    def falla():
+        raise store.TurnosTrabajoStorageError("No se pudo leer la lista de agentes de Chatwoot.")
+
+    monkeypatch.setattr(store, "listar_agentes_chatwoot", falla)
+    html = cliente.post("/turnos-trabajo/sincronizar", follow_redirects=True).get_data(as_text=True)
+    assert "No se pudo leer la lista de agentes de Chatwoot." in html
+
+
+def test_pagina_v1_muestra_aviso_de_migracion(cliente, estado_v1):
+    html = cliente.get("/turnos-trabajo").get_data(as_text=True)
+    assert "Migrar a Chatwoot" in html
+
+
+def test_pagina_v2_muestra_tabla(cliente, estado_v2):
+    html = cliente.get("/turnos-trabajo").get_data(as_text=True)
+    assert "Sincronizar con Chatwoot" in html
+    assert "Diego Cova" in html and "table-wrap" in html
+    assert "Madrugada (oculto)" not in html and "Oficina (oculto)" in html
+
+
+def test_vista_previa_muestra_resumen(cliente, estado_v1, monkeypatch):
+    monkeypatch.setattr(store, "listar_agentes_chatwoot", lambda: CW)
+    html = cliente.get("/turnos-trabajo/migracion").get_data(as_text=True)
+    assert "Confirmar migración" in html and "Jesus Maneiro" in html
+    assert not store.es_estado_v2(store.cargar_estado())
+
+
+def test_confirmar_migracion_dos_veces(cliente, estado_v1, monkeypatch):
+    monkeypatch.setattr(store, "listar_agentes_chatwoot", lambda: CW)
+    cliente.post("/turnos-trabajo/migracion")
+    respuesta = cliente.post("/turnos-trabajo/migracion", follow_redirects=True)
+    assert respuesta.status_code == 200
+    assert store.es_estado_v2(store.cargar_estado())
+
+
+def test_turno_visible_y_quitar_desde_rutas(cliente, estado_v2):
+    cliente.post("/turnos-trabajo/turnos/oficina/visible", data={"visible": "1"})
+    assert "Oficina" in store.obtener_turnos_configurados()
+    html = cliente.post("/turnos-trabajo/agentes/cw:1/quitar", follow_redirects=True).get_data(as_text=True)
+    assert "Solo se pueden quitar agentes que ya no están en Chatwoot." in html
+
+
+def test_rutas_eliminadas(cliente, estado_v2):
+    for ruta in ["/turnos-trabajo/importar", "/turnos-trabajo/vaciar-agentes", "/turnos-trabajo/mover-masivo"]:
+        assert cliente.post(ruta).status_code == 404

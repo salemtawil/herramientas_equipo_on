@@ -1,4 +1,3 @@
-import csv
 import json
 import logging
 import os
@@ -363,28 +362,6 @@ def obtener_agentes_ordenados(estado):
     return sorted(agents, key=lambda item: normalizar_texto(nombre_completo(item)))
 
 
-def construir_tablero(estado):
-    turnos = obtener_turnos_ordenados(estado)
-    agents = estado.get("agents", {})
-    assignments = estado.get("assignments", {})
-    tablero = []
-
-    for turno in turnos:
-        filas = []
-        for agent_id, agent in agents.items():
-            if assignments.get(agent_id, SIN_TURNO_ID) == turno["id"]:
-                filas.append({**agent, "display_name": nombre_completo(agent)})
-
-        tablero.append(
-            {
-                **turno,
-                "agents": sorted(filas, key=lambda item: normalizar_texto(item["display_name"])),
-            }
-        )
-
-    return tablero
-
-
 def obtener_turnos_configurados(excluir_sin_turno=True):
     estado = cargar_estado()
     turnos = obtener_turnos_ordenados(estado)
@@ -429,76 +406,6 @@ def obtener_turnos_configurados(excluir_sin_turno=True):
     return ConfigTurnos(config, sin_turno=sin_turno - asignados)
 
 
-def mover_agente(agent_id, shift_id):
-    estado = cargar_estado()
-    agents = estado.get("agents", {})
-    shifts = {shift["id"]: shift for shift in estado.get("shifts", [])}
-
-    if agent_id not in agents:
-        raise ValueError("El agente indicado no existe.")
-    if shift_id not in shifts:
-        raise ValueError("El turno indicado no existe.")
-
-    antes = estado.setdefault("assignments", {}).get(agent_id, SIN_TURNO_ID)
-    estado["assignments"][agent_id] = shift_id
-
-    agents[agent_id]["active"] = True
-    agents[agent_id]["updated_at"] = _ahora_iso()
-    agregar_historial(
-        estado,
-        "move_agent",
-        f"{nombre_completo(agents[agent_id])} movido a {shifts[shift_id]['name']}.",
-        agent_id=agent_id,
-        before=antes,
-        after=shift_id,
-    )
-    guardar_estado(estado)
-
-
-def mover_agentes_masivo(movimientos):
-    estado = cargar_estado()
-    agents = estado.get("agents", {})
-    shifts = {shift["id"]: shift for shift in estado.get("shifts", [])}
-    assignments = estado.setdefault("assignments", {})
-    cambios = []
-
-    for agent_id, shift_id in movimientos:
-        agent_id = str(agent_id or "").strip()
-        shift_id = str(shift_id or "").strip()
-
-        if not agent_id or not shift_id:
-            continue
-        if agent_id not in agents or shift_id not in shifts:
-            continue
-
-        antes = assignments.get(agent_id, SIN_TURNO_ID)
-        if antes == shift_id:
-            continue
-
-        assignments[agent_id] = shift_id
-        agents[agent_id]["active"] = True
-        agents[agent_id]["updated_at"] = _ahora_iso()
-        cambios.append(
-            {
-                "agent_id": agent_id,
-                "before": antes,
-                "after": shift_id,
-            }
-        )
-
-    if cambios:
-        agregar_historial(
-            estado,
-            "bulk_move_agents",
-            f"{len(cambios)} agentes movidos en lote.",
-            before=[item["before"] for item in cambios],
-            after=[item["after"] for item in cambios],
-        )
-        guardar_estado(estado)
-
-    return len(cambios)
-
-
 def limpiar_asignaciones_turnos():
     estado = cargar_estado()
     agents = estado.get("agents", {})
@@ -525,213 +432,6 @@ def limpiar_asignaciones_turnos():
         guardar_estado(estado)
 
     return cambios
-
-
-def vaciar_agentes():
-    estado = cargar_estado()
-    total_agentes = len(estado.get("agents", {}))
-    total_asignaciones = len(estado.get("assignments", {}))
-
-    estado["agents"] = {}
-    estado["assignments"] = {}
-
-    agregar_historial(
-        estado,
-        "clear_agents",
-        f"Lista limpiada: {total_agentes} agentes eliminados de turnos.",
-        before={"agents": total_agentes, "assignments": total_asignaciones},
-        after={"agents": 0, "assignments": 0},
-    )
-    guardar_estado(estado)
-
-    return total_agentes
-
-
-def registrar_agentes_desde_dataframe(df):
-    estado = cargar_estado()
-    agents = estado.setdefault("agents", {})
-    assignments = estado.setdefault("assignments", {})
-    nuevos = []
-    actualizados = []
-
-    for _, fila in df.iterrows():
-        first_name = limpiar_campo(fila.get("First Name"))
-        last_name = limpiar_campo(fila.get("Last Name"))
-        display_name = f"{first_name} {last_name}".strip()
-        if not display_name:
-            continue
-
-        user_id = limpiar_campo(fila.get("User ID"))
-        if not user_id:
-            user_id = f"report:{normalizar_texto(display_name)}"
-
-        payload = {
-            "user_id": user_id,
-            "email": limpiar_campo(fila.get("Email")),
-            "first_name": first_name,
-            "last_name": last_name,
-            "role_name": limpiar_campo(fila.get("Role Name")),
-            "system_name": limpiar_campo(fila.get("System Name")),
-            "department_ids": limpiar_campo(fila.get("Department IDs")),
-            "source": "report_csv",
-            "updated_at": _ahora_iso(),
-        }
-
-        if user_id in agents:
-            estaba_activo = agents[user_id].get("active", True)
-            agents[user_id].update(payload)
-            agents[user_id]["active"] = estaba_activo
-            actualizados.append(user_id)
-            continue
-
-        legacy_id = _agent_id_from_name(display_name)
-        if legacy_id in agents:
-            anterior = agents.pop(legacy_id)
-            payload["created_at"] = anterior.get("created_at") or _ahora_iso()
-            payload["active"] = anterior.get("active", True)
-            agents[user_id] = payload
-            assignments[user_id] = assignments.pop(legacy_id, SIN_TURNO_ID)
-            actualizados.append(user_id)
-            continue
-
-        payload["created_at"] = _ahora_iso()
-        payload["active"] = True
-        agents[user_id] = payload
-        assignments[user_id] = SIN_TURNO_ID
-        nuevos.append(user_id)
-
-    if nuevos or actualizados:
-        agregar_historial(
-            estado,
-            "sync_report_csv",
-            f"CSV de reporte sincronizado: {len(nuevos)} nuevos, {len(actualizados)} actualizados.",
-            after={"new": len(nuevos), "updated": len(actualizados)},
-        )
-        guardar_estado(estado)
-
-    return {"nuevos": len(nuevos), "actualizados": len(actualizados)}
-
-
-def set_agente_activo(agent_id, active):
-    estado = cargar_estado()
-    agents = estado.get("agents", {})
-    if agent_id not in agents:
-        raise ValueError("El agente indicado no existe.")
-
-    agents[agent_id]["active"] = bool(active)
-    agents[agent_id]["updated_at"] = _ahora_iso()
-    agregar_historial(
-        estado,
-        "activate_agent" if active else "deactivate_agent",
-        f"{nombre_completo(agents[agent_id])} {'reactivado' if active else 'desactivado'}.",
-        agent_id=agent_id,
-        after=bool(active),
-    )
-    guardar_estado(estado)
-
-
-def _leer_agents_csv(file_storage):
-    contenido = file_storage.read()
-    if hasattr(file_storage, "seek"):
-        file_storage.seek(0)
-
-    texto = contenido.decode("utf-8-sig")
-    return list(csv.DictReader(texto.splitlines()))
-
-
-def importar_agents_csv(file_storage):
-    filas = _leer_agents_csv(file_storage)
-    estado = cargar_estado()
-    agents = estado.setdefault("agents", {})
-    assignments = estado.setdefault("assignments", {})
-
-    nuevos = []
-    actualizados = []
-    vinculados = []
-    sin_user_id = []
-
-    def nombre_desde_fila(fila):
-        return f"{str(fila.get('First Name') or '').strip()} {str(fila.get('Last Name') or '').strip()}".strip()
-
-    def construir_indice_legacy():
-        por_nombre = {}
-        por_primer_nombre = {}
-        for agent_id, agent in agents.items():
-            if not str(agent_id).startswith("legacy:"):
-                continue
-
-            display_name = nombre_completo(agent)
-            nombre_norm = normalizar_texto(display_name)
-            primer_nombre = normalizar_texto(display_name.split(" ", 1)[0])
-            if nombre_norm:
-                por_nombre[nombre_norm] = agent_id
-            if primer_nombre:
-                por_primer_nombre.setdefault(primer_nombre, agent_id)
-        return por_nombre, por_primer_nombre
-
-    for fila in filas:
-        user_id = str(fila.get("User ID") or "").strip()
-        if not user_id:
-            sin_user_id.append(fila)
-            continue
-
-        payload = {
-            "user_id": user_id,
-            "email": str(fila.get("Email") or "").strip(),
-            "first_name": str(fila.get("First Name") or "").strip(),
-            "last_name": str(fila.get("Last Name") or "").strip(),
-            "role_name": str(fila.get("Role Name") or "").strip(),
-            "system_name": str(fila.get("System Name") or "").strip(),
-            "department_ids": str(fila.get("Department IDs") or "").strip(),
-            "active": True,
-            "source": "agents_csv",
-            "updated_at": _ahora_iso(),
-        }
-
-        if user_id in agents:
-            agents[user_id].update(payload)
-            actualizados.append(user_id)
-        else:
-            por_nombre, por_primer_nombre = construir_indice_legacy()
-            nombre_norm = normalizar_texto(nombre_desde_fila(fila))
-            primer_nombre = normalizar_texto(str(fila.get("First Name") or "").strip())
-            legacy_id = por_nombre.get(nombre_norm) or por_primer_nombre.get(primer_nombre)
-
-            if legacy_id and legacy_id in agents:
-                anterior = agents.pop(legacy_id)
-                payload["created_at"] = anterior.get("created_at") or _ahora_iso()
-                agents[user_id] = payload
-                assignments[user_id] = assignments.pop(legacy_id, SIN_TURNO_ID)
-                vinculados.append(user_id)
-            else:
-                payload["created_at"] = _ahora_iso()
-                agents[user_id] = payload
-                assignments[user_id] = SIN_TURNO_ID
-                nuevos.append(user_id)
-
-    agregar_historial(
-        estado,
-        "import_agents_csv",
-        (
-            f"CSV importado: {len(nuevos)} nuevos, {len(vinculados)} vinculados, "
-            f"{len(actualizados)} actualizados, {len(sin_user_id)} sin User ID."
-        ),
-        after={
-            "new": len(nuevos),
-            "linked": len(vinculados),
-            "updated": len(actualizados),
-            "missing_user_id": len(sin_user_id),
-        },
-    )
-    guardar_estado(estado)
-
-    return {
-        "filas": len(filas),
-        "nuevos": len(nuevos),
-        "vinculados": len(vinculados),
-        "actualizados": len(actualizados),
-        "sin_user_id": len(sin_user_id),
-    }
 
 
 # ---------------------------------------------------------------------------
@@ -807,3 +507,143 @@ def confirmar_migracion():
     )
     guardar_estado(nuevo)
     return resumen
+
+
+def construir_tabla(estado):
+    """Filas de la tabla de agentes, ordenadas por nombre."""
+    assignments = estado.get("assignments", {})
+    filas = []
+    for agent_id, agent in estado.get("agents", {}).items():
+        filas.append(
+            {
+                "agent_id": agent_id,
+                "name": nombre_completo(agent),
+                "email": str(agent.get("email") or ""),
+                "role": str(agent.get("role") or ""),
+                "shift_id": assignments.get(agent_id, SIN_TURNO_ID),
+                "active": bool(agent.get("active", True)),
+                "nuevo": bool(agent.get("nuevo", False)),
+                "in_chatwoot": bool(agent.get("in_chatwoot", True)),
+            }
+        )
+    return sorted(filas, key=lambda fila: normalizar_texto(fila["name"]))
+
+
+def sincronizar_con_chatwoot():
+    """Trae los agentes de Chatwoot: agrega nuevos y marca a los que salieron."""
+    from utils.turnos_migracion import agente_desde_chatwoot
+
+    estado = cargar_estado()
+    if not es_estado_v2(estado):
+        raise ValueError("Primero confirma la migración a Chatwoot.")
+
+    agentes_cw = [a for a in listar_agentes_chatwoot() if a.get("id") is not None]
+    agents = estado.setdefault("agents", {})
+    assignments = estado.setdefault("assignments", {})
+    vistos = set()
+    nuevos = actualizados = 0
+
+    for agente_cw in agentes_cw:
+        datos = agente_desde_chatwoot(agente_cw)
+        clave = datos["user_id"]
+        vistos.add(clave)
+        if clave in agents:
+            for campo in ("name", "first_name", "last_name", "email", "role"):
+                agents[clave][campo] = datos[campo]
+            agents[clave]["in_chatwoot"] = True
+            agents[clave]["updated_at"] = _ahora_iso()
+            actualizados += 1
+        else:
+            datos["nuevo"] = True
+            agents[clave] = datos
+            assignments[clave] = SIN_TURNO_ID
+            nuevos += 1
+
+    salieron = 0
+    for clave, agent in agents.items():
+        if agent.get("source") == "chatwoot" and clave not in vistos and agent.get("in_chatwoot", True):
+            agent["in_chatwoot"] = False
+            agent["updated_at"] = _ahora_iso()
+            salieron += 1
+
+    estado["last_sync_at"] = _ahora_iso()
+    resumen = {"nuevos": nuevos, "actualizados": actualizados, "salieron": salieron}
+    agregar_historial(
+        estado,
+        "sync_chatwoot",
+        f"Sincronizado con Chatwoot: {nuevos} nuevos, {actualizados} actualizados, {salieron} ya no están.",
+        after=resumen,
+    )
+    guardar_estado(estado)
+    return resumen
+
+
+def guardar_cambios_agentes(filas):
+    """Aplica ``(agent_id, shift_id, activo)``; ignora agentes o turnos inexistentes."""
+    estado = cargar_estado()
+    agents = estado.get("agents", {})
+    shifts = {shift["id"] for shift in estado.get("shifts", [])}
+    assignments = estado.setdefault("assignments", {})
+    cambios = []
+
+    for agent_id, shift_id, activo in filas:
+        agent_id = str(agent_id or "").strip()
+        shift_id = str(shift_id or "").strip()
+        if agent_id not in agents or shift_id not in shifts:
+            continue
+
+        agent = agents[agent_id]
+        antes = assignments.get(agent_id, SIN_TURNO_ID)
+        activo = bool(activo)
+        if antes == shift_id and bool(agent.get("active", True)) == activo:
+            continue
+
+        assignments[agent_id] = shift_id
+        agent["active"] = activo
+        if shift_id != SIN_TURNO_ID:
+            agent["nuevo"] = False
+        agent["updated_at"] = _ahora_iso()
+        cambios.append({"agent_id": agent_id, "before": antes, "after": shift_id, "active": activo})
+
+    if cambios:
+        agregar_historial(
+            estado,
+            "bulk_update_agents",
+            f"{len(cambios)} agentes actualizados.",
+            after=cambios,
+        )
+        guardar_estado(estado)
+
+    return len(cambios)
+
+
+def set_turno_visible(shift_id, visible):
+    estado = cargar_estado()
+    if shift_id == SIN_TURNO_ID:
+        raise ValueError("El turno Sin turno no se puede ocultar.")
+    turno = next((s for s in estado.get("shifts", []) if s.get("id") == shift_id), None)
+    if turno is None:
+        raise ValueError("El turno indicado no existe.")
+
+    turno["active"] = bool(visible)
+    agregar_historial(
+        estado,
+        "show_shift" if visible else "hide_shift",
+        f"Turno {turno['name']} {'visible' if visible else 'oculto'}.",
+        after=bool(visible),
+    )
+    guardar_estado(estado)
+
+
+def quitar_agente(agent_id):
+    estado = cargar_estado()
+    agents = estado.get("agents", {})
+    if agent_id not in agents:
+        raise ValueError("El agente indicado no existe.")
+    if agents[agent_id].get("in_chatwoot", True):
+        raise ValueError("Solo se pueden quitar agentes que ya no están en Chatwoot.")
+
+    agente = agents.pop(agent_id)
+    estado.setdefault("assignments", {}).pop(agent_id, None)
+    agregar_historial(estado, "remove_agent", f"{nombre_completo(agente)} quitado de turnos.", agent_id=agent_id)
+    guardar_estado(estado)

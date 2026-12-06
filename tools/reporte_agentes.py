@@ -18,7 +18,6 @@ from utils.transformaciones import (
     validar_columnas,
 )
 from utils.turnos import cargar_turnos_fijos, detectar_repetidos, obtener_turno
-from utils.turnos_trabajo_store import registrar_agentes_desde_dataframe
 
 reporte_agentes_bp = Blueprint("reporte_agentes", __name__)
 logger = logging.getLogger(__name__)
@@ -278,7 +277,6 @@ def construir_datos_exportacion(df_final, resumen, df_resumen_turnos, totales_re
 
 
 def construir_contexto_reporte(df, turnos_config):
-    registrar_agentes_desde_dataframe(df)
     turnos_config = cargar_turnos_fijos()
     df_final = preparar_dataframe(df, turnos_config)
     lista_agentes = sorted(df_final["Agente"].dropna().unique().tolist())

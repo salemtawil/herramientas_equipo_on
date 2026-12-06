@@ -3150,138 +3150,168 @@ html[data-theme="dark"] .reporte-agentes-page .segmented-control input:checked +
   }
 }
 
-.work-shifts-page .work-shift-board {
-  display: grid;
-  gap: 16px;
-  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-}
-
-.work-shifts-page .work-shift-column {
-  min-width: 0;
-  padding: 0 12px 12px;
-}
-
-.work-shifts-page .work-shift-column__head {
-  position: sticky;
-  top: 0;
-  z-index: 1;
+/* Turnos de trabajo: tarjetas-filtro, tabla de agentes y barra de guardado. */
+.work-shifts-page .ws-turnos {
   display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.work-shifts-page .ws-turno {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--tile, var(--surface));
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.work-shifts-page .ws-turno strong {
+  font-family: var(--font-mono);
+}
+
+.work-shifts-page .ws-turno--sin {
+  border-style: dashed;
+}
+
+.work-shifts-page .ws-turno.is-active,
+.work-shifts-page .ws-filtros .chip.is-active {
+  border-color: var(--primary);
+  background: var(--primary-soft-strong);
+}
+
+.work-shifts-page .ws-barra {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 12px 16px;
+}
+
+.work-shifts-page .ws-buscar {
+  display: grid;
+  gap: 4px;
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
+.work-shifts-page .ws-filtros {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.work-shifts-page .ws-filtros .chip {
+  cursor: pointer;
+}
+
+.work-shifts-page .ws-tabla td {
+  vertical-align: middle;
+}
+
+.work-shifts-page .ws-tabla select {
+  min-width: 150px;
+}
+
+.work-shifts-page .ws-agente {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.work-shifts-page .ws-tabla tr.is-inactive td {
+  opacity: 0.6;
+}
+
+.work-shifts-page .ws-tabla tr.is-changed td {
+  background: var(--primary-soft);
+}
+
+.work-shifts-page .ws-chip--nuevo {
+  border-color: var(--success-border);
+  background: var(--success-bg);
+  color: var(--success-text);
+}
+
+.work-shifts-page .ws-chip--fuera {
+  border-color: var(--warning-border);
+  background: var(--warning-bg);
+}
+
+.work-shifts-page .ws-guardar {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  margin-top: 12px;
+  padding: 10px 0;
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+}
+
+.work-shifts-page form.has-changes .ws-guardar {
+  border-top-color: var(--primary);
+}
+
+.work-shifts-page .ws-migrar,
+.work-shifts-page .ws-turno-fila,
+.work-shifts-page .ws-confirmar {
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  margin: 0 -12px;
-  padding: 12px 16px;
-  border-bottom: 1px solid var(--border);
-  border-top: 2px solid var(--primary);
-  border-radius: var(--radius-md) var(--radius-md) 0 0;
-  background: var(--panel-head);
 }
 
-.work-shifts-page .work-shift-column__head h3 {
-  margin: 0;
-  font-size: 15px;
+.work-shifts-page .ws-lista-turnos {
+  display: grid;
+  gap: 8px;
 }
 
-.work-shifts-page .work-shift-column__head .small {
-  margin: 2px 0 0;
+.work-shifts-page .ws-turno-fila {
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.work-shifts-page .ws-resumen {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 8px;
+}
+
+.work-shifts-page .ws-resumen > div {
+  display: grid;
+  gap: 2px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.work-shifts-page .ws-resumen strong {
   font-family: var(--font-mono);
-  font-size: 11px;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  font-size: 20px;
 }
 
-.work-shifts-page .work-agent-list,
 .work-shifts-page .work-history-list {
   display: grid;
   gap: 8px;
 }
 
-.work-shifts-page .work-agent-list {
-  margin-top: 12px;
-}
-
-.work-shifts-page .work-agent-card,
-.work-shifts-page .work-agent-empty,
-.work-shifts-page .work-history-item {
-  min-width: 0;
-  padding: 12px;
-}
-
-/* Ficha compacta: datos arriba, mover y estado en una sola fila. */
-.work-shifts-page .work-agent-card {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 8px 12px;
-  align-items: start;
-}
-
-.work-shifts-page .work-agent-card.is-inactive {
-  opacity: 0.62;
-}
-
-.work-shifts-page .work-agent-card > form:last-child {
-  grid-column: 2;
-  grid-row: 1;
-  align-self: start;
-}
-
-.work-shifts-page .work-agent-card__main {
-  grid-column: 1;
-  grid-row: 1;
-  display: grid;
-  gap: 2px;
-  min-width: 0;
-}
-
-.work-shifts-page .work-agent-card__main strong,
-.work-shifts-page .work-agent-card__main span {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.work-shifts-page .work-agent-card__main span:last-child {
-  font-family: var(--font-mono);
-  font-size: 11.5px;
-}
-
-.work-shifts-page .work-agent-actions {
-  grid-column: 1 / -1;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 4px 8px;
-  align-items: center;
-  min-width: 0;
-}
-
-.work-shifts-page .work-agent-actions label {
-  grid-column: 1 / -1;
-  margin: 0;
-  color: var(--muted);
-  font-family: var(--font-mono);
-  font-size: 10.5px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-
-.work-shifts-page .work-agent-actions select {
-  width: 100%;
-  min-height: 36px;
-  padding-block: 4px;
-}
-
-.work-shifts-page .work-agent-empty {
-  color: var(--muted);
-}
-
 .work-shifts-page .work-history-item {
   display: grid;
   gap: 4px;
-}
-
-@media (max-width: 640px) {
-  .work-shifts-page .work-shift-board {
-    grid-template-columns: 1fr;
-  }
+  min-width: 0;
+  padding: 12px;
 }
 
 /* ==========================================================================

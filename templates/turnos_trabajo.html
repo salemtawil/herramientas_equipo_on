@@ -4,73 +4,154 @@
 {% block page_name %}Turnos de trabajo{% endblock %}
 
 {% block content %}
+{% set nombres_turno = {} %}
+{% for t in turnos %}{% set _ = nombres_turno.update({t.id: t.name}) %}{% endfor %}
 <div class="page-stack work-shifts-page">
   <section class="card page-hero">
     <div class="page-section-title">
       <div>
         <h1>Turnos de trabajo</h1>
-        <p>Administra integrantes por turno desde la interfaz. Esta herramienta no está conectada con breaks.</p>
+        <p>Asigna a cada agente de Chatwoot su turno. Los reportes usan esta lista para agrupar a los agentes.</p>
       </div>
-      <span class="hero-badge">Administrable</span>
+      {% if es_v2 %}
+        <form method="post" action="{{ url_for('turnos_trabajo.sincronizar') }}" data-processing-message="Leyendo agentes de Chatwoot...">
+          <button type="submit">Sincronizar con Chatwoot</button>
+        </form>
+      {% endif %}
     </div>
 
-    <div class="dashboard-highlight-grid top-space">
-      <article class="dashboard-highlight-card dashboard-highlight-card--primary">
-        <span class="dashboard-highlight-card__eyebrow">Integrantes</span>
-        <strong>{{ total_agentes }} agentes</strong>
-        <p>{{ activos }} activos y {{ inactivos }} desactivados en la configuración actual.</p>
-      </article>
-      <article class="dashboard-highlight-card">
-        <span class="dashboard-highlight-card__eyebrow">Última actualización</span>
-        <strong>{{ updated_at or "Sin fecha" }}</strong>
-        <p>Los cambios quedan registrados en el historial de esta herramienta.</p>
-      </article>
-      <article class="dashboard-highlight-card">
-        <span class="dashboard-highlight-card__eyebrow">Almacenamiento</span>
-        <strong>{{ storage_status.label }}</strong>
-        <p>{{ storage_status.detail }}</p>
-      </article>
-    </div>
+    <p class="small top-space">
+      {% if es_v2 %}Última sincronización: {{ last_sync_at or "nunca" }} · {% endif %}
+      {{ filas|length }} agentes · Almacenamiento: {{ storage_status.label }}
+    </p>
 
     {% with mensajes = get_flashed_messages(with_categories=true) %}
-      {% if mensajes %}
-        {% for categoria, texto in mensajes %}
-          <div class="{% if categoria == 'success' %}success{% else %}warning{% endif %} top-space">{{ texto }}</div>
-        {% endfor %}
-      {% endif %}
+      {% for categoria, texto in mensajes %}
+        <div class="{% if categoria == 'success' %}success{% else %}warning{% endif %} top-space">{{ texto }}</div>
+      {% endfor %}
     {% endwith %}
+
+    {% if not es_v2 %}
+      <div class="warning top-space ws-migrar">
+        <div>
+          <strong>Migrar a Chatwoot</strong>
+          <p class="small">La lista actual tiene duplicados creados por los CSV de reporte. Revisa la vista previa: verás qué agentes se migran, cuáles se conservan y cuáles se descartan antes de guardar nada.</p>
+        </div>
+        <a class="btn" href="{{ url_for('turnos_trabajo.migracion') }}">Ver vista previa</a>
+      </div>
+    {% endif %}
   </section>
 
   <section class="card">
-    <div class="page-section-title">
-      <div>
-        <h2>Importar agentes</h2>
-        <p class="small">Carga el CSV de agentes para agregar nuevos integrantes usando User ID como identificador estable.</p>
-      </div>
-      <span class="hero-badge hero-badge-soft">agents.csv</span>
+    <div class="ws-turnos" role="group" aria-label="Filtrar por turno">
+      {% for turno in turnos if turno.active %}
+        <button type="button" class="ws-turno{% if turno.id == sin_turno_id %} ws-turno--sin{% endif %}" data-filtro-turno="{{ turno.id }}" aria-pressed="false">
+          <span>{{ turno.name }}</span>
+          <strong>{{ conteos.get(turno.id, 0) }}</strong>
+        </button>
+      {% endfor %}
     </div>
 
-    <form method="post" action="{{ url_for('turnos_trabajo.importar_agentes') }}" enctype="multipart/form-data" data-processing-message="Importando agentes y actualizando la lista...">
-      <div class="row-2">
-        <div>
-          <label class="small" for="turnos-archivo-csv">Archivo CSV</label>
-          <input type="file" id="turnos-archivo-csv" name="archivo" accept=".csv">
-        </div>
-        <div class="acciones-columna">
-          <label class="small">&nbsp;</label>
-          <button type="submit">Importar CSV</button>
-        </div>
+    <div class="ws-barra top-space">
+      <label class="ws-buscar">
+        <span class="small">Buscar agente</span>
+        <input type="search" placeholder="Nombre o email" data-ws-buscar>
+      </label>
+      <div class="ws-filtros" role="group" aria-label="Filtros">
+        <button type="button" class="chip is-active" data-filtro="todos" aria-pressed="true">Todos</button>
+        <button type="button" class="chip" data-filtro="sin-turno" aria-pressed="false">Sin turno</button>
+        <button type="button" class="chip" data-filtro="nuevos" aria-pressed="false">Nuevos</button>
+        <button type="button" class="chip" data-filtro="fuera" aria-pressed="false">Fuera de Chatwoot</button>
+      </div>
+    </div>
+
+    <form method="post" action="{{ url_for('turnos_trabajo.guardar_cambios') }}" id="ws-form" data-ws-form data-processing-message="Guardando cambios de turnos...">
+      <div class="table-wrap top-space">
+        <table class="ws-tabla">
+          <thead>
+            <tr>
+              <th>Agente</th>
+              <th>Rol</th>
+              <th>Turno</th>
+              <th title="Si está desmarcado, el agente no aparece en los reportes">Reportes</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for fila in filas %}
+              <tr
+                data-ws-fila
+                data-turno="{{ fila.shift_id }}"
+                data-nuevo="{{ 1 if fila.nuevo else 0 }}"
+                data-fuera="{{ 0 if fila.in_chatwoot else 1 }}"
+                data-buscar="{{ (fila.name ~ ' ' ~ fila.email)|lower }}"
+                class="{% if not fila.active %}is-inactive{% endif %}"
+              >
+                <td>
+                  <div class="ws-agente">
+                    <strong>{{ fila.name }}</strong>
+                    {% if fila.nuevo %}<span class="chip ws-chip--nuevo">Nuevo</span>{% endif %}
+                    {% if not fila.in_chatwoot %}
+                      <span class="chip ws-chip--fuera">Fuera de Chatwoot</span>
+                      <button type="submit" class="btn secondary btn-mini"
+                        formaction="{{ url_for('turnos_trabajo.quitar_agente', agent_id=fila.agent_id) }}"
+                        data-confirm="{{ fila.name }} dejará de aparecer en turnos." data-confirm-accept="Quitar">Quitar</button>
+                    {% endif %}
+                  </div>
+                  <span class="small">{{ fila.email or "Sin email" }}</span>
+                </td>
+                <td><span class="small">{{ "Admin" if fila.role == "administrator" else ("Agente" if fila.role == "agent" else (fila.role or "—")) }}</span></td>
+                <td>
+                  <input type="hidden" name="agent_id" value="{{ fila.agent_id }}">
+                  <select name="shift_id" aria-label="Turno de {{ fila.name }}" data-original="{{ fila.shift_id }}" data-ws-cambio>
+                    {% for turno in turnos if turno.active or turno.id == fila.shift_id %}
+                      <option value="{{ turno.id }}" {% if turno.id == fila.shift_id %}selected{% endif %}>{{ turno.name }}{% if not turno.active %} (oculto){% endif %}</option>
+                    {% endfor %}
+                  </select>
+                </td>
+                <td>
+                  <input type="checkbox" name="activo" value="{{ fila.agent_id }}" aria-label="Incluir a {{ fila.name }} en reportes"
+                    data-original="{{ 1 if fila.active else 0 }}" data-ws-cambio {% if fila.active %}checked{% endif %}>
+                </td>
+              </tr>
+            {% else %}
+              <tr><td colspan="4" class="small">No hay agentes. Usa «Sincronizar con Chatwoot».</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      <p class="small top-space" data-ws-vacio hidden>Ningún agente coincide con el filtro.</p>
+
+      <div class="ws-guardar">
+        <span class="small" data-ws-contador>Sin cambios pendientes</span>
+        <button type="submit" data-ws-guardar disabled>Guardar cambios</button>
       </div>
     </form>
   </section>
 
   <details class="card seccion-desplegable">
     <summary class="titulo-desplegable">
-      <span>Acciones masivas</span>
+      <span>Turnos</span>
+      <span class="small">Mostrar u ocultar</span>
+    </summary>
+    <p class="small">Un turno oculto no aparece en el selector ni en los reportes. Los nombres no se pueden cambiar porque los horarios y metas de los reportes dependen de ellos.</p>
+    <div class="ws-lista-turnos top-space">
+      {% for turno in turnos if turno.id != sin_turno_id %}
+        <form method="post" action="{{ url_for('turnos_trabajo.turno_visible', shift_id=turno.id) }}" class="ws-turno-fila">
+          <span>{{ turno.name }} <span class="small">· {{ conteos.get(turno.id, 0) }} agentes{% if not turno.active %} · oculto{% endif %}</span></span>
+          <input type="hidden" name="visible" value="{{ 0 if turno.active else 1 }}">
+          <button type="submit" class="btn secondary btn-mini">{{ "Ocultar" if turno.active else "Mostrar" }}</button>
+        </form>
+      {% endfor %}
+    </div>
+  </details>
+
+  <details class="card seccion-desplegable">
+    <summary class="titulo-desplegable">
+      <span>Acciones avanzadas</span>
       <span class="small">Reorganización</span>
     </summary>
 
-    <form method="post" action="{{ url_for('turnos_trabajo.limpiar_asignaciones') }}" class="top-space" data-processing-message="Moviendo agentes a Sin turno..." data-confirm="Todos los agentes quedarán en «Sin turno». Tendrás que reasignarlos uno por uno o con un CSV." data-confirm-accept="Limpiar turnos">
+    <form method="post" action="{{ url_for('turnos_trabajo.limpiar_asignaciones') }}" data-processing-message="Moviendo agentes a Sin turno..." data-confirm="Todos los agentes quedarán en «Sin turno». Tendrás que reasignarlos." data-confirm-accept="Limpiar turnos">
       <div class="row-2">
         <div>
           <label class="small" for="confirmar-limpieza">Mover todos a Sin turno</label>
@@ -83,106 +164,7 @@
         </div>
       </div>
     </form>
-
-    <form method="post" action="{{ url_for('turnos_trabajo.vaciar_lista_agentes') }}" class="top-space" data-processing-message="Vaciando lista de agentes..." data-confirm="Se eliminarán todos los agentes del tablero. Solo podrás recuperarlos importando de nuevo el CSV." data-confirm-accept="Vaciar agentes">
-      <div class="row-2">
-        <div>
-          <label class="small" for="confirmar-vaciado">Vaciar lista de agentes</label>
-          <input type="text" id="confirmar-vaciado" name="confirmacion" placeholder="Escribe BORRAR para confirmar">
-          <p class="small">Elimina los agentes actuales del tablero. Los turnos quedan disponibles y el próximo CSV reconstruye la lista.</p>
-        </div>
-        <div class="acciones-columna">
-          <label class="small">&nbsp;</label>
-          <button type="submit" class="btn secondary">Vaciar agentes</button>
-        </div>
-      </div>
-    </form>
-
-    <form method="post" action="{{ url_for('turnos_trabajo.mover_masivo') }}" class="top-space" data-work-bulk-move-form data-processing-message="Guardando cambios de turnos...">
-      <div data-work-bulk-move-fields></div>
-      <div class="row-2">
-        <div>
-          <label class="small">Guardar todos los cambios</label>
-          <p class="small">Cambia los selectores de varios agentes y guarda todos los movimientos en una sola acción.</p>
-        </div>
-        <div class="acciones-columna">
-          <label class="small">&nbsp;</label>
-          <button type="submit" class="btn secondary">Guardar cambios de turnos</button>
-        </div>
-      </div>
-    </form>
   </details>
-
-  <section class="card">
-    <div class="page-section-title">
-      <div>
-        <h2>Tablero de turnos</h2>
-        <p class="small">Usa el selector de cada agente para moverlo. La columna Sin turno sirve para nuevos ingresos o pendientes.</p>
-      </div>
-      <span class="hero-badge hero-badge-soft">{{ tablero|length }} turnos</span>
-    </div>
-
-    <div class="search-panel top-space">
-      <label for="buscador-turnos" class="small">Buscar integrante</label>
-      <input type="text" id="buscador-turnos" placeholder="Nombre, email o User ID" data-work-shift-search>
-    </div>
-
-    <div class="work-shift-board top-space">
-      {% for turno in tablero %}
-        <article class="work-shift-column">
-          <div class="work-shift-column__head">
-            <div>
-              <h3>{{ turno.name }}</h3>
-              <p class="small">{{ turno.agents|length }} integrantes</p>
-            </div>
-          </div>
-
-          <div class="work-agent-list">
-            {% if turno.agents %}
-              {% for agente in turno.agents %}
-                <article
-                  class="work-agent-card {% if not agente.active %}is-inactive{% endif %}"
-                  data-work-agent-card
-                  data-search="{{ (agente.display_name ~ ' ' ~ agente.email ~ ' ' ~ agente.user_id)|lower }}"
-                >
-                  <div class="work-agent-card__main">
-                    <strong>{{ agente.display_name }}</strong>
-                    <span class="small">{{ agente.email or "Sin email" }}</span>
-                    <span class="small">ID: {{ agente.user_id }}</span>
-                  </div>
-
-                  <form method="post" action="{{ url_for('turnos_trabajo.mover') }}" class="work-agent-actions">
-                    <input type="hidden" name="agent_id" value="{{ agente.user_id }}">
-                    <label class="small" for="shift-{{ agente.user_id }}">Mover a</label>
-                    <select
-                      id="shift-{{ agente.user_id }}"
-                      name="shift_id"
-                      data-work-shift-select
-                      data-agent-id="{{ agente.user_id }}"
-                    >
-                      {% for destino in turnos %}
-                        <option value="{{ destino.id }}" {% if destino.id == turno.id %}selected{% endif %}>{{ destino.name }}</option>
-                      {% endfor %}
-                    </select>
-                    <button type="submit" class="btn secondary btn-mini">Mover</button>
-                  </form>
-
-                  <form method="post" action="{{ url_for('turnos_trabajo.cambiar_estado_agente', agent_id=agente.user_id) }}">
-                    <input type="hidden" name="active" value="{% if agente.active %}0{% else %}1{% endif %}">
-                    <button type="submit" class="btn secondary btn-mini">
-                      {% if agente.active %}Desactivar{% else %}Reactivar{% endif %}
-                    </button>
-                  </form>
-                </article>
-              {% endfor %}
-            {% else %}
-              <div class="work-agent-empty">No hay integrantes en este turno.</div>
-            {% endif %}
-          </div>
-        </article>
-      {% endfor %}
-    </div>
-  </section>
 
   <details class="card seccion-desplegable">
     <summary class="titulo-desplegable">
@@ -206,41 +188,5 @@
 
 {% block scripts %}
   {{ super() }}
-  <script>
-    document.addEventListener("DOMContentLoaded", function () {
-      const input = document.querySelector("[data-work-shift-search]");
-      const cards = Array.from(document.querySelectorAll("[data-work-agent-card]"));
-      if (!input || !cards.length) return;
-
-      input.addEventListener("input", function () {
-        const query = input.value.trim().toLowerCase();
-        cards.forEach((card) => {
-          const hayMatch = !query || (card.dataset.search || "").includes(query);
-          card.style.display = hayMatch ? "" : "none";
-        });
-      });
-
-      const bulkForm = document.querySelector("[data-work-bulk-move-form]");
-      const bulkFields = document.querySelector("[data-work-bulk-move-fields]");
-      const shiftSelects = Array.from(document.querySelectorAll("[data-work-shift-select]"));
-      if (!bulkForm || !bulkFields || !shiftSelects.length) return;
-
-      bulkForm.addEventListener("submit", function () {
-        bulkFields.innerHTML = "";
-        shiftSelects.forEach((select) => {
-          const agentInput = document.createElement("input");
-          agentInput.type = "hidden";
-          agentInput.name = "agent_id";
-          agentInput.value = select.dataset.agentId || "";
-          bulkFields.appendChild(agentInput);
-
-          const shiftInput = document.createElement("input");
-          shiftInput.type = "hidden";
-          shiftInput.name = "shift_id";
-          shiftInput.value = select.value || "";
-          bulkFields.appendChild(shiftInput);
-        });
-      });
-    });
-  </script>
+  <script src="{{ url_for('static', filename='turnos_trabajo.js', v=asset_version('turnos_trabajo.js')) }}" defer></script>
 {% endblock %}

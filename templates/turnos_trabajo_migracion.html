@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+
+{% block title %}Migrar turnos a Chatwoot{% endblock %}
+{% block page_name %}Turnos de trabajo{% endblock %}
+
+{% block content %}
+<div class="page-stack work-shifts-page">
+  <section class="card page-hero">
+    <div class="page-section-title">
+      <div>
+        <h1>Migrar turnos a Chatwoot</h1>
+        <p>Vista previa: todavía no se guardó nada. Revisa los turnos y confirma al final.</p>
+      </div>
+      <a class="btn secondary" href="{{ url_for('turnos_trabajo.turnos_trabajo') }}">Volver</a>
+    </div>
+
+    <div class="ws-resumen top-space">
+      <div><strong>{{ previa.migrados|length }}</strong><span class="small">agentes de Chatwoot</span></div>
+      <div><strong>{{ previa.sin_turno }}</strong><span class="small">quedan en Sin turno</span></div>
+      <div><strong>{{ previa.manuales|length }}</strong><span class="small">se conservan fuera de Chatwoot</span></div>
+      <div><strong>{{ previa.descartados }}</strong><span class="small">registros duplicados o sin turno se descartan</span></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Agentes de Chatwoot</h2>
+    <p class="small">El turno se toma del registro actual con el mismo email o, si no lo hay, con el mismo nombre.</p>
+    <div class="table-wrap top-space">
+      <table class="ws-tabla">
+        <thead><tr><th>Agente</th><th>Email</th><th>Turno</th></tr></thead>
+        <tbody>
+          {% for m in previa.migrados %}
+            <tr><td><strong>{{ m.nombre }}</strong></td><td><span class="small">{{ m.email or "—" }}</span></td><td>{{ m.turno }}</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  {% if previa.manuales %}
+    <section class="card">
+      <h2>Se conservan fuera de Chatwoot</h2>
+      <p class="small">Tienen turno pero no aparecen en Chatwoot. Siguen contando en los reportes; podrás quitarlos desde la tabla.</p>
+      <ul class="top-space">
+        {% for nombre in previa.manuales %}<li>{{ nombre }}</li>{% endfor %}
+      </ul>
+    </section>
+  {% endif %}
+
+  <section class="card">
+    <form method="post" action="{{ url_for('turnos_trabajo.confirmar_migracion') }}" class="ws-confirmar"
+      data-processing-message="Migrando turnos..."
+      data-confirm="Se guardará la nueva lista. El estado actual queda respaldado antes del cambio." data-confirm-accept="Confirmar migración">
+      <p class="small">Antes de guardar se hace un respaldo completo de la lista actual.</p>
+      <button type="submit">Confirmar migración</button>
+    </form>
+  </section>
+</div>
+{% endblock %}

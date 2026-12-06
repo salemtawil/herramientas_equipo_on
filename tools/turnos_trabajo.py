@@ -3,18 +3,7 @@ import logging
 from flask import Blueprint, flash, redirect, render_template, request, url_for
 
 from utils.errores import mensaje_error_publico
-from utils.turnos_trabajo_store import (
-    cargar_estado,
-    construir_tablero,
-    importar_agents_csv,
-    limpiar_asignaciones_turnos,
-    mover_agente,
-    mover_agentes_masivo,
-    obtener_estado_almacenamiento,
-    obtener_turnos_ordenados,
-    set_agente_activo,
-    vaciar_agentes,
-)
+import utils.turnos_trabajo_store as store
 
 
 turnos_trabajo_bp = Blueprint("turnos_trabajo", __name__)
@@ -25,65 +14,130 @@ def limpiar_texto(valor):
     return str(valor or "").strip()
 
 
+def _volver():
+    return redirect(url_for("turnos_trabajo.turnos_trabajo"))
+
+
+def _avisar_error(exc, prefijo):
+    """Los errores del store llevan mensajes propios y seguros; el resto se generaliza."""
+    if isinstance(exc, store.TurnosTrabajoStorageError):
+        flash(f"{prefijo}: {exc}", "warning")
+    else:
+        flash(mensaje_error_publico(exc, prefijo), "warning")
+
+
 @turnos_trabajo_bp.route("/turnos-trabajo", methods=["GET"])
 def turnos_trabajo():
-    estado = cargar_estado()
-    tablero = construir_tablero(estado)
-    turnos = obtener_turnos_ordenados(estado)
-    agentes = estado.get("agents", {})
-    activos = sum(1 for agente in agentes.values() if agente.get("active", True))
-    inactivos = len(agentes) - activos
+    estado = store.cargar_estado()
+    turnos = store.obtener_turnos_ordenados(estado)
+    filas = store.construir_tabla(estado)
+    conteos = {turno["id"]: 0 for turno in turnos}
+    for fila in filas:
+        if fila["active"] and fila["shift_id"] in conteos:
+            conteos[fila["shift_id"]] += 1
 
     return render_template(
         "turnos_trabajo.html",
-        tablero=tablero,
+        filas=filas,
         turnos=turnos,
+        conteos=conteos,
+        es_v2=store.es_estado_v2(estado),
+        last_sync_at=estado.get("last_sync_at", ""),
+        sin_turno_id=store.SIN_TURNO_ID,
         history=estado.get("history", [])[:15],
-        updated_at=estado.get("updated_at", ""),
-        total_agentes=len(agentes),
-        activos=activos,
-        inactivos=inactivos,
-        storage_status=obtener_estado_almacenamiento(),
+        storage_status=store.obtener_estado_almacenamiento(),
     )
 
 
-@turnos_trabajo_bp.route("/turnos-trabajo/importar", methods=["POST"])
-def importar_agentes():
-    archivo = request.files.get("archivo")
-    if not archivo or not archivo.filename:
-        flash("Selecciona un archivo CSV de agentes.", "warning")
-        return redirect(url_for("turnos_trabajo.turnos_trabajo"))
-
+@turnos_trabajo_bp.route("/turnos-trabajo/migracion", methods=["GET"])
+def migracion():
     try:
-        resultado = importar_agents_csv(archivo)
+        previa = store.obtener_vista_previa_migracion()
+    except Exception as exc:
+        logger.exception("Error preparando la vista previa de migración de turnos")
+        _avisar_error(exc, "No se pudo preparar la vista previa")
+        return _volver()
+
+    if previa is None:
+        flash("Los turnos ya usan los agentes de Chatwoot.", "success")
+        return _volver()
+
+    return render_template("turnos_trabajo_migracion.html", previa=previa)
+
+
+@turnos_trabajo_bp.route("/turnos-trabajo/migracion", methods=["POST"])
+def confirmar_migracion():
+    try:
+        resumen = store.confirmar_migracion()
+    except Exception as exc:
+        logger.exception("Error confirmando la migración de turnos")
+        _avisar_error(exc, "No se pudo completar la migración")
+        return _volver()
+
+    if resumen.get("ya_migrado"):
+        flash("Los turnos ya usan los agentes de Chatwoot.", "success")
+    else:
         flash(
-            "CSV importado: "
-            f"{resultado['nuevos']} nuevos, "
-            f"{resultado['vinculados']} vinculados, "
-            f"{resultado['actualizados']} actualizados, "
-            f"{resultado['sin_user_id']} sin User ID.",
+            f"Migración completada: {resumen['migrados']} agentes de Chatwoot, "
+            f"{resumen['manuales']} manuales y {resumen['descartados']} registros descartados.",
+            "success",
+        )
+    return _volver()
+
+
+@turnos_trabajo_bp.route("/turnos-trabajo/sincronizar", methods=["POST"])
+def sincronizar():
+    try:
+        resumen = store.sincronizar_con_chatwoot()
+        flash(
+            f"Sincronizado con Chatwoot: {resumen['nuevos']} nuevos, "
+            f"{resumen['actualizados']} actualizados, {resumen['salieron']} ya no están.",
             "success",
         )
     except Exception as exc:
-        logger.exception("Error importando agents.csv")
-        flash(mensaje_error_publico(exc, "No se pudo importar el CSV"), "warning")
+        logger.exception("Error sincronizando turnos con Chatwoot")
+        _avisar_error(exc, "No se pudo sincronizar")
+    return _volver()
 
-    return redirect(url_for("turnos_trabajo.turnos_trabajo"))
 
-
-@turnos_trabajo_bp.route("/turnos-trabajo/mover-masivo", methods=["POST"])
-def mover_masivo():
+@turnos_trabajo_bp.route("/turnos-trabajo/guardar", methods=["POST"])
+def guardar_cambios():
     agent_ids = request.form.getlist("agent_id")
     shift_ids = request.form.getlist("shift_id")
+    activos = set(request.form.getlist("activo"))
 
     try:
-        cambios = mover_agentes_masivo(zip(agent_ids, shift_ids))
-        flash(f"{cambios} cambios de turno guardados.", "success")
+        cambios = store.guardar_cambios_agentes(
+            (agent_id, shift_id, agent_id in activos) for agent_id, shift_id in zip(agent_ids, shift_ids)
+        )
+        flash(f"{cambios} cambios guardados." if cambios else "No había cambios para guardar.", "success")
     except Exception as exc:
-        logger.exception("Error moviendo agentes en lote")
-        flash(mensaje_error_publico(exc, "No se pudieron guardar los cambios masivos"), "warning")
+        logger.exception("Error guardando cambios de turnos")
+        _avisar_error(exc, "No se pudieron guardar los cambios")
+    return _volver()
 
-    return redirect(url_for("turnos_trabajo.turnos_trabajo"))
+
+@turnos_trabajo_bp.route("/turnos-trabajo/turnos/<shift_id>/visible", methods=["POST"])
+def turno_visible(shift_id):
+    visible = request.form.get("visible") == "1"
+    try:
+        store.set_turno_visible(shift_id, visible)
+        flash("Turno visible." if visible else "Turno oculto.", "success")
+    except Exception as exc:
+        logger.exception("Error cambiando la visibilidad de un turno")
+        _avisar_error(exc, "No se pudo actualizar el turno")
+    return _volver()
+
+
+@turnos_trabajo_bp.route("/turnos-trabajo/agentes/<agent_id>/quitar", methods=["POST"])
+def quitar_agente(agent_id):
+    try:
+        store.quitar_agente(agent_id)
+        flash("Agente quitado de turnos.", "success")
+    except Exception as exc:
+        logger.exception("Error quitando agente de turnos")
+        _avisar_error(exc, "No se pudo quitar el agente")
+    return _volver()
 
 
 @turnos_trabajo_bp.route("/turnos-trabajo/limpiar-asignaciones", methods=["POST"])
@@ -91,59 +145,12 @@ def limpiar_asignaciones():
     confirmacion = limpiar_texto(request.form.get("confirmacion")).upper()
     if confirmacion != "SI":
         flash("Escribe SI para confirmar que quieres mover todos los agentes a Sin turno.", "warning")
-        return redirect(url_for("turnos_trabajo.turnos_trabajo"))
+        return _volver()
 
     try:
-        cambios = limpiar_asignaciones_turnos()
+        cambios = store.limpiar_asignaciones_turnos()
         flash(f"{cambios} agentes fueron movidos a Sin turno.", "success")
     except Exception as exc:
         logger.exception("Error limpiando asignaciones de turnos")
-        flash(mensaje_error_publico(exc, "No se pudieron limpiar las asignaciones"), "warning")
-
-    return redirect(url_for("turnos_trabajo.turnos_trabajo"))
-
-
-@turnos_trabajo_bp.route("/turnos-trabajo/vaciar-agentes", methods=["POST"])
-def vaciar_lista_agentes():
-    confirmacion = limpiar_texto(request.form.get("confirmacion")).upper()
-    if confirmacion != "BORRAR":
-        flash("Escribe BORRAR para confirmar que quieres vaciar la lista de agentes.", "warning")
-        return redirect(url_for("turnos_trabajo.turnos_trabajo"))
-
-    try:
-        eliminados = vaciar_agentes()
-        flash(f"Lista limpiada: {eliminados} agentes eliminados. Ahora puedes importar el CSV limpio.", "success")
-    except Exception as exc:
-        logger.exception("Error vaciando agentes de turnos")
-        flash(mensaje_error_publico(exc, "No se pudo vaciar la lista de agentes"), "warning")
-
-    return redirect(url_for("turnos_trabajo.turnos_trabajo"))
-
-
-@turnos_trabajo_bp.route("/turnos-trabajo/mover", methods=["POST"])
-def mover():
-    agent_id = limpiar_texto(request.form.get("agent_id"))
-    shift_id = limpiar_texto(request.form.get("shift_id"))
-
-    try:
-        mover_agente(agent_id, shift_id)
-        flash("Agente movido correctamente.", "success")
-    except Exception as exc:
-        logger.exception("Error moviendo agente")
-        flash(mensaje_error_publico(exc, "No se pudo mover el agente"), "warning")
-
-    return redirect(url_for("turnos_trabajo.turnos_trabajo"))
-
-
-@turnos_trabajo_bp.route("/turnos-trabajo/agentes/<agent_id>/estado", methods=["POST"])
-def cambiar_estado_agente(agent_id):
-    active = request.form.get("active") == "1"
-
-    try:
-        set_agente_activo(agent_id, active)
-        flash("Estado del agente actualizado.", "success")
-    except Exception as exc:
-        logger.exception("Error actualizando agente")
-        flash(mensaje_error_publico(exc, "No se pudo actualizar el agente"), "warning")
-
-    return redirect(url_for("turnos_trabajo.turnos_trabajo"))
+        _avisar_error(exc, "No se pudieron limpiar las asignaciones")
+    return _volver()
