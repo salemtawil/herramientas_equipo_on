@@ -732,3 +732,78 @@ def importar_agents_csv(file_storage):
         "actualizados": len(actualizados),
         "sin_user_id": len(sin_user_id),
     }
+
+
+# ---------------------------------------------------------------------------
+# Chatwoot y migración a la versión 2
+# ---------------------------------------------------------------------------
+
+SUPABASE_BACKUP_V1_ID = "main-backup-v1"
+BACKUP_V1_FILENAME = "turnos_trabajo.backup-v1.json"
+
+
+def es_estado_v2(estado):
+    return (estado or {}).get("version") == 2
+
+
+def listar_agentes_chatwoot():
+    """Agentes de la cuenta de Chatwoot (solo lectura)."""
+    try:
+        from utils.chatwoot_reportes import ChatwootClient, _normalizar_lista_respuesta
+
+        return _normalizar_lista_respuesta(ChatwootClient().listar_agentes())
+    except Exception as exc:
+        raise TurnosTrabajoStorageError("No se pudo leer la lista de agentes de Chatwoot.") from exc
+
+
+def guardar_respaldo_v1(estado):
+    """Copia completa del estado previo a la migración, en Supabase o en archivo."""
+    if usar_supabase():
+        client = _crear_supabase_client()
+        _ejecutar_supabase(
+            client.table(SUPABASE_TABLE).upsert(
+                {"id": SUPABASE_BACKUP_V1_ID, "state": estado, "updated_at": _ahora_iso()}
+            )
+        )
+        return
+
+    ruta = os.path.join(os.path.dirname(obtener_store_path()) or ".", BACKUP_V1_FILENAME)
+    os.makedirs(os.path.dirname(ruta) or ".", exist_ok=True)
+    with open(ruta, "w", encoding="utf-8") as fh:
+        json.dump(estado, fh, ensure_ascii=False, indent=2)
+
+
+def obtener_vista_previa_migracion():
+    """Resumen de la migración sin guardar nada. ``None`` si ya es v2."""
+    from utils.turnos_migracion import previsualizar_migracion
+
+    estado = cargar_estado()
+    if es_estado_v2(estado):
+        return None
+    return previsualizar_migracion(estado, listar_agentes_chatwoot())
+
+
+def confirmar_migracion():
+    from utils.turnos_migracion import previsualizar_migracion
+
+    estado = cargar_estado()
+    if es_estado_v2(estado):
+        return {"ya_migrado": True}
+
+    resultado = previsualizar_migracion(estado, listar_agentes_chatwoot())
+    guardar_respaldo_v1(estado)
+    nuevo = resultado["estado_nuevo"]
+    resumen = {
+        "migrados": len(resultado["migrados"]),
+        "manuales": len(resultado["manuales"]),
+        "descartados": resultado["descartados"],
+    }
+    agregar_historial(
+        nuevo,
+        "migrate_v2",
+        f"Migración a Chatwoot: {resumen['migrados']} migrados, {resumen['manuales']} manuales, "
+        f"{resumen['descartados']} descartados.",
+        after=resumen,
+    )
+    guardar_estado(nuevo)
+    return resumen
