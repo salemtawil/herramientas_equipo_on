@@ -27,6 +27,7 @@
   {% if resultado %}
     <p>{{ resultado.resumen }}</p>
     {% if resultado.modelo %}<p class="small">Auditado con {{ resultado.modelo }}</p>{% endif %}
+    {% if resultado.incidencias_sistema %}<p class="small">Incidencias del día consideradas: {% for i in resultado.incidencias_sistema %}{{ etiqueta_incidencia(i) }}{% if not loop.last %} · {% endif %}{% endfor %}</p>{% endif %}
     <div class="grid top-space">
       <div class="metric"><div class="label">{{ "Cobertura" if manual else "% verificable" }}</div><div class="value ac-config__valor">{{ resultado.pct_verificable|decimal_es(0) if resultado.pct_verificable is not none else "—" }} %</div></div>
       <div class="metric"><div class="label">Resolución</div><div class="value ac-config__valor">{{ etiquetas_resolucion.get(resultado.estado_resolucion, "—") }}</div></div>

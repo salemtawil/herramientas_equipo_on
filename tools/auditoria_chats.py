@@ -33,6 +33,7 @@ from utils.auditoria_chats_store import AuditoriaChatsConfigError, AuditoriaChat
 from utils.auditoria_chats_transcripcion import _etiquetas_adjuntos, _mensajes_v2, mensajes_utiles
 from utils.chatwoot_reportes import ChatwootClient, _obtener_timezone, _timezone
 from utils.errores import mensaje_error_publico
+from utils.auditoria_incidencias import etiqueta as etiqueta_incidencia
 from utils.ia_chat import obtener_config_ia
 from utils.panel_auditorias_graficos import chats_por_agente, resultados_por_agente
 from utils.turnos_trabajo_store import obtener_turnos_configurados
@@ -841,6 +842,7 @@ def ver_chat(chat_id):
         pauta=pauta,
         criterio=pautas.criterio_de_lote(lote),
         motivo_nombre_opcional=pautas.MOTIVO_NOMBRE_OPCIONAL,
+        etiqueta_incidencia=etiqueta_incidencia,
         resultados_qa=RESULTADOS,
         etiquetas_resultados=pauta.etiquetas_resultados,
         estados_qa=pauta.estados,

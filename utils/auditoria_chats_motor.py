@@ -31,6 +31,7 @@ from utils.auditoria_chats_rubrica import (
     validar_evaluacion,
 )
 from utils.auditoria_chats_store import AuditoriaChatsError
+from utils import auditoria_incidencias as incidencias_sistema
 from utils import auditoria_pauta as pautas
 from utils.auditoria_chats_transcripcion import (
     construir_transcripcion,
@@ -560,11 +561,15 @@ def _evaluar_chat_qa(store, lote, config_ia):
             metricas=detalle.get("metricas") or {},
             periodo=detalle.get("periodo") or {},
         )
+        incidencias = []
         if pauta.es_manual:
             extra = clasificacion.get("secciones_extra") or []
             todas = store.secciones_manual(version, pautas.codigos_para_chat(pauta.rubrica, extra))
             secciones = pautas.secciones_para_chat(pauta.rubrica, todas, extra)
-            mensajes = pautas.construir_mensajes_evaluacion(pauta=pauta, secciones=secciones, **datos)
+            dia = incidencias_sistema.dia_local(chat.get("conversacion_fecha"), _obtener_timezone(_timezone()))
+            incidencias = incidencias_sistema.para_fecha(incidencias_sistema.leer(store), dia)
+            mensajes = pautas.construir_mensajes_evaluacion(pauta=pauta, secciones=secciones, incidencias=incidencias,
+                                                            **datos)
         else:
             indice = store.indice_manual(version)
             generales, procedimientos, extra = codigos_para(clasificacion, [s["codigo"] for s in indice])
@@ -587,6 +592,8 @@ def _evaluar_chat_qa(store, lote, config_ia):
         )
     )
     resultado.update(modelo=modelo, pauta_version=pauta.version, secciones=[s["codigo"] for s in secciones])
+    if pauta.es_manual:
+        resultado["incidencias_sistema"] = incidencias
     marcado = pauta.requiere_revision(resultado)
     store.actualizar_chat(
         chat["id"],
