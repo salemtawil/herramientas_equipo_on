@@ -296,6 +296,16 @@ Si el manual activo no trae una rúbrica válida (tabla de criterios y bandas), 
 - La Auditoría CSAT recibe además las secciones generales del manual activo (1.1.1, 1.1.3, 1.1.7) y las del motivo que se detecta en el comentario o la transcripción (hasta 12.000 caracteres). En Modo prueba no consulta Supabase y audita sin el manual. Cada período guarda la versión del manual que usó.
 - Base de datos: ejecuta la última parte de `supabase_chat_audits.sql` (tabla `chat_audit_manual_versions`) y de `supabase_csat_audits.sql` (columna `manual_version`).
 
+### Incidencias del sistema
+
+En el Panel de auditorías (`/auditorias/`) se registran las fallas del sistema de cada día. Por ejemplo: «03/12, de 10:00 a 14:00, se cayó el He llegado».
+
+- **Qué hace la IA:** al auditar chats con la rúbrica del manual y negativos de CSAT, recibe las incidencias del día local de cada conversación (zona horaria `CHATWOOT_TIMEZONE`). Si el problema del cliente vino de la falla, no se lo carga al agente: en chats, las verificaciones de resolución afectadas quedan en «no aplica»; en CSAT, el negativo queda como no atribuible. La IA cita la incidencia en su explicación.
+- **Qué no cambia:** la incidencia **no autoriza al agente a confirmar la falla al cliente**. Si lo hace sin autorización, sigue siendo un incumplimiento. El resto de la conducta del agente se evalúa igual.
+- **Desde cuándo vale:** para lo que se audite después de registrarla. Lo ya auditado no se recalcula.
+- **Página del chat:** muestra qué incidencias se tuvieron en cuenta.
+- **Tabla:** `audit_system_incidents`, que se crea con `supabase_audit_incidents.sql`. Si no existe o falla, las auditorías siguen sin incidencias y el Panel muestra un aviso.
+
 ### Llamadas de Multiadmin e informe PDF
 
 - En los lotes QA-1.1 se traen **todas** las llamadas analizadas en Multiadmin (Análisis de llamadas) de los agentes del lote y en sus fechas, incluidas las de buzón de voz o sin conversación (quedan etiquetadas y se evalúan). El puntaje se muestra por separado: llamadas con conversación y buzón de voz, porque los buzones suelen puntuar 95–100 y taparían la atención real; los criterios más bajos salen de las llamadas con conversación. Se usa el mismo acceso de Multiadmin que Usuarios activos (`MULTIADMIN_ID_TOKEN` / `MULTIADMIN_REFRESH_TOKEN`); solo se lee, nunca se modifica nada en Multiadmin.
