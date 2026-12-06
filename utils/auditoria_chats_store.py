@@ -13,6 +13,7 @@ TABLA_VERSIONES_MANUAL = "chat_audit_manual_versions"
 ESTADOS_LOTE_EN_CURSO = ("muestreando", "auditando", "limite_diario", "con_errores")
 TABLA_LLAMADAS = "chat_audit_calls"
 TABLA_EMPAREJAMIENTOS = "chat_audit_agentes_llamadas"
+TABLA_INCIDENCIAS = "audit_system_incidents"
 
 
 class AuditoriaChatsError(Exception):
@@ -196,6 +197,19 @@ class SupabaseAuditoriaStore:
         self._execute(self.client.table(TABLA_MANUAL).delete().eq("version", version))
         self._execute(self.client.table(TABLA_VERSIONES_MANUAL).delete().eq("version", version))
 
+    # Incidencias del sistema (ver utils/auditoria_incidencias.py)
+    def listar_incidencias(self, desde):
+        return self._execute(
+            self.client.table(TABLA_INCIDENCIAS).select("*").gte("fecha_fin", desde)
+            .order("fecha_inicio", desc=True).order("creado_en", desc=True)
+        )
+
+    def crear_incidencia(self, datos):
+        return self._uno(self.client.table(TABLA_INCIDENCIAS).insert(dict(datos)))
+
+    def borrar_incidencia(self, incidencia_id):
+        self._execute(self.client.table(TABLA_INCIDENCIAS).delete().eq("id", incidencia_id))
+
     def lotes_en_curso(self):
         return self._execute(
             self.client.table(TABLA_LOTES).select("id,etiqueta,estado,alcance_detalle").in_("estado", list(ESTADOS_LOTE_EN_CURSO))
@@ -260,6 +274,7 @@ class MemoriaAuditoriaStore:
         self.versiones_manual = {}
         self.llamadas = {}
         self.emparejados = {}
+        self.incidencias = {}
         self._contador = 0
 
     def _orden(self):
@@ -377,6 +392,19 @@ class MemoriaAuditoriaStore:
     def borrar_version_manual(self, version):
         self.manual.pop(version, None)
         self.versiones_manual.pop(version, None)
+
+    def listar_incidencias(self, desde):
+        filas = [i for i in self.incidencias.values() if i["fecha_fin"] >= desde]
+        filas.sort(key=lambda i: (i["fecha_inicio"], i["_orden"]), reverse=True)
+        return copy.deepcopy(filas)
+
+    def crear_incidencia(self, datos):
+        fila = dict(datos, id=str(uuid.uuid4()), creado_en=_ahora_iso(), _orden=self._orden())
+        self.incidencias[fila["id"]] = fila
+        return copy.deepcopy(fila)
+
+    def borrar_incidencia(self, incidencia_id):
+        self.incidencias.pop(incidencia_id, None)
 
     def lotes_en_curso(self):
         return copy.deepcopy([l for l in self.lotes.values() if l.get("estado") in ESTADOS_LOTE_EN_CURSO])
