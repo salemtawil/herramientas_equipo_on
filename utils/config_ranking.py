@@ -18,28 +18,21 @@ CONFIG_RANKING_TURNOS = {
         "mins_salientes": 0.15,
         "perdidas": 0.25,
     },
-    "Madrugada": {
+    "Mañana": {
         "llamadas": 0.20,
         "salientes": 0.15,
         "mins_llamadas": 0.30,
         "mins_salientes": 0.20,
         "perdidas": 0.35,
     },
-    "Media noche": {
+    "Noche": {
         "llamadas": 0.20,
         "salientes": 0.10,
         "mins_llamadas": 0.35,
         "mins_salientes": 0.20,
         "perdidas": 0.35,
     },
-    "Oficina": {
-        "llamadas": 0.30,
-        "salientes": 0.20,
-        "mins_llamadas": 0.20,
-        "mins_salientes": 0.15,
-        "perdidas": 0.25,
-    },
-    "Tarde/Noche": {
+    "Tarde": {
         "llamadas": 0.30,
         "salientes": 0.20,
         "mins_llamadas": 0.20,

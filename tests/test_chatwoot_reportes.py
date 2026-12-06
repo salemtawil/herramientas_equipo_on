@@ -14,13 +14,13 @@ from utils.chatwoot_reportes import (
 
 
 TURNOS_TEST = {
-    "Oficina": ["Ana Perez"],
-    "Tarde/Noche": ["Luis Gomez"],
-    "Media noche": [],
+    "Mañana": ["Ana Perez"],
+    "Tarde": ["Luis Gomez"],
+    "Noche": [],
 }
 
 TURNOS_MEDIA_NOCHE_TEST = {
-    "Media noche": ["Ana Perez"],
+    "Noche": ["Ana Perez"],
 }
 
 

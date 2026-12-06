@@ -5,7 +5,7 @@
 # =========================================
 
 TURNOS_FIJOS = {
-    "Oficina": [
+    "Mañana": [
         "Abrahan",
         "Alejandro",
         "Alvaro",
@@ -17,20 +17,18 @@ TURNOS_FIJOS = {
         "Jolmarys",
         "Oscar Chirino",
         "Simon",
-    ],
-    "Madrugada": [
         "Caridad",
         "Maria",
         "Camila Paez",
         "Genessis Marin",
         "Nathali",
     ],
-    "Media noche": [
+    "Noche": [
         "Antonio",
         "Zahra",
         "Rigoberto",
     ],
-    "Tarde/Noche": [
+    "Tarde": [
         "Alex",
         "Ana",
         "Augusto",

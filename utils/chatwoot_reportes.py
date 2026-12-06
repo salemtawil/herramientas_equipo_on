@@ -35,10 +35,9 @@ MEDIA_NOCHE_HORA_INICIO = "21:00"
 MEDIA_NOCHE_HORA_FIN_CORTA = "05:30"
 MEDIA_NOCHE_HORA_FIN_DEFAULT = "06:30"
 HORARIOS_TURNOS_CHATWOOT = {
-    "Oficina": ("08:00", "16:30"),
-    "Madrugada": ("04:00", "12:30"),
-    "Media noche": ("21:00", MEDIA_NOCHE_HORA_FIN_DEFAULT),
-    "Tarde/Noche": ("12:00", "21:30"),
+    "Mañana": ("04:00", "12:30"),
+    "Tarde": ("12:00", "21:30"),
+    "Noche": ("21:00", MEDIA_NOCHE_HORA_FIN_DEFAULT),
 }
 
 
@@ -211,7 +210,7 @@ def construir_rango_media_noche(fecha_texto=None, hora_fin_texto=None):
     hora_fin_texto = hora_fin_texto or MEDIA_NOCHE_HORA_FIN_DEFAULT
     hora_fin = _parsear_hora(hora_fin_texto, "La hora de fin de media noche")
     if hora_fin_texto not in {MEDIA_NOCHE_HORA_FIN_CORTA, MEDIA_NOCHE_HORA_FIN_DEFAULT}:
-        raise ValueError("El fin de Media noche debe ser 05:30 o 06:30.")
+        raise ValueError("El fin del turno Noche debe ser 05:30 o 06:30.")
 
     inicio = datetime.combine(fecha - timedelta(days=1), time(21, 0), tzinfo=tz)
     fin_programado = datetime.combine(fecha, hora_fin, tzinfo=tz) + timedelta(seconds=59)
@@ -256,10 +255,10 @@ def construir_rangos_turno_chatwoot(fecha, turno, hora_fin_media_noche=None):
     tz = _obtener_timezone(tz_name)
     ahora = datetime.now(tz)
 
-    if turno == "Media noche":
+    if turno == "Noche":
         hora_fin_texto = hora_fin_media_noche or MEDIA_NOCHE_HORA_FIN_DEFAULT
         if hora_fin_texto not in {MEDIA_NOCHE_HORA_FIN_CORTA, MEDIA_NOCHE_HORA_FIN_DEFAULT}:
-            raise ValueError("El fin de Media noche debe ser 05:30 o 06:30.")
+            raise ValueError("El fin del turno Noche debe ser 05:30 o 06:30.")
         hora_fin = _parsear_hora(hora_fin_texto, "La hora de fin de media noche")
         segmentos = [
             (
@@ -332,7 +331,7 @@ def construir_consultas_turnos_chatwoot(
         rango = construir_rango_chatwoot_fechas(fecha_inicio.isoformat(), fecha_fin.isoformat())
         return [{"turno": None, "rango": rango}]
 
-    turnos = ["Media noche"]
+    turnos = ["Noche"]
 
     consultas = []
     for fecha in _fechas_inclusivas(fecha_inicio, fecha_fin):

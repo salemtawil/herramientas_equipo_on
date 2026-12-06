@@ -87,7 +87,7 @@
           <label class="small" for="tipo_rango_chatwoot">Tipo de reporte</label>
           <select id="tipo_rango_chatwoot" name="tipo_rango_chatwoot">
             <option value="diario" {% if tipo_rango_chatwoot != 'media_noche' %}selected{% endif %}>Turnos del día</option>
-            <option value="media_noche" {% if tipo_rango_chatwoot == 'media_noche' %}selected{% endif %}>Media noche 21:00-06:30</option>
+            <option value="media_noche" {% if tipo_rango_chatwoot == 'media_noche' %}selected{% endif %}>Noche 21:00-06:30</option>
           </select>
         </div>
 
@@ -133,7 +133,7 @@
       </div>
     </form>
 
-    <p class="small top-space">Hoy consulta desde las 00:00 hasta este momento. Ayer y rango de fecha consultan días completos hasta las 23:59. Media noche se consulta en dos tramos, 21:00-23:59 y 00:00-06:30, con opción de cerrar a las 05:30. Todo se calcula en zona Venezuela.</p>
+    <p class="small top-space">Hoy consulta desde las 00:00 hasta este momento. Ayer y rango de fecha consultan días completos hasta las 23:59. El turno Noche se consulta en dos tramos, 21:00-23:59 y 00:00-06:30, con opción de cerrar a las 05:30. Todo se calcula en zona Venezuela.</p>
 
     {% if metadata_fuente %}
       <div class="success top-space">

@@ -6,9 +6,9 @@ import utils.turnos_trabajo_store as store
 from utils.turnos import obtener_turno
 
 SHIFTS = [
-    {"id": "madrugada", "name": "Madrugada", "order": 0, "active": True},
+    {"id": "madrugada", "name": "Mañana", "order": 0, "active": True},
     {"id": "admin", "name": "Admin", "order": 1, "active": True},
-    {"id": "oficina", "name": "Oficina", "order": 2, "active": False},
+    {"id": "ventas", "name": "Ventas", "order": 2, "active": False},
     {"id": "sin-turno", "name": "Sin turno", "order": 3, "active": True},
 ]
 
@@ -42,7 +42,7 @@ def _estado_v2():
             "cw:3": _agente_v2(3, "Diego Cova", "dc@x.com"),
             "cw:4": _agente_v2(4, "Ana Ofi", "ana@x.com"),
         },
-        "assignments": {"cw:1": "madrugada", "cw:2": "madrugada", "cw:3": "sin-turno", "cw:4": "oficina"},
+        "assignments": {"cw:1": "madrugada", "cw:2": "madrugada", "cw:3": "sin-turno", "cw:4": "ventas"},
         "history": [],
     }
 
@@ -58,20 +58,20 @@ def estado_v2():
 
 def test_config_expone_conocidos_sin_turno(estado_v2):
     cfg = store.obtener_turnos_configurados()
-    assert cfg["Madrugada"] == ["Diego B", "Maria Rivas"]
-    assert "Oficina" not in cfg
+    assert cfg["Mañana"] == ["Diego B", "Maria Rivas"]
+    assert "Ventas" not in cfg
     assert {"diego cova", "ana ofi"} <= cfg.sin_turno
 
 
 def test_conocido_sin_turno_no_hereda_turno_por_primer_nombre(estado_v2):
     cfg = store.obtener_turnos_configurados()
     assert obtener_turno("Diego Cova", cfg) == "Sin asignar"
-    assert obtener_turno("Diego B", cfg) == "Madrugada"
+    assert obtener_turno("Diego B", cfg) == "Mañana"
 
 
 def test_desconocido_conserva_respaldo_por_primer_nombre(estado_v2):
     cfg = store.obtener_turnos_configurados()
-    assert obtener_turno("Diego", cfg) == "Madrugada"
+    assert obtener_turno("Diego", cfg) == "Mañana"
 
 
 def test_nombre_completo_prefiere_name():
@@ -243,9 +243,9 @@ def test_guardar_cambios_quita_marca_de_nuevo(estado_v2):
 
 def test_ocultar_y_mostrar_turno(estado_v2):
     store.set_turno_visible("madrugada", False)
-    assert "Madrugada" not in store.obtener_turnos_configurados()
+    assert "Mañana" not in store.obtener_turnos_configurados()
     store.set_turno_visible("madrugada", True)
-    assert "Madrugada" in store.obtener_turnos_configurados()
+    assert "Mañana" in store.obtener_turnos_configurados()
 
 
 def test_no_se_puede_ocultar_sin_turno(estado_v2):
@@ -326,7 +326,7 @@ def test_pagina_v2_muestra_tabla(cliente, estado_v2):
     html = cliente.get("/turnos-trabajo").get_data(as_text=True)
     assert "Sincronizar con Chatwoot" in html
     assert "Diego Cova" in html and "table-wrap" in html
-    assert "Madrugada (oculto)" not in html and "Oficina (oculto)" in html
+    assert "Mañana (oculto)" not in html and "Ventas (oculto)" in html
 
 
 def test_vista_previa_muestra_resumen(cliente, estado_v1, monkeypatch):
@@ -345,8 +345,8 @@ def test_confirmar_migracion_dos_veces(cliente, estado_v1, monkeypatch):
 
 
 def test_turno_visible_y_quitar_desde_rutas(cliente, estado_v2):
-    cliente.post("/turnos-trabajo/turnos/oficina/visible", data={"visible": "1"})
-    assert "Oficina" in store.obtener_turnos_configurados()
+    cliente.post("/turnos-trabajo/turnos/ventas/visible", data={"visible": "1"})
+    assert "Ventas" in store.obtener_turnos_configurados()
     html = cliente.post("/turnos-trabajo/agentes/cw:1/quitar", follow_redirects=True).get_data(as_text=True)
     assert "Solo se pueden quitar agentes que ya no están en Chatwoot." in html
 
@@ -431,3 +431,36 @@ def test_chatwoot_sin_agentes_se_rechaza(monkeypatch):
     monkeypatch.setattr(cw, "ChatwootClient", ClienteVacio)
     with pytest.raises(store.TurnosTrabajoStorageError, match="Chatwoot no devolvió agentes"):
         store.listar_agentes_chatwoot()
+
+
+# ---------- Renombre de turnos (2026-12-05) ----------
+
+
+def test_estado_guardado_usa_nombres_nuevos_y_sin_oficina():
+    viejo = _estado_v2()
+    viejo["shifts"] = [
+        {"id": "oficina", "name": "Oficina", "order": 0, "active": True},
+        {"id": "madrugada", "name": "Madrugada", "order": 1, "active": True},
+        {"id": "media-noche", "name": "Media noche", "order": 2, "active": True},
+        {"id": "tarde-noche", "name": "Tarde/Noche", "order": 3, "active": True},
+        {"id": "sin-turno", "name": "Sin turno", "order": 4, "active": True},
+    ]
+    viejo["assignments"]["cw:2"] = "tarde-noche"
+    viejo["assignments"]["cw:3"] = "media-noche"
+    viejo["assignments"]["cw:4"] = "oficina"
+    store.guardar_estado_archivo(viejo)
+    estado = store.cargar_estado()
+    assert [s["name"] for s in store.obtener_turnos_ordenados(estado)] == ["Mañana", "Tarde", "Noche", "Sin turno"]
+    assert estado["assignments"]["cw:4"] == "sin-turno"  # estaba en Oficina
+    cfg = store.obtener_turnos_configurados()
+    assert cfg["Mañana"] == ["Diego B"] and cfg["Tarde"] == ["Maria Rivas"] and cfg["Noche"] == ["Diego Cova"]
+
+
+def test_horarios_y_ranking_con_nombres_nuevos():
+    from utils.chatwoot_reportes import HORARIOS_TURNOS_CHATWOOT
+    from utils.config_ranking import CONFIG_RANKING_TURNOS
+
+    assert HORARIOS_TURNOS_CHATWOOT == {"Mañana": ("04:00", "12:30"), "Noche": ("21:00", "06:30"), "Tarde": ("12:00", "21:30")}
+    for viejo in ("Madrugada", "Media noche", "Tarde/Noche", "Oficina"):
+        assert viejo not in CONFIG_RANKING_TURNOS
+    assert {"Mañana", "Noche", "Tarde"} <= set(CONFIG_RANKING_TURNOS)

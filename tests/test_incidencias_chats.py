@@ -116,7 +116,7 @@ def test_index_carga_y_aparece_en_navegacion(entorno, cliente):
     assert 'href="/incidencias-chats/"' in html
     for campo in ("desde_fecha", "desde_hora", "hasta_fecha", "hasta_hora", "bandejas", "usar_ia", "prueba", "creado_por"):
         assert f'name="{campo}"' in html
-    assert 'data-desde="08:00"' in html and 'data-hasta="16:30"' in html
+    assert 'data-desde="04:00"' in html and 'data-hasta="12:30"' in html
 
 
 def test_index_sin_supabase_permite_modo_prueba(cliente, monkeypatch):

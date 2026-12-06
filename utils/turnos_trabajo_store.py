@@ -14,6 +14,10 @@ SUPABASE_STATE_ID = "main"
 SIN_TURNO_ID = "sin-turno"
 SIN_TURNO_LABEL = "Sin turno"
 HISTORIAL_MAX = 200
+# Turnos renombrados el 2026-12-05 (los ids internos no cambian) y turnos eliminados.
+RENOMBRES_TURNOS = {"Madrugada": "Mañana", "Tarde/Noche": "Tarde", "Media noche": "Noche"}
+ORDEN_TURNOS_DIA = ("Mañana", "Tarde", "Noche")
+TURNOS_ELIMINADOS = {"Oficina"}
 _STORAGE_WARNING = ""
 logger = logging.getLogger(__name__)
 
@@ -260,6 +264,30 @@ def _nuevo_estado_desde_config():
     }
 
 
+def actualizar_turnos(estado):
+    """Aplica renombres y eliminaciones de turnos a un estado leído (idempotente)."""
+    if not estado or not estado.get("shifts"):
+        return estado
+
+    eliminados = {s.get("id") for s in estado["shifts"] if s.get("name") in TURNOS_ELIMINADOS}
+    estado["shifts"] = [s for s in estado["shifts"] if s.get("id") not in eliminados]
+    for turno in estado["shifts"]:
+        turno["name"] = RENOMBRES_TURNOS.get(turno.get("name"), turno.get("name"))
+
+    # Mañana, Tarde y Noche en orden del día, en los mismos puestos que ocupaban.
+    del_dia = [t for t in estado["shifts"] if t.get("name") in ORDEN_TURNOS_DIA]
+    puestos = sorted(t.get("order", 999) for t in del_dia)
+    del_dia.sort(key=lambda t: ORDEN_TURNOS_DIA.index(t["name"]))
+    for turno, orden in zip(del_dia, puestos):
+        turno["order"] = orden
+
+    assignments = estado.get("assignments", {})
+    for agent_id, shift_id in list(assignments.items()):
+        if shift_id in eliminados:
+            assignments[agent_id] = SIN_TURNO_ID
+    return estado
+
+
 def cargar_estado():
     if usar_supabase():
         try:
@@ -277,12 +305,12 @@ def cargar_estado_archivo():
 
     store_path = obtener_store_path()
     if not os.path.exists(store_path):
-        estado = _nuevo_estado_desde_config()
+        estado = actualizar_turnos(_nuevo_estado_desde_config())
         guardar_estado_archivo(estado)
         return estado
 
     with open(store_path, "r", encoding="utf-8") as fh:
-        return json.load(fh)
+        return actualizar_turnos(json.load(fh))
 
 
 def guardar_estado(estado):
@@ -318,7 +346,7 @@ def cargar_estado_supabase():
     data = getattr(response, "data", None) or []
     estado = _normalizar_estado_supabase(data[0]) if data else None
     if estado and estado.get("shifts"):
-        return estado
+        return actualizar_turnos(estado)
 
     estado = cargar_estado_archivo()
     guardar_estado_supabase(estado, client=client)
