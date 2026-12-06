@@ -21,7 +21,7 @@
     </div>
 
     <p class="small top-space">
-      {% if es_v2 %}Última sincronización: {{ last_sync_at or "nunca" }} · {% endif %}
+      {% if es_v2 %}Última sincronización: {{ last_sync_at|replace("T", " ") if last_sync_at else "nunca" }} · {% endif %}
       {{ filas|length }} agentes · Almacenamiento: {{ storage_status.label }}
     </p>
 
