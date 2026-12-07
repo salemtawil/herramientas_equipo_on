@@ -17,10 +17,12 @@
 var COLUMNAS_REVISOR = ['Evaluación revisor', '¿La IA auditó bien?', 'Comentario', 'Revisor'];
 // Columnas con lista Bien / Neutral / Mal y su ayuda.
 var COLUMNAS_EVALUACION = [
-  ['Evaluación revisor', 'Tu evaluación del agente en este criterio: Bien, Neutral o Mal.'],
+  ['Evaluación revisor', 'Tu evaluación del agente en este criterio: Bien (85–100 %), Neutral (75–84 %) o Mal (0–74 %).'],
   ['¿La IA auditó bien?', '¿La IA evaluó bien este criterio? Bien, Neutral o Mal.']
 ];
 var OPCIONES = [['Bien', '#d9ead3'], ['Neutral', '#fff2cc'], ['Mal', '#f4cccc']];
+// Franjas de la Nota IA % que equivalen a Bien / Neutral / Mal.
+var FRANJAS = [['Bien', 85, 101], ['Neutral', 75, 85], ['Mal', 0, 75]];
 var COLOR_ENCABEZADO = '#1f3a5f';
 var COLOR_REVISOR = '#fff4d6';
 var COLOR_ALTERNO = '#f3f6fa';
@@ -58,6 +60,8 @@ function doPost(e) {
     if (encabezadosCoaching.length && filasCoaching.length) {
       escribirCoaching_(libro.insertSheet('Coaching IA'), encabezadosCoaching, filasCoaching);
     }
+
+    escribirResumen_(libro.insertSheet('Resumen'), encabezados, filas.length);
 
     moverACarpeta_(libro);
     return responder_({ ok: true, spreadsheet_url: libro.getUrl(), spreadsheet_name: nombre });
@@ -174,6 +178,46 @@ function enlazarRevisor_(hoja, encabezados, cantidad, encabezadosAsignacion) {
     colRevisorAsignacion + ",FALSE)&\"\",\"\")"
   );
   hoja.getRange(1, colRevisor).setNote('Se completa desde la pestaña «Asignación».');
+}
+
+// Cuántos criterios cayeron en Bien / Neutral / Mal según la IA (por Nota IA %) y según el revisor, con gráfica.
+function escribirResumen_(hoja, encabezados, cantidad) {
+  var colNota = encabezados.indexOf('Nota IA %') + 1;
+  var colRevisor = encabezados.indexOf('Evaluación revisor') + 1;
+  if (colNota < 1 || colRevisor < 1) return;
+  var rango = function (col) {
+    var letra = columnaLetra_(col);
+    return "'Auditoría'!" + letra + '2:' + letra + (cantidad + 1);
+  };
+  var nota = rango(colNota);
+  var revisor = rango(colRevisor);
+  var tabla = [['Franja', 'IA', 'Revisor']];
+  FRANJAS.forEach(function (f) {
+    tabla.push([
+      f[0] + ' (' + f[1] + '–' + Math.min(f[2] - 1, 100) + ' %)',
+      '=COUNTIFS(' + nota + ',">=' + f[1] + '",' + nota + ',"<' + f[2] + '")',
+      '=COUNTIF(' + revisor + ',"' + f[0] + '")'
+    ]);
+  });
+  tabla.push(['Sin evaluar', '', '=COUNTBLANK(' + revisor + ')']);
+  hoja.getRange(1, 1, tabla.length, 3).setValues(tabla);
+  hoja.getRange(1, 1, 1, 3).setFontWeight('bold').setFontColor('#ffffff').setBackground(COLOR_ENCABEZADO);
+  OPCIONES.forEach(function (o, i) { hoja.getRange(i + 2, 1).setBackground(o[1]); });
+  hoja.setColumnWidth(1, 170);
+  hoja.getRange(tabla.length + 2, 1).setValue('Cuenta criterios (una fila de «Auditoría» = un criterio).')
+    .setFontStyle('italic').setFontColor('#666666');
+
+  hoja.insertChart(hoja.newChart()
+    .setChartType(Charts.ChartType.COLUMN)
+    .addRange(hoja.getRange(1, 1, FRANJAS.length + 1, 3))
+    .setNumHeaders(1)
+    .setPosition(1, 5, 0, 0)
+    .setOption('title', 'Bien / Neutral / Mal: IA vs revisor')
+    .setOption('colors', ['#1f3a5f', '#f6b26b'])
+    .setOption('legend', { position: 'top' })
+    .setOption('width', 620)
+    .setOption('height', 360)
+    .build());
 }
 
 function columnaLetra_(numero) {
