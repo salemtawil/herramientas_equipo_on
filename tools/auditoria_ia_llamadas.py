@@ -15,9 +15,9 @@ from utils.auditoria_ia_llamadas import (
     FormularioInvalido,
     csv_bytes,
     enviar_a_sheets,
-    filas_asignacion,
     filas_coaching,
-    filas_criterios,
+    filas_detalle,
+    filas_tickets,
     generar_muestra,
     nombre_hoja,
     revisores_disponibles,
@@ -99,9 +99,9 @@ def generar():
             error="No hay llamadas con conversación en ese rango que se puedan auditar.",
         )
 
-    filas = filas_criterios(llamadas, formulario["revisor"], tz_name)
+    filas = filas_tickets(llamadas, formulario["revisor"], tz_name)
+    detalle = filas_detalle(llamadas)
     coaching = filas_coaching(llamadas)
-    asignacion = filas_asignacion(llamadas, formulario["revisor"], tz_name)
     revisores = _revisores()
     titulo = nombre_hoja(formulario["desde"], formulario["hasta"], formulario["revisor"])
     avisos = []
@@ -112,7 +112,7 @@ def generar():
     error_sheet = ""
     if webhook_configurado():
         try:
-            spreadsheet_url = enviar_a_sheets(titulo, filas, coaching, asignacion, revisores)
+            spreadsheet_url = enviar_a_sheets(titulo, filas, detalle, coaching, revisores)
         except RuntimeError as exc:
             error_sheet = str(exc)
 

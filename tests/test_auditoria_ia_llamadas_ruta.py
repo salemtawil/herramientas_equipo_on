@@ -58,7 +58,7 @@ def test_post_formulario_invalido_no_llama_a_multiadmin(cliente, muestra):
 def test_post_sin_webhook_muestra_resultado_y_csv(cliente, muestra, monkeypatch):
     monkeypatch.delenv("AUDITORIA_IA_LLAMADAS_WEBHOOK_URL", raising=False)
     html = cliente.post("/auditoria-ia-llamadas/generar", data=FORM).get_data(as_text=True)
-    assert "Saludo" in html
+    assert "1001" in html and "Neutral" in html
     assert 'name="estado"' in html
     assert "AUDITORIA_IA_LLAMADAS_WEBHOOK_URL" in html
     assert muestra[0][2] == 5
@@ -68,7 +68,7 @@ def test_post_con_webhook_muestra_enlace(cliente, muestra, monkeypatch):
     monkeypatch.setenv("AUDITORIA_IA_LLAMADAS_WEBHOOK_URL", "https://script.google.com/x/exec")
     enviados = []
 
-    def enviar(nombre, filas, filas_coach, filas_asig, revisores):
+    def enviar(nombre, filas, filas_detalle, filas_coach, revisores):
         enviados.append((nombre, revisores))
         return "https://docs.google.com/fake"
 
@@ -108,7 +108,7 @@ def test_descargar_devuelve_csv(cliente, muestra, monkeypatch):
     respuesta = cliente.post("/auditoria-ia-llamadas/descargar", data={"estado": estado})
     assert respuesta.mimetype == "text/csv"
     assert respuesta.data.startswith("﻿".encode("utf-8"))
-    assert "Saludo" in respuesta.data.decode("utf-8-sig")
+    assert "1001" in respuesta.data.decode("utf-8-sig")
 
 
 def test_descargar_con_estado_vencido_avisa(cliente):

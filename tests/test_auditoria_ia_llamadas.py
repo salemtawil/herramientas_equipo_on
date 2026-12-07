@@ -110,21 +110,40 @@ def test_detalle_fallido_o_sin_rubrica_se_omite():
     assert {l["linea"] for l in resultado["llamadas"]} == {"c2", "c3"}
 
 
-def test_filas_criterios_una_fila_por_criterio():
+def test_filas_tickets_una_fila_por_llamada():
     m = falso([[item(1)]])
     llamadas = aia.generar_muestra(1796097600000, 1796183999999, 5, m, random.Random(1))["llamadas"]
-    filas = aia.filas_criterios(llamadas, "María", TZ)
-    assert len(filas) == 2
-    fila = dict(zip(aia.ENCABEZADOS, filas[0]))
+    filas = aia.filas_tickets(llamadas, "María", TZ)
+    assert len(filas) == 1
     assert len(filas[0]) == len(aia.ENCABEZADOS)
+    fila = dict(zip(aia.ENCABEZADOS, filas[0]))
     assert fila["Ticket"] == 1001
-    assert fila["Criterio"] == "Criterio 0"
-    assert fila["Nota IA %"] == 70
     assert fila["Fecha"] == "01/12/2026 00:40"
-    assert "Nota humana %" not in aia.ENCABEZADOS
-    assert aia.ENCABEZADOS[-4:] == ["Evaluación revisor", "¿La IA auditó bien?", "Comentario", "Revisor"]
-    assert fila["Evaluación revisor"] == "" and fila["¿La IA auditó bien?"] == "" and fila["Comentario"] == ""
+    assert fila["Nota IA %"] == 80.0
+    assert fila["Valoración IA"] == "Neutral"
+    assert "Criterio" not in aia.ENCABEZADOS
+    assert aia.ENCABEZADOS[-4:] == ["Valoración revisor", "¿La IA auditó bien?", "Comentario", "Revisor"]
+    assert fila["Valoración revisor"] == "" and fila["¿La IA auditó bien?"] == "" and fila["Comentario"] == ""
     assert fila["Revisor"] == "María"
+
+
+@pytest.mark.parametrize(
+    "puntaje, esperado",
+    [(100, "Bien"), (85, "Bien"), (84.9, "Neutral"), (75, "Neutral"), (74.9, "Mal"), (0, "Mal"), (None, "")],
+)
+def test_valoracion_ia_usa_los_rangos(puntaje, esperado):
+    assert (aia.BIEN_DESDE, aia.NEUTRAL_DESDE) == (85, 75)
+    assert aia.valoracion_ia(puntaje) == esperado
+
+
+def test_filas_detalle_una_fila_por_criterio():
+    m = falso([[item(1)]])
+    llamadas = aia.generar_muestra(1796097600000, 1796183999999, 5, m, random.Random(1))["llamadas"]
+    filas = aia.filas_detalle(llamadas)
+    assert aia.ENCABEZADOS_DETALLE == ["Ticket", "Agente", "Criterio", "Peso %", "Nota IA %", "Justificación IA"]
+    assert len(filas) == 2
+    assert filas[0][:3] == [1001, "Agente 1", "Criterio 0"]
+    assert filas[0][4] == 70
 
 
 def test_filas_coaching_una_fila_por_llamada():
@@ -170,14 +189,16 @@ def test_enviar_manda_payload_y_devuelve_url(monkeypatch):
         return RespuestaPost(200, {"ok": True, "spreadsheet_url": "https://x"})
 
     assert aia.webhook_configurado()
-    assert aia.enviar_a_sheets("Hoja", [[1]], [[2]], [[3]], ["Ana"], post=post) == "https://x"
+    assert aia.enviar_a_sheets("Hoja", [[1]], [[3]], [[2]], ["Ana"], post=post) == "https://x"
     url, payload = enviados[0]
     assert url == URL_WEBHOOK
     assert payload["webhook_token"] == "tok"
     assert payload["sheet_name"] == "Hoja"
     assert payload["headers"] == aia.ENCABEZADOS and payload["rows"] == [[1]]
     assert payload["coaching_headers"] == aia.ENCABEZADOS_COACHING and payload["coaching_rows"] == [[2]]
-    assert payload["assignment_headers"] == aia.ENCABEZADOS_ASIGNACION and payload["assignment_rows"] == [[3]]
+    assert payload["detail_headers"] == aia.ENCABEZADOS_DETALLE and payload["detail_rows"] == [[3]]
+    assert payload["thresholds"] == {"bien_desde": 85, "neutral_desde": 75}
+    assert "assignment_rows" not in payload
     assert payload["reviewer_options"] == ["Ana"]
 
 
@@ -213,17 +234,6 @@ def test_csv_bytes_empieza_con_bom_y_encabezados():
     texto = contenido.decode("utf-8-sig").splitlines()
     assert texto[0] == ",".join(aia.ENCABEZADOS)
     assert texto[1].startswith("1,Ana")
-
-
-def test_filas_asignacion_una_fila_por_llamada():
-    m = falso([[item(1), item(2)]])
-    llamadas = aia.generar_muestra(1796097600000, 1796183999999, 5, m, random.Random(1))["llamadas"]
-    filas = aia.filas_asignacion(llamadas, "Gaby", TZ)
-    assert aia.ENCABEZADOS_ASIGNACION == ["Ticket", "Agente", "Fecha", "Puntaje IA general", "Revisor"]
-    assert filas == [
-        [1001, "Agente 1", "01/12/2026 00:40", 80.0, "Gaby"],
-        [1002, "Agente 2", "01/12/2026 00:40", 80.0, "Gaby"],
-    ]
 
 
 def test_revisores_disponibles_usa_shift_leaders_y_admin_sin_compinche():

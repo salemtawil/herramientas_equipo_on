@@ -27,6 +27,7 @@ DIAS_MAX = 31
 HILOS = 8
 DIA_MS = 86400 * 1000
 
+# Una fila por ticket: lo que dijo la IA y, a la derecha, lo que completa el revisor.
 ENCABEZADOS = [
     "Ticket",
     "Agente",
@@ -34,18 +35,19 @@ ENCABEZADOS = [
     "Duración (s)",
     "Tipo",
     "Motivo",
-    "Puntaje IA general",
-    "Criterio",
-    "Peso %",
     "Nota IA %",
-    "Justificación IA",
-    "Evaluación revisor",
+    "Valoración IA",
+    "Valoración revisor",
     "¿La IA auditó bien?",
     "Comentario",
     "Revisor",
 ]
+ENCABEZADOS_DETALLE = ["Ticket", "Agente", "Criterio", "Peso %", "Nota IA %", "Justificación IA"]
 ENCABEZADOS_COACHING = ["Ticket", "Agente", "Aciertos IA", "Mejoras IA", "Próximas acciones IA"]
-ENCABEZADOS_ASIGNACION = ["Ticket", "Agente", "Fecha", "Puntaje IA general", "Revisor"]
+# Rangos por defecto de la Nota IA %: Bien desde 85, Neutral desde 75, Mal por debajo.
+# En cada Google Sheet se pueden cambiar en la pestaña «Resumen».
+BIEN_DESDE = 85
+NEUTRAL_DESDE = 75
 # Grupos de «Turnos de trabajo» que pueden revisar; las cuentas con «Compinche» o «Admin» en el nombre
 # son cuentas del sistema o administrativas, no revisores.
 GRUPOS_REVISORES = ("Shift Leaders", "Admin")
@@ -130,11 +132,19 @@ def _vacio(valor):
     return "" if valor is None else valor
 
 
-def filas_criterios(llamadas, revisor, tz_name):
-    """Una fila por criterio de la rúbrica de cada llamada, con columnas vacías para el revisor."""
-    filas = []
-    for llamada in llamadas:
-        base = [
+def valoracion_ia(puntaje):
+    """Bien / Neutral / Mal según la Nota IA % y los rangos por defecto."""
+    if puntaje is None or puntaje == "":
+        return ""
+    if puntaje >= BIEN_DESDE:
+        return "Bien"
+    return "Neutral" if puntaje >= NEUTRAL_DESDE else "Mal"
+
+
+def filas_tickets(llamadas, revisor, tz_name):
+    """Una fila por llamada con la nota de la IA y columnas vacías para el revisor."""
+    return [
+        [
             _vacio(llamada.get("ticket_id")),
             llamada.get("agent_number") or "",
             _fecha_local(llamada.get("fecha"), tz_name),
@@ -142,19 +152,29 @@ def filas_criterios(llamadas, revisor, tz_name):
             llamada.get("tipo") or "",
             llamada.get("motivo") or "",
             _vacio(llamada.get("puntaje")),
+            valoracion_ia(llamada.get("puntaje")),
+            "",
+            "",
+            "",
+            revisor or "",
         ]
+        for llamada in llamadas
+    ]
+
+
+def filas_detalle(llamadas):
+    """Una fila por criterio de la rúbrica de cada llamada (desglose de la IA, solo consulta)."""
+    filas = []
+    for llamada in llamadas:
         for criterio in llamada.get("rubrica") or []:
             filas.append(
-                base
-                + [
+                [
+                    _vacio(llamada.get("ticket_id")),
+                    llamada.get("agent_number") or "",
                     criterio.get("nombre") or "",
                     _vacio(criterio.get("peso")),
                     _vacio(criterio.get("pct")),
                     criterio.get("justificacion") or "",
-                    "",
-                    "",
-                    "",
-                    revisor or "",
                 ]
             )
     return filas
@@ -175,20 +195,6 @@ def filas_coaching(llamadas):
             ]
         )
     return filas
-
-
-def filas_asignacion(llamadas, revisor, tz_name):
-    """Una fila por llamada: cada revisor se asigna llamadas eligiendo su nombre."""
-    return [
-        [
-            _vacio(llamada.get("ticket_id")),
-            llamada.get("agent_number") or "",
-            _fecha_local(llamada.get("fecha"), tz_name),
-            _vacio(llamada.get("puntaje")),
-            revisor or "",
-        ]
-        for llamada in llamadas
-    ]
 
 
 def revisores_disponibles(turnos):
@@ -217,7 +223,7 @@ def webhook_configurado():
     return bool(_webhook_url())
 
 
-def enviar_a_sheets(nombre, filas, filas_coach, filas_asig, revisores, post=requests.post):
+def enviar_a_sheets(nombre, filas, filas_detalle, filas_coach, revisores, post=requests.post):
     """Crea el Google Sheet con el Apps Script propio y devuelve su URL."""
     url = _webhook_url()
     token = (os.getenv("AUDITORIA_IA_LLAMADAS_WEBHOOK_TOKEN") or "").strip()
@@ -231,11 +237,12 @@ def enviar_a_sheets(nombre, filas, filas_coach, filas_asig, revisores, post=requ
         "sheet_name": nombre,
         "headers": ENCABEZADOS,
         "rows": filas,
+        "detail_headers": ENCABEZADOS_DETALLE,
+        "detail_rows": filas_detalle,
         "coaching_headers": ENCABEZADOS_COACHING,
         "coaching_rows": filas_coach,
-        "assignment_headers": ENCABEZADOS_ASIGNACION,
-        "assignment_rows": filas_asig,
         "reviewer_options": revisores,
+        "thresholds": {"bien_desde": BIEN_DESDE, "neutral_desde": NEUTRAL_DESDE},
     }
     try:
         respuesta = post(url, json=payload, timeout=(20, 40))
@@ -279,7 +286,7 @@ def enviar_a_sheets(nombre, filas, filas_coach, filas_asig, revisores, post=requ
 
 
 def csv_bytes(filas):
-    """CSV (UTF-8 con BOM, para que Excel muestre bien los acentos) con las filas por criterio."""
+    """CSV (UTF-8 con BOM, para que Excel muestre bien los acentos) con una fila por ticket."""
     salida = io.StringIO()
     escritor = csv.writer(salida, lineterminator="\n")
     escritor.writerow(ENCABEZADOS)
