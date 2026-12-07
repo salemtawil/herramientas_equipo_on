@@ -410,13 +410,13 @@ Cómo funciona:
 - Sirve para que shift leaders y managers revisen a mano si la IA del Análisis de llamadas de Multiadmin puntúa bien.
 - Se elige un rango de fechas (máximo 31 días, en `CHATWOOT_TIMEZONE`) y una cantidad de llamadas (1 a 100, por defecto 50). La herramienta hace un sorteo simple entre todas las llamadas del rango, sin importar el agente.
 - Se excluyen buzones de voz, llamadas de menos de 60 segundos y llamadas cuyo detalle no trae rúbrica.
-- Crea un Google Sheet con una fila por criterio de la rúbrica: ticket, agente, fecha, puntaje general, criterio, peso, nota y justificación de la IA, y columnas para el revisor (`Nota humana %`, `¿De acuerdo con la IA?` Sí/Parcial/No, `Comentario`, `Revisor`). Una segunda hoja, «Coaching IA», trae el coaching de cada llamada.
+- Crea un Google Sheet con una fila por criterio de la rúbrica: ticket, agente, fecha, puntaje general, criterio, peso, nota y justificación de la IA, y columnas para el revisor (`¿La IA auditó bien?` con Bien/Neutral/Mal, `Comentario`, `Revisor`). Una segunda hoja, «Coaching IA», trae el coaching de cada llamada.
 - «Asignado a» (opcional) va en el nombre del Sheet y en la columna `Revisor`.
 - Solo lee Multiadmin; la app no guarda los resultados de la revisión. Siempre se puede descargar el CSV.
 
 ### Publicar el Apps Script (una sola vez)
 
-1. En [script.google.com](https://script.google.com) crea un proyecto nuevo y pega `apps_script/auditoria_ia_llamadas.gs`.
+1. En [script.google.com](https://script.google.com) crea un proyecto nuevo y pega `apps_script/auditoria_ia_llamadas.gs`. Si luego cambia el script, pega la versión nueva y en Implementar → Gestionar implementaciones → editar elige «Nueva versión»: la URL `/exec` se mantiene.
 2. En Configuración del proyecto → Propiedades del script agrega `WEBHOOK_TOKEN` (un texto largo aleatorio) y, si quieres, `CARPETA_ID` con el ID de la carpeta de Drive donde se guardarán los Sheets.
 3. Implementar → Nueva implementación → App web, «Ejecutar como: Yo» y «Quién tiene acceso: Cualquier usuario». Autoriza los permisos.
 4. Copia la URL terminada en `/exec` en `AUDITORIA_IA_LLAMADAS_WEBHOOK_URL` y el mismo token en `AUDITORIA_IA_LLAMADAS_WEBHOOK_TOKEN` (local y en Vercel).

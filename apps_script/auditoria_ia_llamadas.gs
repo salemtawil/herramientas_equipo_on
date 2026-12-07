@@ -14,7 +14,8 @@
  */
 
 // Columnas que completa el revisor (el resto se llena desde Multiadmin).
-var COLUMNAS_REVISOR = ['Nota humana %', '¿De acuerdo con la IA?', 'Comentario', 'Revisor'];
+var COLUMNAS_REVISOR = ['¿La IA auditó bien?', 'Comentario', 'Revisor'];
+var OPCIONES = [['Bien', '#d9ead3'], ['Neutral', '#fff2cc'], ['Mal', '#f4cccc']];
 var COLOR_ENCABEZADO = '#1f3a5f';
 var COLOR_REVISOR = '#fff4d6';
 var COLOR_ALTERNO = '#f3f6fa';
@@ -71,22 +72,24 @@ function escribirAuditoria_(hoja, encabezados, filas) {
   });
   hoja.getRange(2, 1, filas.length, columnas).setBackgrounds(fondos);
 
-  var colNota = encabezados.indexOf('Nota humana %') + 1;
-  var colAcuerdo = encabezados.indexOf('¿De acuerdo con la IA?') + 1;
+  var colEvaluacion = encabezados.indexOf('¿La IA auditó bien?') + 1;
   var colJustificacion = encabezados.indexOf('Justificación IA') + 1;
   var primeraRevisor = encabezados.indexOf(COLUMNAS_REVISOR[0]) + 1;
 
-  if (colNota > 0) {
-    hoja.getRange(2, colNota, filas.length, 1).setDataValidation(
-      SpreadsheetApp.newDataValidation().requireNumberBetween(0, 100).setAllowInvalid(false)
-        .setHelpText('Nota de 0 a 100 para este criterio.').build()
+  if (colEvaluacion > 0) {
+    var rangoEvaluacion = hoja.getRange(2, colEvaluacion, filas.length, 1);
+    rangoEvaluacion.setDataValidation(
+      SpreadsheetApp.newDataValidation()
+        .requireValueInList(OPCIONES.map(function (o) { return o[0]; }), true)
+        .setAllowInvalid(false)
+        .setHelpText('¿La IA evaluó bien este criterio? Bien, Neutral o Mal.')
+        .build()
     );
-  }
-  if (colAcuerdo > 0) {
-    hoja.getRange(2, colAcuerdo, filas.length, 1).setDataValidation(
-      SpreadsheetApp.newDataValidation().requireValueInList(['Sí', 'Parcial', 'No'], true)
-        .setAllowInvalid(false).build()
-    );
+    hoja.setConditionalFormatRules(OPCIONES.map(function (o) {
+      return SpreadsheetApp.newConditionalFormatRule()
+        .whenTextEqualTo(o[0]).setBackground(o[1]).setRanges([rangoEvaluacion]).build();
+    }));
+    hoja.setColumnWidth(colEvaluacion, 150);
   }
   if (primeraRevisor > 0) {
     hoja.getRange(1, primeraRevisor, filas.length + 1, columnas - primeraRevisor + 1)

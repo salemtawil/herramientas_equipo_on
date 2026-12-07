@@ -39,8 +39,7 @@ ENCABEZADOS = [
     "Peso %",
     "Nota IA %",
     "Justificación IA",
-    "Nota humana %",
-    "¿De acuerdo con la IA?",
+    "¿La IA auditó bien?",
     "Comentario",
     "Revisor",
 ]
@@ -146,7 +145,6 @@ def filas_criterios(llamadas, revisor, tz_name):
                     _vacio(criterio.get("peso")),
                     _vacio(criterio.get("pct")),
                     criterio.get("justificacion") or "",
-                    "",
                     "",
                     "",
                     revisor or "",

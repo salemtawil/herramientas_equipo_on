@@ -121,7 +121,9 @@ def test_filas_criterios_una_fila_por_criterio():
     assert fila["Criterio"] == "Criterio 0"
     assert fila["Nota IA %"] == 70
     assert fila["Fecha"] == "01/12/2026 00:40"
-    assert fila["Nota humana %"] == "" and fila["¿De acuerdo con la IA?"] == "" and fila["Comentario"] == ""
+    assert "Nota humana %" not in aia.ENCABEZADOS
+    assert aia.ENCABEZADOS[-3:] == ["¿La IA auditó bien?", "Comentario", "Revisor"]
+    assert fila["¿La IA auditó bien?"] == "" and fila["Comentario"] == ""
     assert fila["Revisor"] == "María"
 
 
