@@ -113,3 +113,11 @@ def test_lista_las_conversaciones_una_vez_por_tramo_y_no_por_dia(tmp_path):
     assert resultado["dias"] == 3 and resultado["chats"] == 3
     assert len({(since, until) for since, until, _, _ in chatwoot.paginas}) == 1
     assert sorted(chatwoot.lecturas) == [1, 5, 6]
+
+
+def test_avisa_el_avance_mientras_lista_paginas(tmp_path, monkeypatch):
+    monkeypatch.setattr(exportar_chats, "AVISO_CADA_PAGINAS", 1)
+    mensajes = []
+    chatwoot = ChatwootFalso([_conversacion(1), _conversacion(2), _conversacion(3)])
+    exportar_chats.exportar(chatwoot, date(2026, 11, 10), date(2026, 11, 10), tmp_path, TZ, log=mensajes.append)
+    assert any("página 2" in m and "3 chats leídos" in m for m in mensajes)

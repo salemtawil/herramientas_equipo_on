@@ -18,6 +18,7 @@ TRAMO_DIAS = 7
 MAX_PAGINAS_TRAMO = 2000
 # Mensajes de varios chats a la vez: un chat tarda ~1 s en Chatwoot.
 HILOS = 6
+AVISO_CADA_PAGINAS = 20
 SIN_RECORTE = 10**9
 
 ENCABEZADO = """# Chats de Chatwoot · {dia}
@@ -55,7 +56,7 @@ def chat_markdown(conversacion, mensajes, tz_name, bandejas=None):
     return "\n".join(datos)
 
 
-def conversaciones_por_dia(chatwoot, desde, hasta, tz, bandejas=None):
+def conversaciones_por_dia(chatwoot, desde, hasta, tz, bandejas=None, log=print):
     """Conversaciones creadas entre `desde` y `hasta` (días locales), agrupadas por día y ordenadas por número.
 
     Se pide el tramo entero de una vez: Chatwoot amplía el filtro un día por lado, así que pedir día por día
@@ -63,11 +64,14 @@ def conversaciones_por_dia(chatwoot, desde, hasta, tz, bandejas=None):
     """
     since = int(datetime.combine(desde, time(0, 0, 0), tzinfo=tz).timestamp())
     until = int(datetime.combine(hasta, time(23, 59, 59), tzinfo=tz).timestamp())
-    por_id = {}
+    por_id, leidos = {}, 0
     for pagina in range(1, MAX_PAGINAS_TRAMO + 1):
         resultado = chatwoot.conversaciones_en_rango(since, until, page=pagina, inbox_ids=bandejas)
         if not resultado:
             break
+        leidos += len(resultado)
+        if pagina % AVISO_CADA_PAGINAS == 0:
+            log(f"  … página {pagina}, {leidos} chats leídos")
         for conversacion in resultado:
             if conversacion.get("id") is not None and since <= int(conversacion.get("created_at") or 0) <= until:
                 por_id[int(conversacion["id"])] = conversacion
@@ -122,9 +126,9 @@ def exportar(chatwoot, desde, hasta, carpeta, tz_name, agentes=None, bandejas=No
         pendientes = [d for d in dias if not (carpeta / f"chats_{d.isoformat()}.md").exists()]
         resultado["omitidos"] += len(dias) - len(pendientes)
         if pendientes:
-            log(f"Listando chats del {pendientes[0]} al {pendientes[-1]}…")
+            log(f"Listando chats del {pendientes[0]} al {pendientes[-1]} (puede tardar unos minutos)…")
             try:
-                por_dia = conversaciones_por_dia(chatwoot, pendientes[0], pendientes[-1], tz, bandejas)
+                por_dia = conversaciones_por_dia(chatwoot, pendientes[0], pendientes[-1], tz, bandejas, log)
             except Exception as exc:  # noqa: BLE001 - los días quedan sin archivo y se reintentan
                 resultado["fallidos"].extend(d.isoformat() for d in pendientes)
                 log(f"No se pudieron listar los chats ({exc}); esos días quedan pendientes.")
