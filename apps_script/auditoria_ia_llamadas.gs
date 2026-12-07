@@ -14,7 +14,12 @@
  */
 
 // Columnas que completa el revisor (el resto se llena desde Multiadmin).
-var COLUMNAS_REVISOR = ['¿La IA auditó bien?', 'Comentario', 'Revisor'];
+var COLUMNAS_REVISOR = ['Evaluación revisor', '¿La IA auditó bien?', 'Comentario', 'Revisor'];
+// Columnas con lista Bien / Neutral / Mal y su ayuda.
+var COLUMNAS_EVALUACION = [
+  ['Evaluación revisor', 'Tu evaluación del agente en este criterio: Bien, Neutral o Mal.'],
+  ['¿La IA auditó bien?', '¿La IA evaluó bien este criterio? Bien, Neutral o Mal.']
+];
 var OPCIONES = [['Bien', '#d9ead3'], ['Neutral', '#fff2cc'], ['Mal', '#f4cccc']];
 var COLOR_ENCABEZADO = '#1f3a5f';
 var COLOR_REVISOR = '#fff4d6';
@@ -81,25 +86,28 @@ function escribirAuditoria_(hoja, encabezados, filas) {
   });
   hoja.getRange(2, 1, filas.length, columnas).setBackgrounds(fondos);
 
-  var colEvaluacion = encabezados.indexOf('¿La IA auditó bien?') + 1;
   var colJustificacion = encabezados.indexOf('Justificación IA') + 1;
   var primeraRevisor = encabezados.indexOf(COLUMNAS_REVISOR[0]) + 1;
 
-  if (colEvaluacion > 0) {
-    var rangoEvaluacion = hoja.getRange(2, colEvaluacion, filas.length, 1);
-    rangoEvaluacion.setDataValidation(
+  var reglas = [];
+  COLUMNAS_EVALUACION.forEach(function (columna) {
+    var col = encabezados.indexOf(columna[0]) + 1;
+    if (col < 1) return;
+    var rango = hoja.getRange(2, col, filas.length, 1);
+    rango.setDataValidation(
       SpreadsheetApp.newDataValidation()
         .requireValueInList(OPCIONES.map(function (o) { return o[0]; }), true)
         .setAllowInvalid(false)
-        .setHelpText('¿La IA evaluó bien este criterio? Bien, Neutral o Mal.')
+        .setHelpText(columna[1])
         .build()
     );
-    hoja.setConditionalFormatRules(OPCIONES.map(function (o) {
-      return SpreadsheetApp.newConditionalFormatRule()
-        .whenTextEqualTo(o[0]).setBackground(o[1]).setRanges([rangoEvaluacion]).build();
-    }));
-    hoja.setColumnWidth(colEvaluacion, 150);
-  }
+    OPCIONES.forEach(function (o) {
+      reglas.push(SpreadsheetApp.newConditionalFormatRule()
+        .whenTextEqualTo(o[0]).setBackground(o[1]).setRanges([rango]).build());
+    });
+    hoja.setColumnWidth(col, 150);
+  });
+  hoja.setConditionalFormatRules(reglas);
   if (primeraRevisor > 0) {
     hoja.getRange(1, primeraRevisor, filas.length + 1, columnas - primeraRevisor + 1)
       .setBackground(COLOR_REVISOR);
