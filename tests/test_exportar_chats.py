@@ -87,7 +87,8 @@ def test_exportar_retoma_sin_repetir_dias_ya_escritos(tmp_path):
     assert not list(tmp_path.glob("*.tmp"))
 
 
-def test_un_dia_que_falla_queda_pendiente_y_sigue_con_los_demas(tmp_path):
+def test_un_dia_que_falla_queda_pendiente_y_sigue_con_los_demas(tmp_path, monkeypatch):
+    monkeypatch.setattr(exportar_chats, "ESPERAS_REINTENTO", (0, 0, 0))
     chatwoot = ChatwootFalso([_conversacion(1), _conversacion(5, ts=TS + 86400)])
     leer = chatwoot.mensajes_de_conversacion
 
@@ -121,3 +122,21 @@ def test_avisa_el_avance_mientras_lista_paginas(tmp_path, monkeypatch):
     chatwoot = ChatwootFalso([_conversacion(1), _conversacion(2), _conversacion(3)])
     exportar_chats.exportar(chatwoot, date(2026, 11, 10), date(2026, 11, 10), tmp_path, TZ, log=mensajes.append)
     assert any("página 2" in m and "3 chats leídos" in m for m in mensajes)
+
+
+def test_reintenta_un_chat_cuando_chatwoot_corta_la_conexion(tmp_path, monkeypatch):
+    monkeypatch.setattr(exportar_chats, "ESPERAS_REINTENTO", (0, 0, 0))
+    chatwoot = ChatwootFalso([_conversacion(1)])
+    leer = chatwoot.mensajes_de_conversacion
+    fallos = []
+
+    def corta_dos_veces(cid, max_paginas=5):
+        if len(fallos) < 2:
+            fallos.append(cid)
+            raise ConnectionError("timed out")
+        return leer(cid)
+
+    chatwoot.mensajes_de_conversacion = corta_dos_veces
+    resultado = exportar_chats.exportar(chatwoot, date(2026, 11, 10), date(2026, 11, 10), tmp_path, TZ, log=lambda *_: None)
+    assert resultado["dias"] == 1 and resultado["fallidos"] == []
+    assert len(fallos) == 2

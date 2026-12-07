@@ -6,6 +6,7 @@ El texto va anonimizado igual que el que recibe la IA de la herramienta y sin da
 """
 
 import os
+import time as reloj
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, time, timedelta
 from pathlib import Path
@@ -19,6 +20,8 @@ MAX_PAGINAS_TRAMO = 2000
 # Mensajes de varios chats a la vez: un chat tarda ~1 s en Chatwoot.
 HILOS = 6
 AVISO_CADA_PAGINAS = 20
+# Chatwoot a veces corta la conexión con muchas peticiones seguidas: se reintenta tras estas esperas (s).
+ESPERAS_REINTENTO = (5, 20, 60)
 SIN_RECORTE = 10**9
 
 ENCABEZADO = """# Chats de Chatwoot · {dia}
@@ -56,6 +59,15 @@ def chat_markdown(conversacion, mensajes, tz_name, bandejas=None):
     return "\n".join(datos)
 
 
+def _con_reintentos(funcion, *args, **kwargs):
+    for espera in ESPERAS_REINTENTO:
+        try:
+            return funcion(*args, **kwargs)
+        except Exception:  # noqa: BLE001 - corte de red o error pasajero de Chatwoot
+            reloj.sleep(espera)
+    return funcion(*args, **kwargs)
+
+
 def conversaciones_por_dia(chatwoot, desde, hasta, tz, bandejas=None, log=print):
     """Conversaciones creadas entre `desde` y `hasta` (días locales), agrupadas por día y ordenadas por número.
 
@@ -66,7 +78,7 @@ def conversaciones_por_dia(chatwoot, desde, hasta, tz, bandejas=None, log=print)
     until = int(datetime.combine(hasta, time(23, 59, 59), tzinfo=tz).timestamp())
     por_id, leidos = {}, 0
     for pagina in range(1, MAX_PAGINAS_TRAMO + 1):
-        resultado = chatwoot.conversaciones_en_rango(since, until, page=pagina, inbox_ids=bandejas)
+        resultado = _con_reintentos(chatwoot.conversaciones_en_rango, since, until, page=pagina, inbox_ids=bandejas)
         if not resultado:
             break
         leidos += len(resultado)
@@ -93,7 +105,8 @@ def _nombres_bandejas(chatwoot):
 
 def _bloques(chatwoot, conversaciones, tz_name, nombres, hilos):
     def bloque(conversacion):
-        return chat_markdown(conversacion, chatwoot.mensajes_de_conversacion(conversacion["id"]), tz_name, nombres)
+        mensajes = _con_reintentos(chatwoot.mensajes_de_conversacion, conversacion["id"])
+        return chat_markdown(conversacion, mensajes, tz_name, nombres)
 
     with ThreadPoolExecutor(max_workers=max(1, int(hilos))) as grupo:
         return list(grupo.map(bloque, conversaciones))
