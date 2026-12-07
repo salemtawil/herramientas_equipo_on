@@ -105,6 +105,7 @@ Opcionales según funcionalidad:
 - `CHATWOOT_ACCOUNT_ID`
 - `CHATWOOT_API_ACCESS_TOKEN`
 - `CHATWOOT_TIMEZONE`
+- `AUDITORIA_IA_LLAMADAS_WEBHOOK_URL` y `AUDITORIA_IA_LLAMADAS_WEBHOOK_TOKEN` (opcionales, Auditoría IA de llamadas: webhook del Apps Script que crea el Google Sheet; sin URL la herramienta solo ofrece el CSV)
 
 ## Deploy en Vercel
 
@@ -403,6 +404,22 @@ Cómo funciona:
 - `usuarios_activos` puede consultar la API nueva de Multiadmin si hay token o credenciales configuradas; sin esas variables cae al endpoint Lambda legado. El diagnóstico de promo de Compinche y los datos completos de Multiadmin dependen de credenciales/tokens.
 - El repo contiene una carpeta `tools/trash/` con scripts archivados que no forman parte del runtime activo.
 - Las variables y dependencias asociadas a `Paripe` quedaron fuera de la documentación del runtime activo; hoy solo viven en scripts archivados dentro de `tools/trash/`.
+
+## Auditoría IA de llamadas
+
+- Sirve para que shift leaders y managers revisen a mano si la IA del Análisis de llamadas de Multiadmin puntúa bien.
+- Se elige un rango de fechas (máximo 31 días, en `CHATWOOT_TIMEZONE`) y una cantidad de llamadas (1 a 100, por defecto 50). La herramienta hace un sorteo simple entre todas las llamadas del rango, sin importar el agente.
+- Se excluyen buzones de voz, llamadas de menos de 60 segundos y llamadas cuyo detalle no trae rúbrica.
+- Crea un Google Sheet con una fila por criterio de la rúbrica: ticket, agente, fecha, puntaje general, criterio, peso, nota y justificación de la IA, y columnas para el revisor (`Nota humana %`, `¿De acuerdo con la IA?` Sí/Parcial/No, `Comentario`, `Revisor`). Una segunda hoja, «Coaching IA», trae el coaching de cada llamada.
+- «Asignado a» (opcional) va en el nombre del Sheet y en la columna `Revisor`.
+- Solo lee Multiadmin; la app no guarda los resultados de la revisión. Siempre se puede descargar el CSV.
+
+### Publicar el Apps Script (una sola vez)
+
+1. En [script.google.com](https://script.google.com) crea un proyecto nuevo y pega `apps_script/auditoria_ia_llamadas.gs`.
+2. En Configuración del proyecto → Propiedades del script agrega `WEBHOOK_TOKEN` (un texto largo aleatorio) y, si quieres, `CARPETA_ID` con el ID de la carpeta de Drive donde se guardarán los Sheets.
+3. Implementar → Nueva implementación → App web, «Ejecutar como: Yo» y «Quién tiene acceso: Cualquier usuario». Autoriza los permisos.
+4. Copia la URL terminada en `/exec` en `AUDITORIA_IA_LLAMADAS_WEBHOOK_URL` y el mismo token en `AUDITORIA_IA_LLAMADAS_WEBHOOK_TOKEN` (local y en Vercel).
 
 ## Auditoría de salientes
 
