@@ -201,14 +201,16 @@
     });
   }
 
-  function showProcessingOverlay(message) {
+  function showProcessingOverlay(message, cancelable) {
     const overlay = document.getElementById("global-processing-overlay");
     const overlayText = document.getElementById("global-processing-text");
+    const cancelButton = document.getElementById("global-processing-cancel");
     if (!overlay) return;
 
     if (overlayText && message) {
       overlayText.textContent = message;
     }
+    if (cancelButton) cancelButton.hidden = !cancelable;
 
     overlay.classList.add("is-visible");
     overlay.setAttribute("aria-hidden", "false");
@@ -220,6 +222,20 @@
 
     overlay.classList.remove("is-visible");
     overlay.setAttribute("aria-hidden", "true");
+    const cancelButton = document.getElementById("global-processing-cancel");
+    if (cancelButton) cancelButton.hidden = true;
+  }
+
+  // «Cancelar» deja de esperar la respuesta del envío en curso y devuelve el formulario
+  // tal como estaba. Lo que el servidor ya haya alcanzado a hacer no se deshace.
+  function initProcessingCancel() {
+    const cancelButton = document.getElementById("global-processing-cancel");
+    if (!cancelButton) return;
+    cancelButton.addEventListener("click", () => {
+      window.stop();
+      document.querySelectorAll("form[data-submitting]").forEach(releaseForm);
+      hideProcessingOverlay();
+    });
   }
 
   // Los controles se deshabilitan en el siguiente tick: el navegador ya construyó
@@ -373,7 +389,7 @@
           submitter.textContent = submitter.dataset.loadingLabel;
         }
 
-        showProcessingOverlay(message);
+        showProcessingOverlay(message, true);
         disableFormControls(form, submitter);
       });
     });
@@ -444,6 +460,7 @@
     initConfirmations();
     initCompressedUploadForms();
     initProcessingForms();
+    initProcessingCancel();
     initDoubleSubmitGuard();
   });
 })();

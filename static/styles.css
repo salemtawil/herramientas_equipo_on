@@ -1711,6 +1711,14 @@ th.desc::after {
   color: var(--muted);
 }
 
+.processing-overlay__cancel {
+  margin-top: 20px;
+}
+
+.processing-overlay__cancel[hidden] {
+  display: none;
+}
+
 .processing-overlay__spinner {
   width: 44px;
   height: 44px;

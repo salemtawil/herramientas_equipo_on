@@ -145,3 +145,33 @@ def test_descarga_en_formulario_multiboton_conserva_accion_y_libera_el_formulari
         assert page.evaluate("!document.querySelector('form[data-submitting]')")
     finally:
         contexto.close()
+
+
+def test_cancelar_procesando_libera_el_formulario(navegador, servidor):
+    envios = []
+    contexto, page = _pagina(navegador, servidor, "/auditoria-ia-llamadas", envios)
+    try:
+        # Simula un envío que sigue en curso: los manejadores de la app corren y el
+        # listener de window (el último en la propagación) evita la navegación.
+        page.evaluate("window.addEventListener('submit', (e) => e.preventDefault())")
+        overlay = page.locator("#global-processing-overlay")
+        cancelar = page.locator("#global-processing-cancel")
+        boton = page.locator('form[action$="/generar"] button[type=submit]')
+        assert cancelar.is_hidden()
+
+        boton.click()
+        page.wait_for_timeout(300)
+        assert overlay.evaluate("el => el.classList.contains('is-visible')")
+        assert cancelar.is_visible()
+        assert not page.locator("#aia-cantidad").is_enabled()
+
+        cancelar.click()
+        page.wait_for_timeout(300)
+        assert not overlay.evaluate("el => el.classList.contains('is-visible')")
+        assert cancelar.is_hidden()
+        assert boton.is_enabled()
+        assert page.locator("#aia-cantidad").is_enabled()
+        assert page.evaluate("!document.querySelector('form[data-submitting]')")
+        assert envios == []
+    finally:
+        contexto.close()
