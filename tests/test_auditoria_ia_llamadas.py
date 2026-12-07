@@ -229,7 +229,7 @@ def test_filas_asignacion_una_fila_por_llamada():
 def test_revisores_disponibles_usa_shift_leaders_y_admin_sin_compinche():
     turnos = {
         "Oficina": ["Pedro"],
-        "Admin": ["Daniel", "Compinche", "Admin Compinche", "Andrea"],
+        "Admin": ["Daniel", "Compinche", "Admin Compinche", "Andrea", "Ronald Admin", "cristhian admin"],
         "Shift Leaders": ["Gaby", "Adriana", "Daniel"],
     }
     assert aia.revisores_disponibles(turnos) == ["Adriana", "Andrea", "Daniel", "Gaby"]

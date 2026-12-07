@@ -45,9 +45,10 @@ ENCABEZADOS = [
 ]
 ENCABEZADOS_COACHING = ["Ticket", "Agente", "Aciertos IA", "Mejoras IA", "Próximas acciones IA"]
 ENCABEZADOS_ASIGNACION = ["Ticket", "Agente", "Fecha", "Puntaje IA general", "Revisor"]
-# Grupos de «Turnos de trabajo» que pueden revisar; las cuentas «Compinche» son del sistema, no personas.
+# Grupos de «Turnos de trabajo» que pueden revisar; las cuentas con «Compinche» o «Admin» en el nombre
+# son cuentas del sistema o administrativas, no revisores.
 GRUPOS_REVISORES = ("Shift Leaders", "Admin")
-NO_REVISORES = ("compinche",)
+NO_REVISORES = {"compinche", "admin"}
 
 
 class FormularioInvalido(ValueError):
@@ -194,7 +195,7 @@ def revisores_disponibles(turnos):
     for grupo in GRUPOS_REVISORES:
         for nombre in (turnos or {}).get(grupo) or []:
             nombre = str(nombre or "").strip()
-            if nombre and not any(x in nombre.lower() for x in NO_REVISORES):
+            if nombre and not NO_REVISORES & set(nombre.lower().split()):
                 nombres.add(nombre)
     return sorted(nombres, key=str.lower)
 
