@@ -38,3 +38,6 @@ data/*.json
 
 # Local dev server logs
 .codex-flask-*.log
+
+# Exportación local de chats (datos de clientes: no se suben)
+exportacion_chats/

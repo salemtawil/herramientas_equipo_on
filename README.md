@@ -317,6 +317,17 @@ En el Panel de auditorías (`/auditorias/`) se registran las fallas del sistema 
 - «Informe PDF» abre un informe con portada, resumen general, una página por agente (mensajes y llamadas) y anexos; «Descargar PDF» abre la impresión del navegador para «Guardar como PDF». Para usar el logo completo de la empresa, guarda el archivo como `static/informe-logo.svg`.
 - `MULTIADMIN_ADMIN_API_URL` (opcional, por defecto `https://admin-api.compi.sh`).
 
+### Exportar chats para una IA externa
+
+Para auditar el histórico fuera de la herramienta, el script local escribe un Markdown por día con cada chat completo (agente asignado, fecha, bandeja, estado, etiquetas, mensajes, notas internas y eventos). Va anonimizado como lo que recibe la IA de la herramienta y sin datos del cliente. Solo lee Chatwoot; usa las variables `CHATWOOT_*` del `.env`. Si se corta, se corre otra vez con el mismo rango y sigue desde el primer día sin archivo.
+
+```bash
+python scripts/exportar_chats.py --desde 2026-11-01 --hasta 2026-11-30
+python scripts/exportar_chats.py --desde 2025-01-01 --salida "D:/chats" --agentes 20,31 --bandejas 7
+```
+
+Por defecto los archivos quedan en `exportacion_chats/`, que git ignora.
+
 ## Auditoría CSAT
 
 `/auditoria-csat` trae las encuestas CSAT de Chatwoot de un período, la IA propone si cada negativo (1–2) es atribuible al agente y una persona confirma o corrige. El CSAT ajustado solo descuenta los negativos con decisión confirmada «No fue culpa del agente».
