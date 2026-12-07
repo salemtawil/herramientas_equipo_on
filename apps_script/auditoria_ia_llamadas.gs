@@ -17,12 +17,14 @@
 var COLUMNAS_REVISOR = ['Evaluación revisor', '¿La IA auditó bien?', 'Comentario', 'Revisor'];
 // Columnas con lista Bien / Neutral / Mal y su ayuda.
 var COLUMNAS_EVALUACION = [
-  ['Evaluación revisor', 'Tu evaluación del agente en este criterio: Bien (85–100 %), Neutral (75–84 %) o Mal (0–74 %).'],
+  ['Evaluación revisor', 'Tu evaluación del agente en este criterio: Bien, Neutral o Mal (rangos en la pestaña «Resumen»).'],
   ['¿La IA auditó bien?', '¿La IA evaluó bien este criterio? Bien, Neutral o Mal.']
 ];
 var OPCIONES = [['Bien', '#d9ead3'], ['Neutral', '#fff2cc'], ['Mal', '#f4cccc']];
-// Franjas de la Nota IA % que equivalen a Bien / Neutral / Mal.
-var FRANJAS = [['Bien', 85, 101], ['Neutral', 75, 85], ['Mal', 0, 75]];
+// Rangos por defecto de la Nota IA %: Bien desde 85, Neutral desde 75, Mal por debajo.
+// En cada Sheet se pueden cambiar en la pestaña «Resumen» y todo se recalcula.
+var BIEN_DESDE = 85;
+var NEUTRAL_DESDE = 75;
 var COLOR_ENCABEZADO = '#1f3a5f';
 var COLOR_REVISOR = '#fff4d6';
 var COLOR_ALTERNO = '#f3f6fa';
@@ -181,6 +183,7 @@ function enlazarRevisor_(hoja, encabezados, cantidad, encabezadosAsignacion) {
 }
 
 // Cuántos criterios cayeron en Bien / Neutral / Mal según la IA (por Nota IA %) y según el revisor, con gráfica.
+// Los rangos viven en celdas editables (B9 y B10) de la misma pestaña.
 function escribirResumen_(hoja, encabezados, cantidad) {
   var colNota = encabezados.indexOf('Nota IA %') + 1;
   var colRevisor = encabezados.indexOf('Evaluación revisor') + 1;
@@ -191,25 +194,41 @@ function escribirResumen_(hoja, encabezados, cantidad) {
   };
   var nota = rango(colNota);
   var revisor = rango(colRevisor);
-  var tabla = [['Franja', 'IA', 'Revisor']];
-  FRANJAS.forEach(function (f) {
-    tabla.push([
-      f[0] + ' (' + f[1] + '–' + Math.min(f[2] - 1, 100) + ' %)',
-      '=COUNTIFS(' + nota + ',">=' + f[1] + '",' + nota + ',"<' + f[2] + '")',
-      '=COUNTIF(' + revisor + ',"' + f[0] + '")'
-    ]);
-  });
-  tabla.push(['Sin evaluar', '', '=COUNTBLANK(' + revisor + ')']);
+  var bien = '$B$9';
+  var neutral = '$B$10';
+
+  var tabla = [
+    ['Franja', 'IA', 'Revisor'],
+    ['="Bien (" & ' + bien + ' & "–100 %)"', '=COUNTIF(' + nota + ',">="&' + bien + ')', '=COUNTIF(' + revisor + ',"Bien")'],
+    ['="Neutral (" & ' + neutral + ' & "–" & (' + bien + '-1) & " %)"',
+      '=COUNTIFS(' + nota + ',">="&' + neutral + ',' + nota + ',"<"&' + bien + ')', '=COUNTIF(' + revisor + ',"Neutral")'],
+    ['="Mal (0–" & (' + neutral + '-1) & " %)"', '=COUNTIF(' + nota + ',"<"&' + neutral + ')', '=COUNTIF(' + revisor + ',"Mal")'],
+    ['Sin evaluar', '', '=COUNTBLANK(' + revisor + ')']
+  ];
   hoja.getRange(1, 1, tabla.length, 3).setValues(tabla);
   hoja.getRange(1, 1, 1, 3).setFontWeight('bold').setFontColor('#ffffff').setBackground(COLOR_ENCABEZADO);
   OPCIONES.forEach(function (o, i) { hoja.getRange(i + 2, 1).setBackground(o[1]); });
-  hoja.setColumnWidth(1, 170);
-  hoja.getRange(tabla.length + 2, 1).setValue('Cuenta criterios (una fila de «Auditoría» = un criterio).')
+  hoja.setColumnWidth(1, 190);
+  hoja.getRange(6, 1).setValue('Cuenta criterios (una fila de «Auditoría» = un criterio).')
+    .setFontStyle('italic').setFontColor('#666666');
+
+  // Rangos configurables.
+  hoja.getRange(8, 1, 3, 2).setValues([
+    ['Rangos (edítalos)', 'Nota IA %'],
+    ['Bien desde', BIEN_DESDE],
+    ['Neutral desde', NEUTRAL_DESDE]
+  ]);
+  hoja.getRange(8, 1, 1, 2).setFontWeight('bold').setFontColor('#ffffff').setBackground(COLOR_ENCABEZADO);
+  hoja.getRange(9, 2, 2, 1).setBackground(COLOR_REVISOR).setFontWeight('bold').setDataValidation(
+    SpreadsheetApp.newDataValidation().requireNumberBetween(0, 100).setAllowInvalid(false)
+      .setHelpText('Número entre 0 y 100. «Bien desde» debe ser mayor que «Neutral desde».').build()
+  );
+  hoja.getRange(11, 1).setValue('Mal: todo lo que esté por debajo de «Neutral desde». La tabla y la gráfica se actualizan solas.')
     .setFontStyle('italic').setFontColor('#666666');
 
   hoja.insertChart(hoja.newChart()
     .setChartType(Charts.ChartType.COLUMN)
-    .addRange(hoja.getRange(1, 1, FRANJAS.length + 1, 3))
+    .addRange(hoja.getRange(1, 1, 4, 3))
     .setNumHeaders(1)
     .setPosition(1, 5, 0, 0)
     .setOption('title', 'Bien / Neutral / Mal: IA vs revisor')
