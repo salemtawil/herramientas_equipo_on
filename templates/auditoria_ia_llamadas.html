@@ -58,7 +58,10 @@
         </div>
         <div>
           <label class="small" for="aia-revisor">Asignado a (opcional)</label>
-          <input id="aia-revisor" type="text" name="revisor" maxlength="80" placeholder="Ej. María" value="{{ formulario.revisor }}">
+          <input id="aia-revisor" type="text" name="revisor" maxlength="80" list="aia-revisores" placeholder="Vacío: cada quien se asigna en el Sheet" value="{{ formulario.revisor }}">
+          <datalist id="aia-revisores">
+            {% for nombre in revisores %}<option value="{{ nombre }}">{% endfor %}
+          </datalist>
         </div>
       </div>
       <div class="top-space">

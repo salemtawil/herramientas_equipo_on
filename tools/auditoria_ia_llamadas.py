@@ -15,16 +15,19 @@ from utils.auditoria_ia_llamadas import (
     FormularioInvalido,
     csv_bytes,
     enviar_a_sheets,
+    filas_asignacion,
     filas_coaching,
     filas_criterios,
     generar_muestra,
     nombre_hoja,
+    revisores_disponibles,
     validar_formulario,
     webhook_configurado,
 )
 from utils.errores import mensaje_error_publico
 from utils.estado_temporal import cargar_estado_temporal, guardar_estado_temporal
 from utils.multiadmin_llamadas import MultiadminLlamadasError
+from utils.turnos import cargar_turnos_fijos
 
 auditoria_ia_llamadas_bp = Blueprint("auditoria_ia_llamadas", __name__, url_prefix="/auditoria-ia-llamadas")
 logger = logging.getLogger(__name__)
@@ -38,6 +41,14 @@ def _tz_name():
     return os.getenv("CHATWOOT_TIMEZONE", "America/Caracas").strip() or "America/Caracas"
 
 
+def _revisores():
+    try:
+        return revisores_disponibles(cargar_turnos_fijos())
+    except Exception:  # noqa: BLE001 - sin la lista, el Sheet sigue sirviendo con texto libre
+        logger.warning("No se pudo leer la lista de revisores de Turnos de trabajo", exc_info=True)
+        return []
+
+
 def _render(**contexto):
     ayer = (datetime.now(ZoneInfo(_tz_name())) - timedelta(days=1)).date().isoformat()
     formulario = {"desde": ayer, "hasta": ayer, "cantidad": CANTIDAD_DEFAULT, "revisor": ""}
@@ -49,6 +60,7 @@ def _render(**contexto):
         dias_max=DIAS_MAX,
         encabezados=ENCABEZADOS,
         webhook_configurado=webhook_configurado(),
+        revisores=contexto.pop("revisores", None) or _revisores(),
         **contexto,
     )
 
@@ -89,6 +101,8 @@ def generar():
 
     filas = filas_criterios(llamadas, formulario["revisor"], tz_name)
     coaching = filas_coaching(llamadas)
+    asignacion = filas_asignacion(llamadas, formulario["revisor"], tz_name)
+    revisores = _revisores()
     titulo = nombre_hoja(formulario["desde"], formulario["hasta"], formulario["revisor"])
     avisos = []
     if len(llamadas) < cantidad:
@@ -98,7 +112,7 @@ def generar():
     error_sheet = ""
     if webhook_configurado():
         try:
-            spreadsheet_url = enviar_a_sheets(titulo, filas, coaching)
+            spreadsheet_url = enviar_a_sheets(titulo, filas, coaching, asignacion, revisores)
         except RuntimeError as exc:
             error_sheet = str(exc)
 
@@ -111,6 +125,7 @@ def generar():
     return _render(
         formulario=formulario,
         resumen=resumen,
+        revisores=revisores,
         avisos=avisos,
         titulo=titulo,
         spreadsheet_url=spreadsheet_url,

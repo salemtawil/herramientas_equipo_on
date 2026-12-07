@@ -25,6 +25,11 @@ def cliente():
     return app.test_client()
 
 
+@pytest.fixture(autouse=True)
+def turnos(monkeypatch):
+    monkeypatch.setattr(herramienta, "cargar_turnos_fijos", lambda: {"Shift Leaders": ["Victoria", "Gaby"]})
+
+
 @pytest.fixture
 def muestra(monkeypatch):
     llamadas = []
@@ -63,14 +68,14 @@ def test_post_con_webhook_muestra_enlace(cliente, muestra, monkeypatch):
     monkeypatch.setenv("AUDITORIA_IA_LLAMADAS_WEBHOOK_URL", "https://script.google.com/x/exec")
     enviados = []
 
-    def enviar(nombre, filas, filas_coach):
-        enviados.append(nombre)
+    def enviar(nombre, filas, filas_coach, filas_asig, revisores):
+        enviados.append((nombre, revisores))
         return "https://docs.google.com/fake"
 
     monkeypatch.setattr(herramienta, "enviar_a_sheets", enviar)
     html = cliente.post("/auditoria-ia-llamadas/generar", data=FORM).get_data(as_text=True)
     assert "https://docs.google.com/fake" in html
-    assert enviados == ["Auditoría IA llamadas 01/12–02/12 · María"]
+    assert enviados == [("Auditoría IA llamadas 01/12–02/12 · María", ["Gaby", "Victoria"])]
 
 
 def test_post_con_webhook_que_falla_muestra_error_y_csv(cliente, muestra, monkeypatch):
@@ -114,3 +119,16 @@ def test_descargar_con_estado_vencido_avisa(cliente):
 
 def test_navegacion_incluye_la_herramienta(cliente):
     assert "/auditoria-ia-llamadas" in cliente.get("/").get_data(as_text=True)
+
+
+def test_formulario_sugiere_revisores(cliente):
+    html = cliente.get("/auditoria-ia-llamadas").get_data(as_text=True)
+    assert '<option value="Gaby">' in html
+
+
+def test_turnos_caidos_no_rompen_la_pagina(cliente, monkeypatch):
+    def falla():
+        raise RuntimeError("Supabase caído")
+
+    monkeypatch.setattr(herramienta, "cargar_turnos_fijos", falla)
+    assert cliente.get("/auditoria-ia-llamadas").status_code == 200

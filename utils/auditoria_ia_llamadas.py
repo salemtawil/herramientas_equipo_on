@@ -44,6 +44,10 @@ ENCABEZADOS = [
     "Revisor",
 ]
 ENCABEZADOS_COACHING = ["Ticket", "Agente", "Aciertos IA", "Mejoras IA", "Próximas acciones IA"]
+ENCABEZADOS_ASIGNACION = ["Ticket", "Agente", "Fecha", "Puntaje IA general", "Revisor"]
+# Grupos de «Turnos de trabajo» que pueden revisar; «Compinche» es un usuario del sistema, no una persona.
+GRUPOS_REVISORES = ("Shift Leaders", "Admin")
+NO_REVISORES = {"compinche"}
 
 
 class FormularioInvalido(ValueError):
@@ -170,6 +174,31 @@ def filas_coaching(llamadas):
     return filas
 
 
+def filas_asignacion(llamadas, revisor, tz_name):
+    """Una fila por llamada: cada revisor se asigna llamadas eligiendo su nombre."""
+    return [
+        [
+            _vacio(llamada.get("ticket_id")),
+            llamada.get("agent_number") or "",
+            _fecha_local(llamada.get("fecha"), tz_name),
+            _vacio(llamada.get("puntaje")),
+            revisor or "",
+        ]
+        for llamada in llamadas
+    ]
+
+
+def revisores_disponibles(turnos):
+    """Shift leaders y managers (grupos de Turnos de trabajo), sin repetidos y en orden alfabético."""
+    nombres = set()
+    for grupo in GRUPOS_REVISORES:
+        for nombre in (turnos or {}).get(grupo) or []:
+            nombre = str(nombre or "").strip()
+            if nombre and nombre.lower() not in NO_REVISORES:
+                nombres.add(nombre)
+    return sorted(nombres, key=str.lower)
+
+
 def nombre_hoja(desde, hasta, revisor):
     inicio, fin = date.fromisoformat(desde), date.fromisoformat(hasta)
     nombre = f"Auditoría IA llamadas {inicio:%d/%m}–{fin:%d/%m}"
@@ -185,7 +214,7 @@ def webhook_configurado():
     return bool(_webhook_url())
 
 
-def enviar_a_sheets(nombre, filas, filas_coach, post=requests.post):
+def enviar_a_sheets(nombre, filas, filas_coach, filas_asig, revisores, post=requests.post):
     """Crea el Google Sheet con el Apps Script propio y devuelve su URL."""
     url = _webhook_url()
     token = (os.getenv("AUDITORIA_IA_LLAMADAS_WEBHOOK_TOKEN") or "").strip()
@@ -201,6 +230,9 @@ def enviar_a_sheets(nombre, filas, filas_coach, post=requests.post):
         "rows": filas,
         "coaching_headers": ENCABEZADOS_COACHING,
         "coaching_rows": filas_coach,
+        "assignment_headers": ENCABEZADOS_ASIGNACION,
+        "assignment_rows": filas_asig,
+        "reviewer_options": revisores,
     }
     try:
         respuesta = post(url, json=payload, timeout=(20, 40))

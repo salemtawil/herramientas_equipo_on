@@ -39,6 +39,15 @@ function doPost(e) {
     hoja.setName('Auditoría');
     escribirAuditoria_(hoja, encabezados, filas);
 
+    var encabezadosAsignacion = datos.assignment_headers || [];
+    var filasAsignacion = datos.assignment_rows || [];
+    if (encabezadosAsignacion.length && filasAsignacion.length) {
+      var hojaAsignacion = libro.insertSheet('Asignación', 0);
+      escribirAsignacion_(hojaAsignacion, encabezadosAsignacion, filasAsignacion, datos.reviewer_options || []);
+      enlazarRevisor_(hoja, encabezados, filas.length, encabezadosAsignacion);
+      libro.setActiveSheet(hojaAsignacion);
+    }
+
     var encabezadosCoaching = datos.coaching_headers || [];
     var filasCoaching = datos.coaching_rows || [];
     if (encabezadosCoaching.length && filasCoaching.length) {
@@ -107,6 +116,66 @@ function escribirAuditoria_(hoja, encabezados, filas) {
   var colComentario = encabezados.indexOf('Comentario') + 1;
   if (colComentario > 0) hoja.setColumnWidth(colComentario, 260);
   hoja.getRange(1, 1, filas.length + 1, columnas).createFilter();
+}
+
+// Una fila por llamada: cada shift leader o manager elige su nombre en las llamadas que revisará.
+function escribirAsignacion_(hoja, encabezados, filas, revisores) {
+  var columnas = encabezados.length;
+  hoja.getRange(1, 1, 1, columnas).setValues([encabezados])
+    .setFontWeight('bold').setFontColor('#ffffff').setBackground(COLOR_ENCABEZADO);
+  hoja.getRange(2, 1, filas.length, columnas).setValues(filas);
+  hoja.setFrozenRows(1);
+  hoja.getRange(1, 1, filas.length + 1, columnas - 1).protect()
+    .setDescription('Datos de la muestra').setWarningOnly(true);
+
+  var colRevisor = columnas;
+  var rangoRevisor = hoja.getRange(2, colRevisor, filas.length, 1);
+  hoja.getRange(1, colRevisor, filas.length + 1, 1).setBackground(COLOR_REVISOR).setFontColor('#1f3a5f');
+  hoja.getRange(1, colRevisor).setFontWeight('bold');
+  hoja.setColumnWidth(colRevisor, 180);
+  if (revisores.length) {
+    rangoRevisor.setDataValidation(
+      SpreadsheetApp.newDataValidation().requireValueInList(revisores, true).setAllowInvalid(true)
+        .setHelpText('Elige tu nombre en las llamadas que vas a revisar.').build()
+    );
+  }
+
+  // Resumen: cuántas llamadas tiene cada revisor y cuántas faltan por asignar.
+  var colResumen = columnas + 2;
+  var letraRevisor = columnaLetra_(colRevisor);
+  var rangoTexto = letraRevisor + '2:' + letraRevisor + (filas.length + 1);
+  var resumen = [['Revisor', 'Llamadas']];
+  revisores.forEach(function (nombre) {
+    resumen.push([nombre, '=COUNTIF(' + rangoTexto + ',"' + nombre.replace(/"/g, '""') + '")']);
+  });
+  resumen.push(['Sin asignar', '=COUNTBLANK(' + rangoTexto + ')']);
+  hoja.getRange(1, colResumen, resumen.length, 2).setValues(resumen);
+  hoja.getRange(1, colResumen, 1, 2).setFontWeight('bold').setFontColor('#ffffff').setBackground(COLOR_ENCABEZADO);
+  hoja.getRange(resumen.length, colResumen, 1, 2).setFontWeight('bold');
+  hoja.setColumnWidth(colResumen, 160);
+}
+
+// La columna Revisor de «Auditoría» se llena sola desde «Asignación» (mismo Ticket).
+function enlazarRevisor_(hoja, encabezados, cantidad, encabezadosAsignacion) {
+  var colRevisor = encabezados.indexOf('Revisor') + 1;
+  var colTicket = encabezados.indexOf('Ticket') + 1;
+  if (colRevisor < 1 || colTicket < 1) return;
+  var colRevisorAsignacion = encabezadosAsignacion.length;
+  hoja.getRange(2, colRevisor, cantidad, 1).setFormulaR1C1(
+    "=IFERROR(VLOOKUP(RC" + colTicket + ",'Asignación'!C1:C" + colRevisorAsignacion + "," +
+    colRevisorAsignacion + ",FALSE)&\"\",\"\")"
+  );
+  hoja.getRange(1, colRevisor).setNote('Se completa desde la pestaña «Asignación».');
+}
+
+function columnaLetra_(numero) {
+  var letra = '';
+  while (numero > 0) {
+    var resto = (numero - 1) % 26;
+    letra = String.fromCharCode(65 + resto) + letra;
+    numero = Math.floor((numero - 1) / 26);
+  }
+  return letra;
 }
 
 function escribirCoaching_(hoja, encabezados, filas) {

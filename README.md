@@ -411,7 +411,8 @@ Cómo funciona:
 - Se elige un rango de fechas (máximo 31 días, en `CHATWOOT_TIMEZONE`) y una cantidad de llamadas (1 a 100, por defecto 50). La herramienta hace un sorteo simple entre todas las llamadas del rango, sin importar el agente.
 - Se excluyen buzones de voz, llamadas de menos de 60 segundos y llamadas cuyo detalle no trae rúbrica.
 - Crea un Google Sheet con una fila por criterio de la rúbrica: ticket, agente, fecha, puntaje general, criterio, peso, nota y justificación de la IA, y columnas para el revisor (`¿La IA auditó bien?` con Bien/Neutral/Mal, `Comentario`, `Revisor`). Una segunda hoja, «Coaching IA», trae el coaching de cada llamada.
-- «Asignado a» (opcional) va en el nombre del Sheet y en la columna `Revisor`.
+- La primera pestaña, «Asignación», tiene una fila por llamada con un desplegable de revisores (grupos «Shift Leaders» y «Admin» de Turnos de trabajo, sin «Compinche») y un conteo de llamadas por revisor; cada quien elige su nombre en las llamadas que revisará y la columna `Revisor` de «Auditoría» se completa sola.
+- «Asignado a» (opcional) asigna toda la muestra a una persona: va en el nombre del Sheet y prellena la asignación.
 - Solo lee Multiadmin; la app no guarda los resultados de la revisión. Siempre se puede descargar el CSV.
 
 ### Publicar el Apps Script (una sola vez)

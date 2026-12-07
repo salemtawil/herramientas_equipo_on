@@ -157,7 +157,7 @@ def test_enviar_sin_url_lanza_runtimeerror(monkeypatch):
     monkeypatch.delenv("AUDITORIA_IA_LLAMADAS_WEBHOOK_URL", raising=False)
     assert not aia.webhook_configurado()
     with pytest.raises(RuntimeError, match="AUDITORIA_IA_LLAMADAS_WEBHOOK_URL"):
-        aia.enviar_a_sheets("Hoja", [], [], post=lambda *a, **k: None)
+        aia.enviar_a_sheets("Hoja", [], [], [], [], post=lambda *a, **k: None)
 
 
 def test_enviar_manda_payload_y_devuelve_url(monkeypatch):
@@ -170,13 +170,15 @@ def test_enviar_manda_payload_y_devuelve_url(monkeypatch):
         return RespuestaPost(200, {"ok": True, "spreadsheet_url": "https://x"})
 
     assert aia.webhook_configurado()
-    assert aia.enviar_a_sheets("Hoja", [[1]], [[2]], post=post) == "https://x"
+    assert aia.enviar_a_sheets("Hoja", [[1]], [[2]], [[3]], ["Ana"], post=post) == "https://x"
     url, payload = enviados[0]
     assert url == URL_WEBHOOK
     assert payload["webhook_token"] == "tok"
     assert payload["sheet_name"] == "Hoja"
     assert payload["headers"] == aia.ENCABEZADOS and payload["rows"] == [[1]]
     assert payload["coaching_headers"] == aia.ENCABEZADOS_COACHING and payload["coaching_rows"] == [[2]]
+    assert payload["assignment_headers"] == aia.ENCABEZADOS_ASIGNACION and payload["assignment_rows"] == [[3]]
+    assert payload["reviewer_options"] == ["Ana"]
 
 
 @pytest.mark.parametrize(
@@ -187,7 +189,7 @@ def test_enviar_error_no_expone_url(monkeypatch, respuesta):
     monkeypatch.setenv("AUDITORIA_IA_LLAMADAS_WEBHOOK_URL", URL_WEBHOOK)
     monkeypatch.setenv("AUDITORIA_IA_LLAMADAS_WEBHOOK_TOKEN", "tok")
     with pytest.raises(RuntimeError) as error:
-        aia.enviar_a_sheets("Hoja", [], [], post=lambda *a, **k: respuesta)
+        aia.enviar_a_sheets("Hoja", [], [], [], [], post=lambda *a, **k: respuesta)
     assert "secreto" not in str(error.value)
 
 
@@ -201,7 +203,7 @@ def test_enviar_fallo_de_conexion_no_expone_url(monkeypatch):
         raise requests.exceptions.ConnectionError(url)
 
     with pytest.raises(RuntimeError) as error:
-        aia.enviar_a_sheets("Hoja", [], [], post=post)
+        aia.enviar_a_sheets("Hoja", [], [], [], [], post=post)
     assert "secreto" not in str(error.value)
 
 
@@ -211,3 +213,24 @@ def test_csv_bytes_empieza_con_bom_y_encabezados():
     texto = contenido.decode("utf-8-sig").splitlines()
     assert texto[0] == ",".join(aia.ENCABEZADOS)
     assert texto[1].startswith("1,Ana")
+
+
+def test_filas_asignacion_una_fila_por_llamada():
+    m = falso([[item(1), item(2)]])
+    llamadas = aia.generar_muestra(1796097600000, 1796183999999, 5, m, random.Random(1))["llamadas"]
+    filas = aia.filas_asignacion(llamadas, "Gaby", TZ)
+    assert aia.ENCABEZADOS_ASIGNACION == ["Ticket", "Agente", "Fecha", "Puntaje IA general", "Revisor"]
+    assert filas == [
+        [1001, "Agente 1", "01/12/2026 00:40", 80.0, "Gaby"],
+        [1002, "Agente 2", "01/12/2026 00:40", 80.0, "Gaby"],
+    ]
+
+
+def test_revisores_disponibles_usa_shift_leaders_y_admin_sin_compinche():
+    turnos = {
+        "Oficina": ["Pedro"],
+        "Admin": ["Daniel", "Compinche", "Andrea"],
+        "Shift Leaders": ["Gaby", "Adriana", "Daniel"],
+    }
+    assert aia.revisores_disponibles(turnos) == ["Adriana", "Andrea", "Daniel", "Gaby"]
+    assert aia.revisores_disponibles({}) == []
