@@ -36,10 +36,10 @@ def test_todas_las_rutas_principales_mantienen_la_navegacion():
     cliente = app.test_client()
     rutas = ["/", "/usuarios-activos/", "/reporte-agentes", "/turnos-trabajo", "/comparar-csv",
              "/usuarios-a-sheets", "/auditoria-csat", "/auditoria-salientes", "/break-admin",
-             "/informe-semanal-cs", "/auditoria-chats/", "/incidencias-chats/", "/auditorias/"]
+             "/informe-semanal-cs", "/auditoria-chats/", "/incidencias-chats/", "/auditorias/", "/auditoria-ia-llamadas"]
     for ruta in rutas:
         html = cliente.get(ruta).get_data(as_text=True)
-        assert len(re.findall(r'<a class="sidebar-link[ "]', html)) == 14, ruta
+        assert len(re.findall(r'<a class="sidebar-link[ "]', html)) == 15, ruta
         assert html.count('aria-current="page"') == 1, ruta
         assert 'href="#contenido-principal"' in html, ruta
 

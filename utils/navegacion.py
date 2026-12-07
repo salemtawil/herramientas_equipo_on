@@ -74,6 +74,15 @@ HERRAMIENTAS = [
         "destacada": False,
     },
     {
+        "endpoint": "auditoria_ia_llamadas.index",
+        "prefijo": "auditoria_ia_llamadas.",
+        "grupo": "Calidad",
+        "titulo": "Auditoría IA de llamadas",
+        "icono": "llamada",
+        "descripcion": "Saca llamadas al azar analizadas por la IA de Multiadmin y crea un Google Sheet para revisarlas.",
+        "destacada": False,
+    },
+    {
         "endpoint": "nps_sistemas.index",
         "prefijo": "nps_sistemas.",
         "grupo": "Datos",

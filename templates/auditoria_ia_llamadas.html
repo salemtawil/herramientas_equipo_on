@@ -1,0 +1,132 @@
+{% extends "base.html" %}
+
+{% block title %}Auditoría IA de llamadas{% endblock %}
+{% block page_name %}Auditoría IA de llamadas{% endblock %}
+
+{% block content %}
+<div class="page-stack">
+  <section class="card page-hero">
+    <div class="page-section-title">
+      <div>
+        <h1>Auditoría IA de llamadas</h1>
+        <p>
+          Saca llamadas al azar de las que analizó la IA de Multiadmin y crea un Google Sheet con una fila por
+          criterio, para que un shift leader o manager revise si la IA puntuó bien.
+        </p>
+      </div>
+      <span class="hero-badge">Calidad</span>
+    </div>
+
+    {% if error %}<div class="warning top-space">{{ error }}</div>{% endif %}
+    {% for aviso in avisos or [] %}<div class="warning top-space">{{ aviso }}</div>{% endfor %}
+    {% if not webhook_configurado %}
+      <div class="warning top-space">
+        Para crear el Google Sheet automáticamente configura <strong>AUDITORIA_IA_LLAMADAS_WEBHOOK_URL</strong>.
+        Mientras tanto puedes descargar el CSV.
+      </div>
+    {% endif %}
+  </section>
+
+  <section class="card">
+    <div class="page-section-title">
+      <div>
+        <h2>Elegir llamadas</h2>
+        <p class="small">
+          Se excluyen buzones de voz y llamadas sin conversación. Máximo {{ cantidad_max }} llamadas y
+          {{ dias_max }} días por muestra.
+        </p>
+      </div>
+    </div>
+
+    <form
+      method="post"
+      action="{{ url_for('auditoria_ia_llamadas.generar') }}"
+      data-processing-message="Buscando llamadas en Multiadmin y preparando el Google Sheet..."
+    >
+      <div class="grid">
+        <div>
+          <label class="small" for="aia-desde">Desde</label>
+          <input id="aia-desde" type="date" name="desde" value="{{ formulario.desde }}" required>
+        </div>
+        <div>
+          <label class="small" for="aia-hasta">Hasta</label>
+          <input id="aia-hasta" type="date" name="hasta" value="{{ formulario.hasta }}" required>
+        </div>
+        <div>
+          <label class="small" for="aia-cantidad">Cantidad de llamadas</label>
+          <input id="aia-cantidad" type="number" name="cantidad" min="1" max="{{ cantidad_max }}" value="{{ formulario.cantidad }}" required>
+        </div>
+        <div>
+          <label class="small" for="aia-revisor">Asignado a (opcional)</label>
+          <input id="aia-revisor" type="text" name="revisor" maxlength="80" placeholder="Ej. María" value="{{ formulario.revisor }}">
+        </div>
+      </div>
+      <div class="top-space">
+        <button type="submit">{% if webhook_configurado %}Generar Google Sheet{% else %}Generar muestra{% endif %}</button>
+      </div>
+    </form>
+  </section>
+
+  {% if resumen %}
+  <section class="card">
+    <div class="page-section-title">
+      <div>
+        <h2>Resultado</h2>
+        {% if titulo %}<p class="small">{{ titulo }}</p>{% endif %}
+      </div>
+    </div>
+
+    <div class="grid">
+      {% for nombre, valor in resumen.items() %}
+        <div class="metric">
+          <div class="label">{{ nombre }}</div>
+          <div class="value">{{ valor }}</div>
+        </div>
+      {% endfor %}
+    </div>
+
+    {% if error_sheet %}<div class="warning top-space">{{ error_sheet }}</div>{% endif %}
+
+    {% if spreadsheet_url %}
+      <div class="sheet-link-box top-space">
+        <div>
+          <div class="label">Google Sheet creado</div>
+          <div class="sheet-link-title">{{ titulo }}</div>
+        </div>
+        <a class="btn" href="{{ spreadsheet_url }}" target="_blank" rel="noopener noreferrer">Abrir Google Sheet</a>
+      </div>
+    {% endif %}
+
+    {% if estado %}
+      <form class="top-space" method="post" action="{{ url_for('auditoria_ia_llamadas.descargar') }}">
+        <input type="hidden" name="estado" value="{{ estado }}">
+        <button type="submit" class="btn secondary">Descargar CSV</button>
+      </form>
+    {% endif %}
+  </section>
+  {% endif %}
+
+  {% if vista_previa %}
+  <details class="card seccion-desplegable" open>
+    <summary class="titulo-desplegable">
+      <span>Vista previa</span>
+      <span class="small">{{ vista_previa|length }} de {{ total_filas }} filas</span>
+    </summary>
+    <div class="top-space">
+      <div class="table-wrap">
+        <table class="tabla-compacta">
+          <thead>
+            <tr>{% for col in encabezados %}<th>{{ col }}</th>{% endfor %}</tr>
+          </thead>
+          <tbody>
+            {% for fila in vista_previa %}
+              <tr>{% for valor in fila %}<td>{{ valor }}</td>{% endfor %}</tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </details>
+  {% endif %}
+</div>
+{% endblock %}

@@ -9,6 +9,7 @@ from utils.navegacion import grupos_de_navegacion, herramienta_activa
 cargar_env_local()
 
 from tools.auditoria_chats import auditoria_chats_bp
+from tools.auditoria_ia_llamadas import auditoria_ia_llamadas_bp
 from tools.incidencias_chats import incidencias_chats_bp
 from tools.nps_sistemas import nps_sistemas_bp
 from tools.panel_auditorias import panel_auditorias_bp
@@ -58,6 +59,7 @@ app.register_blueprint(incidencias_chats_bp)
 app.register_blueprint(nps_sistemas_bp)
 app.register_blueprint(panel_auditorias_bp)
 app.register_blueprint(auditoria_salientes_bp)
+app.register_blueprint(auditoria_ia_llamadas_bp)
 app.register_blueprint(break_admin_bp)
 app.register_blueprint(informe_semanal_cs_bp)
 
