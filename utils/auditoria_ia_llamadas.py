@@ -4,14 +4,22 @@ Solo lee Multiadmin. Los textos pasan por `normalizar_resumen` y `cambios_detall
 datos personales; nunca se incluye el teléfono del cliente, la transcripción ni el audio.
 """
 
+import csv
+import io
+import logging
+import os
 import random
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
+import requests
+
 from utils import multiadmin_llamadas
 from utils.auditoria_llamadas import cambios_detalle, normalizar_resumen
 from utils.multiadmin_llamadas import MultiadminLlamadasError
+
+logger = logging.getLogger(__name__)
 
 CANTIDAD_MAX = 100
 CANTIDAD_DEFAULT = 50
@@ -169,3 +177,78 @@ def nombre_hoja(desde, hasta, revisor):
     nombre = f"Auditoría IA llamadas {inicio:%d/%m}–{fin:%d/%m}"
     revisor = str(revisor or "").strip()
     return f"{nombre} · {revisor}" if revisor else nombre
+
+
+def _webhook_url():
+    return (os.getenv("AUDITORIA_IA_LLAMADAS_WEBHOOK_URL") or "").strip()
+
+
+def webhook_configurado():
+    return bool(_webhook_url())
+
+
+def enviar_a_sheets(nombre, filas, filas_coach, post=requests.post):
+    """Crea el Google Sheet con el Apps Script propio y devuelve su URL."""
+    url = _webhook_url()
+    token = (os.getenv("AUDITORIA_IA_LLAMADAS_WEBHOOK_TOKEN") or "").strip()
+    if not url:
+        raise RuntimeError("No está configurada la variable AUDITORIA_IA_LLAMADAS_WEBHOOK_URL.")
+    if not token:
+        raise RuntimeError("No está configurada la variable AUDITORIA_IA_LLAMADAS_WEBHOOK_TOKEN.")
+
+    payload = {
+        "webhook_token": token,
+        "sheet_name": nombre,
+        "headers": ENCABEZADOS,
+        "rows": filas,
+        "coaching_headers": ENCABEZADOS_COACHING,
+        "coaching_rows": filas_coach,
+    }
+    try:
+        respuesta = post(url, json=payload, timeout=(20, 40))
+    except requests.exceptions.ReadTimeout:
+        raise RuntimeError(
+            "La creación de la hoja tardó demasiado en responder. Es posible que el Google Sheet sí se "
+            "haya creado: revisa Drive antes de volver a intentarlo."
+        ) from None
+    except requests.exceptions.RequestException as exc:
+        # No se registra str(exc): incluye la URL del webhook.
+        logger.warning("Fallo de conexión con Apps Script (%s)", type(exc).__name__)
+        raise RuntimeError(
+            "No se pudo conectar con Apps Script. Verifica la configuración del webhook e inténtalo de nuevo."
+        ) from None
+
+    if respuesta.status_code != 200:
+        logger.warning("Apps Script respondió con estado %s", respuesta.status_code)
+        if respuesta.status_code in (401, 403):
+            raise RuntimeError(
+                f"Apps Script rechazó el acceso ({respuesta.status_code}). Revisa que la implementación "
+                "de la app web tenga «Quién tiene acceso: Cualquier usuario» y que "
+                "AUDITORIA_IA_LLAMADAS_WEBHOOK_URL sea la URL vigente terminada en /exec."
+            )
+        if respuesta.status_code == 404:
+            raise RuntimeError(
+                "Apps Script no encontró el webhook (404). Revisa que AUDITORIA_IA_LLAMADAS_WEBHOOK_URL "
+                "apunte a una implementación activa terminada en /exec."
+            )
+        raise RuntimeError(f"Apps Script respondió con estado {respuesta.status_code}. Inténtalo de nuevo en unos minutos.")
+
+    try:
+        data = respuesta.json()
+    except ValueError:
+        raise RuntimeError(
+            "Apps Script respondió algo que no es JSON (probablemente una página de inicio de sesión de "
+            "Google). Revisa que la implementación tenga acceso para «Cualquier usuario»."
+        ) from None
+    if not data.get("ok"):
+        raise RuntimeError(data.get("error") or "No se pudo crear el Google Sheet.")
+    return data.get("spreadsheet_url", "")
+
+
+def csv_bytes(filas):
+    """CSV (UTF-8 con BOM, para que Excel muestre bien los acentos) con las filas por criterio."""
+    salida = io.StringIO()
+    escritor = csv.writer(salida, lineterminator="\n")
+    escritor.writerow(ENCABEZADOS)
+    escritor.writerows(filas)
+    return ("﻿" + salida.getvalue()).encode("utf-8")

@@ -135,3 +135,77 @@ def test_filas_coaching_una_fila_por_llamada():
 def test_nombre_hoja():
     assert aia.nombre_hoja("2026-12-01", "2026-12-05", "María") == "Auditoría IA llamadas 01/12–05/12 · María"
     assert aia.nombre_hoja("2026-12-01", "2026-12-05", "") == "Auditoría IA llamadas 01/12–05/12"
+
+
+class RespuestaPost:
+    def __init__(self, status, data=None):
+        self.status_code = status
+        self._data = data
+
+    def json(self):
+        if self._data is None:
+            raise ValueError("sin json")
+        return self._data
+
+
+URL_WEBHOOK = "https://script.google.com/macros/s/secreto/exec"
+
+
+def test_enviar_sin_url_lanza_runtimeerror(monkeypatch):
+    monkeypatch.delenv("AUDITORIA_IA_LLAMADAS_WEBHOOK_URL", raising=False)
+    assert not aia.webhook_configurado()
+    with pytest.raises(RuntimeError, match="AUDITORIA_IA_LLAMADAS_WEBHOOK_URL"):
+        aia.enviar_a_sheets("Hoja", [], [], post=lambda *a, **k: None)
+
+
+def test_enviar_manda_payload_y_devuelve_url(monkeypatch):
+    monkeypatch.setenv("AUDITORIA_IA_LLAMADAS_WEBHOOK_URL", URL_WEBHOOK)
+    monkeypatch.setenv("AUDITORIA_IA_LLAMADAS_WEBHOOK_TOKEN", "tok")
+    enviados = []
+
+    def post(url, json=None, timeout=None):
+        enviados.append((url, json))
+        return RespuestaPost(200, {"ok": True, "spreadsheet_url": "https://x"})
+
+    assert aia.webhook_configurado()
+    assert aia.enviar_a_sheets("Hoja", [[1]], [[2]], post=post) == "https://x"
+    url, payload = enviados[0]
+    assert url == URL_WEBHOOK
+    assert payload["webhook_token"] == "tok"
+    assert payload["sheet_name"] == "Hoja"
+    assert payload["headers"] == aia.ENCABEZADOS and payload["rows"] == [[1]]
+    assert payload["coaching_headers"] == aia.ENCABEZADOS_COACHING and payload["coaching_rows"] == [[2]]
+
+
+@pytest.mark.parametrize(
+    "respuesta",
+    [RespuestaPost(403), RespuestaPost(404), RespuestaPost(500), RespuestaPost(200), RespuestaPost(200, {"ok": False})],
+)
+def test_enviar_error_no_expone_url(monkeypatch, respuesta):
+    monkeypatch.setenv("AUDITORIA_IA_LLAMADAS_WEBHOOK_URL", URL_WEBHOOK)
+    monkeypatch.setenv("AUDITORIA_IA_LLAMADAS_WEBHOOK_TOKEN", "tok")
+    with pytest.raises(RuntimeError) as error:
+        aia.enviar_a_sheets("Hoja", [], [], post=lambda *a, **k: respuesta)
+    assert "secreto" not in str(error.value)
+
+
+def test_enviar_fallo_de_conexion_no_expone_url(monkeypatch):
+    import requests
+
+    monkeypatch.setenv("AUDITORIA_IA_LLAMADAS_WEBHOOK_URL", URL_WEBHOOK)
+    monkeypatch.setenv("AUDITORIA_IA_LLAMADAS_WEBHOOK_TOKEN", "tok")
+
+    def post(url, **kwargs):
+        raise requests.exceptions.ConnectionError(url)
+
+    with pytest.raises(RuntimeError) as error:
+        aia.enviar_a_sheets("Hoja", [], [], post=post)
+    assert "secreto" not in str(error.value)
+
+
+def test_csv_bytes_empieza_con_bom_y_encabezados():
+    contenido = aia.csv_bytes([[1, "Ana"] + [""] * (len(aia.ENCABEZADOS) - 2)])
+    assert contenido.startswith("\ufeff".encode("utf-8"))
+    texto = contenido.decode("utf-8-sig").splitlines()
+    assert texto[0] == ",".join(aia.ENCABEZADOS)
+    assert texto[1].startswith("1,Ana")
