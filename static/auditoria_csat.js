@@ -441,7 +441,21 @@
     );
   }
 
+  // «Ver conversación» abre la conversación con la auditoría en curso (token más reciente), para
+  // mostrar qué decidió la IA. El token no va en cada enlace porque es largo.
+  function iniciarConversaciones() {
+    document.addEventListener("click", (evento) => {
+      const enlace = evento.target.closest("a[data-csat-conversacion]");
+      const campo = document.querySelector('input[name="analysis_id"]');
+      if (!enlace || !campo || !campo.value) return;
+      const url = new URL(enlace.href, window.location.href);
+      url.searchParams.set("analysis_id", campo.value);
+      enlace.href = url.toString();
+    });
+  }
+
   document.addEventListener("DOMContentLoaded", () => {
+    iniciarConversaciones();
     iniciarFichas();
     iniciar();
     iniciarAcciones();

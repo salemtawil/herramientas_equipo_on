@@ -5602,6 +5602,33 @@ th {
   overflow-wrap: anywhere;
 }
 
+.auditoria-csat-page .csat-ia .csat-ia__explicacion {
+  margin-top: 6px;
+  font-size: 14px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+/* Qué decidió la IA, en «Ver conversación» */
+.csat-conversacion__decisiones {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  gap: 14px;
+}
+
+.csat-conversacion__decision {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.csat-conversacion__titulo {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
 /* Decisión */
 .auditoria-csat-page .csat-decision {
   display: flex;

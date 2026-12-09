@@ -135,3 +135,46 @@ def construir_vista(filas, metricas):
         "fichas": construir_fichas(filas),
         "pestanas": contar_pestanas(filas),
     }
+
+
+CLASE_DECISION = {"SÍ": "is-si", "NO": "is-no", "TAL VEZ": "is-dudoso"}
+
+
+def _porcentaje(valor):
+    try:
+        numero = float(valor)
+    except (TypeError, ValueError):
+        return ""
+    return int(numero) if numero == int(numero) else round(numero, 1)
+
+
+def decision_de_conversacion(titulo, fila, oficial=False):
+    """Lo que decidió la IA (y la decisión final) para una conversación en una auditoría.
+
+    `fila` puede venir de la auditoría en curso (con explicación, reglas y rúbrica) o de Supabase
+    (solo decisión, motivo, confianza y evidencia de la IA).
+    """
+    ia_decision = fila.get("ia_justificable") or ""
+    final = fila.get("justificable") or fila.get("decision_final") or ""
+    ia = None
+    if ia_decision:
+        ia = {
+            "texto": TEXTO_DECISION.get(ia_decision, ia_decision),
+            "clase": CLASE_DECISION.get(ia_decision, ""),
+            "motivo": fila.get("ia_motivo", ""),
+            "confianza": _porcentaje(fila.get("ia_confianza")),
+            "puntaje": fila.get("ia_puntaje", ""),
+            "reglas": list(fila.get("ia_reglas") or []),
+            "explicacion": fila.get("ia_explicacion", ""),
+            "evidencia": fila.get("ia_evidencia", ""),
+        }
+    return {
+        "titulo": titulo,
+        "oficial": oficial,
+        "ia": ia,
+        "final_texto": TEXTO_DECISION.get(final, ""),
+        "final_clase": CLASE_DECISION.get(final, ""),
+        "final_motivo": fila.get("motivo_inconformidad") or fila.get("motivo_final") or "",
+        "coincide": bool(ia_decision) and ia_decision == final,
+        "origen_texto": ORIGEN_TEXTO.get(fila.get("origen_decision"), ""),
+    }

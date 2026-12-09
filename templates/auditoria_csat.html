@@ -182,7 +182,7 @@
                   {% if f.fecha %}<span class="csat-ficha__fecha">{{ f.fecha }}</span>{% endif %}
                 </div>
                 {% if f.conversation_id %}
-                  <a class="csat-link" href="{{ url_for('auditoria_csat.conversacion_csat', conversation_id=f.conversation_id) }}" target="_blank" rel="noopener">Ver conversación <span aria-hidden="true">↗</span></a>
+                  <a class="csat-link" data-csat-conversacion href="{{ url_for('auditoria_csat.conversacion_csat', conversation_id=f.conversation_id, p=contexto.period_id or None) }}" target="_blank" rel="noopener">Ver conversación <span aria-hidden="true">↗</span></a>
                 {% elif f.enlace %}
                   <a class="csat-link" href="{{ f.enlace }}" target="_blank" rel="noopener noreferrer">Abrir enlace <span aria-hidden="true">↗</span></a>
                 {% endif %}

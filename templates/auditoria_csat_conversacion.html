@@ -15,6 +15,37 @@
     </div>
   </section>
 
+  {% if decisiones %}
+    <section class="card" aria-labelledby="csat-conversacion-ia">
+      <div class="page-section-title">
+        <div><h2 id="csat-conversacion-ia">Qué decidió la IA</h2></div>
+      </div>
+      <div class="csat-conversacion__decisiones">
+        {% for d in decisiones %}
+          <div class="csat-conversacion__decision">
+            <p class="csat-conversacion__titulo"><strong>{{ d.titulo }}</strong>{% if d.oficial %} <span class="hero-badge hero-badge-soft">Oficial</span>{% endif %}</p>
+            {% if d.ia %}
+              <div class="csat-ia">
+                <p class="csat-ia__titulo"><span aria-hidden="true">🤖</span> La IA cree: <strong class="{{ d.ia.clase }}">{{ d.ia.texto }}</strong></p>
+                <p class="csat-ia__meta">
+                  {% if d.ia.motivo %}Motivo: {{ d.ia.motivo }}{% endif %}{% if d.ia.motivo and d.ia.confianza not in ("", None) %} · {% endif %}{% if d.ia.confianza not in ("", None) %}{{ d.ia.confianza }}% seguro{% endif %}{% if d.ia.puntaje not in ("", None) %} · Rúbrica {{ d.ia.puntaje }}%{% endif %}
+                </p>
+                {% if d.ia.explicacion %}<p class="csat-ia__explicacion">{{ d.ia.explicacion }}</p>{% endif %}
+                {% if d.ia.reglas %}<p class="csat-ia__reglas">Rompió: {{ d.ia.reglas|join("; ") }}</p>{% endif %}
+                {% if d.ia.evidencia %}<p class="csat-ia__evidencia">Evidencia: «{{ d.ia.evidencia }}»</p>{% endif %}
+              </div>
+            {% else %}
+              <p class="csat-ia is-vacia">La IA no revisó esta conversación.</p>
+            {% endif %}
+            {% if d.final_texto %}
+              <p class="small">Decisión final: <span class="csat-insignia {{ d.final_clase }}">{{ d.final_texto }}</span>{% if d.final_motivo %} · {{ d.final_motivo }}{% endif %}{% if d.origen_texto %} · {{ d.origen_texto }}{% endif %}{% if d.ia %} · {{ "coincide con la IA" if d.coincide else "distinta de la IA" }}{% endif %}</p>
+            {% endif %}
+          </div>
+        {% endfor %}
+      </div>
+    </section>
+  {% endif %}
+
   <section class="card" aria-labelledby="csat-conversacion-titulo">
     <div class="page-section-title">
       <div><h2 id="csat-conversacion-titulo">Mensajes</h2></div>

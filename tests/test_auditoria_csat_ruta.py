@@ -877,3 +877,54 @@ def test_ver_conversacion_muestra_notas_internas_y_eventos(cliente, store, chatw
     assert "Conversación asignada a Andreina" in html
     assert "Hola, ¿a qué hora era su bloque?" in html
     assert "[m3 " not in html  # el id interno del mensaje no se muestra
+
+
+def test_ver_conversacion_muestra_lo_que_decidio_la_ia_en_la_auditoria(cliente, store, chatwoot, monkeypatch):
+    chatwoot.encuestas = [enc(1, rating=1)]
+    monkeypatch.setenv("AUDITORIA_CHATS_AI_API_KEY", "clave-de-prueba")
+
+    def ia(filas, config, secciones=None):
+        return [{"row_id": "1", "justificable": "NO", "motivo_inconformidad": "HE LLEGADO", "confianza": 0.8,
+                 "puntaje": 58, "reglas_incumplidas": ["primera respuesta de 9 min"],
+                 "explicacion": "Tardó 9 minutos en responder la llegada urgente.", "evidencia": "Buen día, ya lo reviso"}]
+
+    monkeypatch.setattr(herramienta, "auditar_lote_con_proveedor", ia)
+    html = _traer(cliente, prueba="1").get_data(as_text=True)
+    aid = _hidden(html, "analysis_id")
+    texto = cliente.post(
+        "/auditoria-csat", data={"accion": "auditar_con_ia", "analysis_id": aid, "prueba": "1"}
+    ).get_data(as_text=True)
+    # El enlace no lleva el token (es largo): el JS de la página lo agrega al hacer clic.
+    assert 'data-csat-conversacion href="/auditoria-csat/conversacion/501"' in texto
+    aid = _hidden(texto, "analysis_id")
+
+    pagina = cliente.get(f"/auditoria-csat/conversacion/501?analysis_id={aid}").get_data(as_text=True)
+    assert "Qué decidió la IA" in pagina
+    assert "Sí fue culpa del agente" in pagina and "HE LLEGADO" in pagina
+    assert "Rompió: primera respuesta de 9 min" in pagina and "Rúbrica 58%" in pagina
+    assert "Tardó 9 minutos en responder la llegada urgente." in pagina
+    # Sin auditoría de origen la vista solo muestra la conversación.
+    assert "Qué decidió la IA" not in cliente.get("/auditoria-csat/conversacion/501").get_data(as_text=True)
+
+
+def test_ver_conversacion_desde_comparar_muestra_ambas_auditorias(cliente, store, chatwoot):
+    aid, pid = _dos_negativos(cliente, chatwoot)
+    _decidir(cliente, aid, pid, "1", justificable="NO")
+    html = _traer(cliente, nueva="1").get_data(as_text=True)
+    nuevo = _hidden(html, "period_id")
+    _decidir(cliente, _hidden(html, "analysis_id"), nuevo, "1", justificable="SÍ")
+
+    comparar = cliente.get(f"/auditoria-csat/comparar?a={pid}&b={nuevo}").get_data(as_text=True)
+    enlace = re.search(r'href="(/auditoria-csat/conversacion/501\?[^"]+)"', comparar).group(1).replace("&amp;", "&")
+    pagina = cliente.get(enlace).get_data(as_text=True)
+    assert "Auditoría A" in pagina and "Auditoría B" in pagina and "Oficial" in pagina
+    assert "Sí fue culpa del agente" in pagina and "No fue culpa del agente" in pagina
+
+
+def test_ver_conversacion_de_una_auditoria_guardada_muestra_la_decision(cliente, store, chatwoot):
+    aid, pid = _dos_negativos(cliente, chatwoot)
+    _decidir(cliente, aid, pid, "1", justificable="NO")
+    html = _traer(cliente).get_data(as_text=True)
+    assert f'href="/auditoria-csat/conversacion/501?p={pid}"' in html
+    pagina = cliente.get(f"/auditoria-csat/conversacion/501?p={pid}").get_data(as_text=True)
+    assert "Qué decidió la IA" in pagina and "Decisión final" in pagina and "Sí fue culpa del agente" in pagina

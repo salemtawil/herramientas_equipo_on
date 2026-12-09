@@ -1,11 +1,10 @@
 """Compara dos auditorías CSAT guardadas del mismo período (p. ej. hechas con criterios distintos)."""
 from collections import Counter
 
-from utils.auditoria_csat_vista import ORIGEN_TEXTO, TEXTO_DECISION
+from utils.auditoria_csat_vista import CLASE_DECISION, ORIGEN_TEXTO, TEXTO_DECISION
 
 SIN_DECIDIR = "Sin decidir"
 NO_ESTA = "No está en esta auditoría"
-CLASE_DECISION = {"SÍ": "is-si", "NO": "is-no", "TAL VEZ": "is-dudoso"}
 
 
 def _numero(valor):
@@ -15,7 +14,7 @@ def _numero(valor):
         return 0.0
 
 
-def _encabezado(periodo):
+def encabezado(periodo):
     manual = periodo.get("manual_version") or ""
     return {
         "id": periodo.get("id"),
@@ -87,8 +86,8 @@ def comparar_auditorias(periodo_a, negativos_a, periodo_b, negativos_b):
     filas.sort(key=lambda f: (not f["cambia_decision"], not f["cambia_motivo"]))
     transiciones = Counter((f["a"]["texto"], f["b"]["texto"]) for f in filas if f["cambia_decision"])
     return {
-        "a": _encabezado(periodo_a),
-        "b": _encabezado(periodo_b),
+        "a": encabezado(periodo_a),
+        "b": encabezado(periodo_b),
         "kpis": _kpis(periodo_a, periodo_b),
         "filas": filas,
         "total": len(filas),

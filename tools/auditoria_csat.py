@@ -22,8 +22,8 @@ from utils.auditoria_csat_chatwoot import (
 )
 from utils.auditoria_csat_informe import bloque_desde_estado
 from utils.auditoria_csat_store import AuditoriaCsatConfigError
-from utils.auditoria_csat_vista import TEXTO_DECISION, construir_vista
-from utils.auditoria_csat_comparar import comparar_auditorias
+from utils.auditoria_csat_vista import TEXTO_DECISION, construir_vista, decision_de_conversacion
+from utils.auditoria_csat_comparar import comparar_auditorias, encabezado
 from utils.chatwoot_reportes import ChatwootClient, _obtener_timezone, _timezone, construir_rango_chatwoot_fechas
 from utils.csat_periodos import TIPOS_PERIODO, formatear_periodo, resolver_periodo
 from utils.archivos import _leer_csv_desde_bytes
@@ -1937,4 +1937,34 @@ def conversacion_csat(conversation_id):
         lineas=lineas,
         url_chatwoot=url_chatwoot,
         error=error,
+        decisiones=_decisiones_de_conversacion(conversation_id),
     )
+
+
+def _decisiones_de_conversacion(conversation_id):
+    """Qué decidió la IA para esta conversación en la auditoría de origen (en curso o guardadas)."""
+    def es_esta(fila):
+        return str(fila.get("conversation_id") or "") == str(conversation_id)
+
+    decisiones = []
+    estado = cargar_analisis(request.args.get("analysis_id"))
+    if estado:
+        for fila in estado.get("rows") or []:
+            if fila.get("tipo_rating") == "Negativo" and es_esta(fila):
+                decisiones.append(decision_de_conversacion("Esta auditoría", fila))
+    periodos = [limpiar_texto(p) for p in request.args.getlist("p") if limpiar_texto(p)][:2]
+    if periodos and not decisiones:
+        try:
+            store = obtener_store_csat()
+            for letra, period_id in zip("AB", periodos):
+                periodo = store.obtener_periodo(period_id)
+                if not periodo:
+                    continue
+                cabecera = encabezado(periodo)
+                titulo = f"Auditoría {letra} · {cabecera['creada']} · {cabecera['criterio']}"
+                for fila in store.negativos(period_id):
+                    if es_esta(fila):
+                        decisiones.append(decision_de_conversacion(titulo, fila, cabecera["oficial"]))
+        except Exception:
+            logger.exception("No se pudieron leer las auditorías guardadas de la conversación %s", conversation_id)
+    return decisiones

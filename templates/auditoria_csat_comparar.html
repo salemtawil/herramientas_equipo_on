@@ -34,7 +34,7 @@
             </td>
             <td>
               {% if f.conversation_id %}
-                <a class="csat-link" href="{{ url_for('auditoria_csat.conversacion_csat', conversation_id=f.conversation_id) }}" target="_blank" rel="noopener">Ver conversación <span aria-hidden="true">↗</span></a>
+                <a class="csat-link" href="{{ url_for('auditoria_csat.conversacion_csat', conversation_id=f.conversation_id, p=[c.a.id, c.b.id]) }}" target="_blank" rel="noopener">Ver conversación <span aria-hidden="true">↗</span></a>
               {% endif %}
             </td>
           </tr>
