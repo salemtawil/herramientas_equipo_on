@@ -1,69 +1,27 @@
 {% extends "base.html" %}
 {% from "_iconos.html" import icono %}
+{% import "_pagina.html" as pagina %}
 
 {% block title %}Panel principal{% endblock %}
 {% block page_name %}Panel principal{% endblock %}
 
 {% block content %}
 {% set grupos = grupos_navegacion() %}
-{% set total = namespace(n=0) %}
-{% for g in grupos %}{% set total.n = total.n + g["items"]|length %}{% endfor %}
 <div class="page-stack home-page">
-  <section class="home-hero" aria-labelledby="home-title">
-    <div class="home-hero__copy">
-      <p class="eyebrow">Consola operativa · Equipo de soporte</p>
-      <h1 id="home-title">Todo el trabajo del equipo, en un solo panel</h1>
-      <p class="home-hero__lead">Monitorea los sistemas, genera reportes, audita la calidad y organiza al equipo desde herramientas conectadas entre sí.</p>
-      <div class="home-hero__actions">
-        <a class="btn" href="{{ url_for('usuarios_activos.index') }}">{{ icono("actividad") }}<span>Ver usuarios activos</span></a>
-        <a class="btn secondary" href="{{ url_for('reporte_agentes.reporte_agentes') }}">{{ icono("reporte") }}<span>Reporte de agentes</span></a>
-      </div>
-    </div>
+  {{ pagina.encabezado("Panel principal", "Lo pendiente de cada herramienta y el acceso a todas las del equipo.") }}
 
-    <dl class="home-hero__stats" aria-label="Resumen de la consola">
-      <div class="stat-tile">
-        <dt>Herramientas</dt>
-        <dd>{{ total.n }}</dd>
-      </div>
-      <div class="stat-tile">
-        <dt>Áreas</dt>
-        <dd>{{ grupos|length }}</dd>
-      </div>
-      <div class="stat-tile stat-tile--wide">
-        <dt>Acceso</dt>
-        <dd class="stat-tile__text"><span class="status-dot status-dot--warn" aria-hidden="true"></span>Público</dd>
-      </div>
-    </dl>
-  </section>
-
-  <section class="home-section" aria-labelledby="home-principales">
+  <section class="home-section" aria-labelledby="home-atencion">
     <div class="section-heading">
-      <p class="eyebrow">Uso diario</p>
-      <h2 id="home-principales">Herramientas principales</h2>
+      <h2 id="home-atencion">Requiere atención</h2>
+      <p class="small">Se consulta al abrir el panel; cada tarjeta lleva a la herramienta.</p>
     </div>
-    <div class="feature-grid">
-      {% for grupo in grupos %}
-        {% for h in grupo["items"] if h.destacada %}
-          <a class="feature-tile feature-tile--{{ h.icono }}" href="{{ url_for(h.endpoint) }}">
-            <span class="feature-tile__top">
-              <span class="tool-icon">{{ icono(h.icono) }}</span>
-              <span class="chip">{{ h.grupo }}</span>
-            </span>
-            <span class="feature-tile__title">{{ h.titulo }}</span>
-            <span class="feature-tile__text">{{ h.descripcion }}</span>
-            <span class="feature-tile__visual" aria-hidden="true">
-              <span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span>
-            </span>
-            <span class="feature-tile__cta">Abrir {{ icono("flecha") }}</span>
-          </a>
-        {% endfor %}
-      {% endfor %}
+    <div class="atencion-grid" data-inicio-atencion data-url="{{ url_for('inicio_atencion_parcial') }}" aria-busy="true" aria-live="polite">
+      {% include "_inicio_atencion.html" %}
     </div>
   </section>
 
   <section class="home-section" aria-labelledby="home-areas">
     <div class="section-heading">
-      <p class="eyebrow">Por función</p>
       <h2 id="home-areas">Todas las herramientas</h2>
     </div>
     <div class="area-grid">

@@ -1924,6 +1924,114 @@ th.desc::after {
 
 /* ---------- Panel principal ---------- */
 
+/* «Requiere atención»: una tarjeta por herramienta con su pendiente. El estado va en texto
+   y en una franja lateral; nunca solo en color. */
+.atencion-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: var(--space-3);
+}
+
+.atencion-card {
+  --atencion-color: var(--border-strong);
+  display: grid;
+  align-content: start;
+  gap: 6px;
+  min-width: 0;
+  padding: 16px 16px 16px 19px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-strong);
+  box-shadow: inset 3px 0 0 var(--atencion-color);
+  color: var(--text);
+  text-decoration: none;
+  transition: border-color var(--transition-fast), background-color var(--transition-fast);
+}
+
+.atencion-card:hover {
+  border-color: var(--border-strong);
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.atencion-card__top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+
+.atencion-card__titulo {
+  color: var(--title);
+  font-size: 14px;
+  font-weight: 650;
+  line-height: 1.35;
+}
+
+.atencion-card__estado {
+  flex: 0 0 auto;
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-tag);
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.atencion-card__valor {
+  color: var(--title);
+  font-size: clamp(26px, 2.6vw, 32px);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+  line-height: 1.1;
+}
+
+.atencion-card__detalle {
+  color: var(--muted);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.atencion-card--alerta {
+  --atencion-color: var(--danger-solid);
+}
+
+.atencion-card--alerta .atencion-card__estado {
+  border-color: var(--danger-border);
+  background: var(--danger-bg);
+  color: var(--danger-text);
+}
+
+.atencion-card--aviso {
+  --atencion-color: var(--status-warn);
+}
+
+.atencion-card--aviso .atencion-card__estado {
+  border-color: var(--warning-border);
+  background: var(--warning-bg);
+  color: var(--warning-text);
+}
+
+.atencion-card--ok {
+  --atencion-color: var(--status-ok);
+}
+
+.atencion-card--ok .atencion-card__estado {
+  border-color: var(--success-border);
+  background: var(--success-bg);
+  color: var(--success-text);
+}
+
+[aria-busy="true"] .atencion-card__valor {
+  color: var(--muted);
+}
+
+
 .home-page {
   gap: 40px;
 }

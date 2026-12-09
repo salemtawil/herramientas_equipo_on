@@ -452,7 +452,30 @@
     });
   }
 
+  // Panel principal: «Requiere atención» se consulta aparte para que la página abra al instante.
+  function initInicioAtencion() {
+    document.querySelectorAll("[data-inicio-atencion]").forEach(async (zona) => {
+      try {
+        const respuesta = await fetch(zona.dataset.url, { headers: { Accept: "text/html" } });
+        if (!respuesta.ok) {
+          throw new Error(String(respuesta.status));
+        }
+        zona.innerHTML = await respuesta.text();
+      } catch (error) {
+        zona.querySelectorAll("[data-atencion-detalle]").forEach((detalle) => {
+          detalle.textContent = "No se pudo consultar. Abre la herramienta para ver el detalle.";
+        });
+        zona.querySelectorAll("[data-atencion-estado]").forEach((estado) => {
+          estado.textContent = "Sin datos";
+        });
+      } finally {
+        zona.setAttribute("aria-busy", "false");
+      }
+    });
+  }
+
   document.addEventListener("DOMContentLoaded", () => {
+    initInicioAtencion();
     initThemeToggle();
     initSidebarToggle();
     initBackButtons();

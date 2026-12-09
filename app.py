@@ -5,6 +5,7 @@ from werkzeug.exceptions import RequestEntityTooLarge
 from utils.archivos import formatear_tamano_bytes
 from utils.env import cargar_env_local
 from utils.navegacion import grupos_de_navegacion, herramienta_activa
+from utils import inicio_atencion
 
 cargar_env_local()
 
@@ -67,7 +68,7 @@ registrar_modo_almacenamiento()
 
 # Versión vigente de cada recurso estático versionado. Súbela al cambiar el archivo:
 # solo la versión vigente recibe caché larga (una URL con otra versión no se cachea).
-ASSET_VERSIONS = {"styles.css": "62", "app.js": "7", "auditoria_chats.js": "8", "incidencias_chats.js": "2", "auditoria_csat.js": "8", "auditoria_informe.css": "8", "reporte_exportar.js": "2", "reporte_impresion.css": "2", "panel_auditorias.js": "1", "turnos_trabajo.js": "1"}
+ASSET_VERSIONS = {"styles.css": "63", "app.js": "8", "auditoria_chats.js": "8", "incidencias_chats.js": "2", "auditoria_csat.js": "8", "auditoria_informe.css": "8", "reporte_exportar.js": "2", "reporte_impresion.css": "2", "panel_auditorias.js": "1", "turnos_trabajo.js": "1"}
 
 # Endpoints cuyas pantallas dependen del almacenamiento de turnos.
 ENDPOINTS_CON_AVISO_DE_ALMACENAMIENTO = ("inicio", "turnos_trabajo.", "reporte_agentes.")
@@ -166,7 +167,15 @@ def solicitud_demasiado_grande(error):
 
 @app.route("/")
 def inicio():
-    return render_template("inicio.html")
+    return render_template("inicio.html", avisos=inicio_atencion.tarjetas_cargando())
+
+
+@app.route("/inicio/atencion")
+def inicio_atencion_parcial():
+    """Tarjetas de «Requiere atención» ya consultadas; el panel principal las carga aparte para abrir rápido."""
+    respuesta = app.make_response(render_template("_inicio_atencion.html", avisos=inicio_atencion.avisos_inicio()))
+    respuesta.headers["Cache-Control"] = "no-store"
+    return respuesta
 
 
 if __name__ == "__main__":

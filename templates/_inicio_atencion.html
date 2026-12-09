@@ -1,0 +1,12 @@
+{# Tarjetas de «Requiere atención» (utils/inicio_atencion.py). Se usa en el panel principal mientras
+   cargan y, ya con datos, como respuesta de /inicio/atencion. El estado siempre va en texto. #}
+{% for aviso in avisos %}
+  <a class="atencion-card atencion-card--{{ aviso.tono }}" href="{{ url_for(aviso.endpoint, **aviso.params) }}">
+    <span class="atencion-card__top">
+      <span class="atencion-card__titulo">{{ aviso.titulo }}</span>
+      <span class="atencion-card__estado" data-atencion-estado>{{ aviso.estado }}</span>
+    </span>
+    <span class="atencion-card__valor">{{ aviso.valor }}</span>
+    <span class="atencion-card__detalle" data-atencion-detalle>{{ aviso.detalle }}</span>
+  </a>
+{% endfor %}
