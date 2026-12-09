@@ -859,3 +859,21 @@ def test_comparar_rechaza_periodos_distintos_o_inexistentes(cliente, store, chat
     assert "Solo se pueden comparar auditorías del mismo período" in pagina
     pagina = cliente.get(f"/auditoria-csat/comparar?a={a['id']}&b=no-existe").get_data(as_text=True)
     assert "No se encontró una de las auditorías" in pagina
+
+
+def test_ver_conversacion_muestra_notas_internas_y_eventos(cliente, store, chatwoot, monkeypatch):
+    mensajes = [
+        {"id": 1, "message_type": 0, "content": "No me lee el bloque", "created_at": BASE_TS},
+        {"id": 2, "message_type": 2, "content": "Conversación asignada a Andreina", "created_at": BASE_TS + 30},
+        {"id": 3, "message_type": 1, "private": True, "content": "Llamada: ticket PMF-PTZGH-111",
+         "sender": {"name": "Andreina"}, "created_at": BASE_TS + 60},
+        {"id": 4, "message_type": 1, "content": "Hola, ¿a qué hora era su bloque?",
+         "sender": {"name": "Andreina"}, "created_at": BASE_TS + 90},
+    ]
+    monkeypatch.setattr(chatwoot, "mensajes_de_conversacion", lambda cid, max_paginas=5: mensajes)
+    html = cliente.get("/auditoria-csat/conversacion/501").get_data(as_text=True)
+    assert "Llamada: ticket PMF-PTZGH-111" in html and "ac-mensaje--nota" in html
+    assert "Nota interna (Andreina)" in html
+    assert "Conversación asignada a Andreina" in html
+    assert "Hola, ¿a qué hora era su bloque?" in html
+    assert "[m3 " not in html  # el id interno del mensaje no se muestra

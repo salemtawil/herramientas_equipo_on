@@ -5024,6 +5024,17 @@ th {
   color: var(--muted);
 }
 
+.ac-mensaje--nota {
+  border-style: dashed;
+  border-color: var(--warning-border);
+  background: color-mix(in srgb, var(--status-warn) 8%, var(--surface));
+}
+
+.ac-mensaje--sistema {
+  justify-self: center;
+  font-size: 0.85rem;
+}
+
 .ac-mensaje:target {
   outline: 2px solid var(--warning-border);
   outline-offset: 2px;

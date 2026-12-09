@@ -12,7 +12,7 @@ import pandas as pd
 from flask import Blueprint, Response, current_app, has_app_context, jsonify, render_template, request, url_for
 
 from utils import auditoria_csat_store
-from utils.auditoria_chats_transcripcion import construir_transcripcion
+from utils.auditoria_chats_transcripcion import construir_transcripcion_v2
 from utils.auditoria_csat_chatwoot import (
     cargar_transcripciones,
     filas_desde_encuestas,
@@ -1890,6 +1890,26 @@ def comparar_csat():
     )
 
 
+_RE_LINEA_V2 = re.compile(r"^\[m\d+ (\d{2}:\d{2}:\d{2})\] ([^:]+): ?(.*)$", re.S)
+
+
+def _linea_conversacion(linea):
+    """Separa hora, autor y texto de una línea de la transcripción; sin el id interno del mensaje."""
+    partes = _RE_LINEA_V2.match(linea)
+    if not partes:
+        return {"hora": "", "autor": "", "texto": linea, "tipo": ""}
+    hora, autor, texto = partes.groups()
+    if autor.startswith("Nota interna"):
+        tipo = "nota"
+    elif autor.startswith("Agente"):
+        tipo = "agente"
+    elif autor == "Sistema":
+        tipo = "sistema"
+    else:
+        tipo = ""
+    return {"hora": hora, "autor": autor, "texto": texto, "tipo": tipo}
+
+
 @auditoria_csat_bp.route("/auditoria-csat/conversacion/<int:conversation_id>")
 def conversacion_csat(conversation_id):
     """Conversación traída en vivo de Chatwoot, anonimizada y sin guardar."""
@@ -1899,14 +1919,11 @@ def conversacion_csat(conversation_id):
     try:
         chatwoot = obtener_chatwoot()
         url_chatwoot = chatwoot.url_conversacion(conversation_id)
-        transcripcion = construir_transcripcion(
+        # La misma transcripción que lee la IA: con notas internas y eventos del sistema.
+        transcripcion = construir_transcripcion_v2(
             chatwoot.mensajes_de_conversacion(conversation_id), _timezone(), max_chars=20000
         )
-        lineas = [
-            {"texto": linea, "es_agente": "] Agente:" in linea}
-            for linea in transcripcion.splitlines()
-            if linea.strip()
-        ]
+        lineas = [_linea_conversacion(linea) for linea in transcripcion.splitlines() if linea.strip()]
     except Exception as exc:
         logger.exception("Error trayendo conversación CSAT de Chatwoot")
         error = mensaje_error_publico(exc, "No se pudo cargar la conversación")
