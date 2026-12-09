@@ -43,7 +43,6 @@
               <span class="app-brand__tag">Consola operativa</span>
             </span>
           </a>
-          <p class="app-subtitle">Herramientas del equipo de soporte: monitoreo, reportes, auditorías y operación diaria.</p>
         </div>
         <button
           type="button"
@@ -77,18 +76,28 @@
       </nav>
 
       <div class="app-sidebar__footer">
-        <p class="sidebar-note"><span class="status-dot" aria-hidden="true"></span>Aplicación pública: cualquiera con la URL puede usarla.</p>
+        <p class="sidebar-note" title="Cualquiera con la URL puede usarla."><span class="status-dot" aria-hidden="true"></span>Acceso público<span class="visually-hidden">: cualquiera con la URL puede usarla.</span></p>
       </div>
     </aside>
 
     <div class="app-content-shell">
       <header class="app-topbar">
-        <div class="app-topbar__brand">
-          <p class="app-topbar__eyebrow">
-            <span>Consola</span>{% if herramienta_actual %}<span aria-hidden="true">/</span><span>{{ herramienta_actual.grupo }}</span>{% endif %}
-          </p>
-          <p class="app-topbar__current">{% block page_name %}Herramientas{% endblock %}</p>
-        </div>
+        {# Ruta de la página: el título grande vive solo en el encabezado de cada herramienta. #}
+        {% set nombre_pagina = self.page_name()|trim %}
+        <nav class="app-breadcrumb" aria-label="Ruta">
+          <ol>
+            {% if endpoint != 'inicio' %}
+              <li><a href="{{ url_for('inicio') }}">Consola</a></li>
+            {% endif %}
+            {% if herramienta_actual %}
+              <li class="app-breadcrumb__group">{{ herramienta_actual.grupo }}</li>
+              {% if nombre_pagina != herramienta_actual.titulo %}
+                <li class="app-breadcrumb__group"><a href="{{ url_for(herramienta_actual.endpoint) }}">{{ herramienta_actual.titulo }}</a></li>
+              {% endif %}
+            {% endif %}
+            <li class="app-breadcrumb__current">{% block page_name %}Herramientas{% endblock %}</li>
+          </ol>
+        </nav>
 
         <div class="app-topbar__actions">
           {% if endpoint != 'inicio' %}

@@ -282,7 +282,6 @@ p {
 }
 
 .eyebrow,
-.app-topbar__eyebrow,
 .confirm-dialog__eyebrow,
 .dashboard-highlight-card__eyebrow {
   margin: 0;
@@ -500,13 +499,6 @@ p {
   text-transform: uppercase;
 }
 
-.app-subtitle {
-  margin: 12px 0 0;
-  color: var(--rail-muted);
-  font-size: 12.5px;
-  line-height: 1.5;
-}
-
 .sidebar-icon-toggle {
   appearance: none;
   flex: 0 0 36px;
@@ -663,7 +655,7 @@ p {
   display: flex;
   align-items: flex-start;
   gap: 8px;
-  margin: 12px 0 0;
+  margin: 0;
   color: var(--rail-muted);
   font-size: 12px;
   line-height: 1.45;
@@ -696,10 +688,8 @@ p {
   }
 
   .app-shell.is-sidebar-collapsed .app-brand__text,
-  .app-shell.is-sidebar-collapsed .app-subtitle,
   .app-shell.is-sidebar-collapsed .app-sidebar__footer,
   html.has-sidebar-collapsed .app-brand__text,
-  html.has-sidebar-collapsed .app-subtitle,
   html.has-sidebar-collapsed .app-sidebar__footer {
     display: none;
   }
@@ -753,32 +743,71 @@ p {
   justify-content: space-between;
   align-items: center;
   gap: var(--space-4);
-  min-height: 60px;
-  padding: 10px 32px;
+  min-height: 52px;
+  padding: 8px 32px;
   border-bottom: 1px solid var(--border);
   background: color-mix(in srgb, var(--bg) 84%, transparent);
   backdrop-filter: saturate(150%) blur(10px);
 }
 
-.app-topbar__brand {
-  display: grid;
-  gap: 2px;
+.app-breadcrumb {
   min-width: 0;
 }
 
-.app-topbar__eyebrow {
+.app-breadcrumb ol {
   display: flex;
+  align-items: center;
   gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
   color: var(--muted);
+  font-size: 13.5px;
+  line-height: 1.4;
 }
 
-.app-topbar__current {
-  margin: 0;
+.app-breadcrumb li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.app-breadcrumb li + li::before {
+  content: "/";
+  color: var(--border-strong);
+}
+
+.app-breadcrumb a {
+  color: var(--muted);
+  text-decoration: none;
+}
+
+.app-breadcrumb a:hover {
+  color: var(--title);
+  text-decoration: underline;
+}
+
+.app-breadcrumb .app-breadcrumb__current {
+  display: block;
   overflow: hidden;
   color: var(--title);
-  font-size: 15px;
-  font-weight: 650;
+  font-weight: 600;
   text-overflow: ellipsis;
+}
+
+.app-breadcrumb .app-breadcrumb__current::before {
+  margin-right: 8px;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
   white-space: nowrap;
 }
 
@@ -4528,10 +4557,6 @@ th {
     height: 36px;
   }
 
-  .app-subtitle {
-    display: none;
-  }
-
   .sidebar-icon-toggle {
     flex: 0 0 auto;
     width: auto;
@@ -4631,7 +4656,7 @@ th {
 }
 
 @media (max-width: 640px) {
-  .app-topbar__eyebrow {
+  .app-breadcrumb .app-breadcrumb__group {
     display: none;
   }
 
