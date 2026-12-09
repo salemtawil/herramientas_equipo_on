@@ -131,7 +131,7 @@
           setMobileNav(false);
         } else {
           document.querySelector("[data-sidebar-shell]")?.classList.remove("is-nav-open");
-          applySidebarState(localStorage.getItem(SIDEBAR_KEY) === "true");
+          applySidebarState(localStorage.getItem(SIDEBAR_KEY) !== "false");
         }
       };
       if (MOBILE_NAV_QUERY.addEventListener) {

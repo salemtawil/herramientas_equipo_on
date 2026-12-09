@@ -29,7 +29,7 @@ def test_script_de_cabecera_marca_js_antes_de_cargar_estilos():
     html = app.test_client().get("/").get_data(as_text=True)
     head = html[: html.index("</head>")]
     assert head.index('classList.add("js")') < head.index("styles.css")
-    assert "styles.css?v=67" in head
+    assert "styles.css?v=68" in head
 
 
 def test_todas_las_rutas_principales_mantienen_la_navegacion():
@@ -141,6 +141,19 @@ def test_escritorio_menu_visible_y_colapsable_a_riel_de_iconos(navegador, servid
         boton.click()
         assert boton.get_attribute("aria-expanded") == "false"
         assert page.evaluate("document.getElementById('app-sidebar').getBoundingClientRect().width") == ancho
+    finally:
+        contexto.close()
+
+
+def test_menu_sigue_contraido_al_volver_de_ancho_movil(navegador, servidor):
+    contexto, page = _abrir(navegador, servidor, 1440)
+    try:
+        ancho = "document.getElementById('app-sidebar').getBoundingClientRect().width"
+        assert page.evaluate(ancho) < 100
+        page.set_viewport_size({"width": 600, "height": 800})
+        page.set_viewport_size({"width": 1440, "height": 800})
+        assert page.evaluate(ancho) < 100
+        assert page.locator("[data-sidebar-toggle]").get_attribute("aria-expanded") == "false"
     finally:
         contexto.close()
 
