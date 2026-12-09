@@ -100,7 +100,8 @@
 
   function initSidebarToggle() {
     const storedState = localStorage.getItem(SIDEBAR_KEY);
-    applySidebarState(storedState === "true");
+    // Contraído por defecto: solo se expande si la persona lo eligió.
+    applySidebarState(storedState !== "false");
     if (isMobileNav()) setMobileNav(false);
 
     document.querySelectorAll("[data-sidebar-toggle]").forEach((button) => {

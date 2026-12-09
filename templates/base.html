@@ -14,7 +14,7 @@
       } else if (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches) {
         document.documentElement.setAttribute("data-theme", "dark");
       }
-      if (localStorage.getItem("sidebarCollapsed") === "true") {
+      if (localStorage.getItem("sidebarCollapsed") !== "false") {
         document.documentElement.classList.add("has-sidebar-collapsed");
       }
     } catch (error) {}

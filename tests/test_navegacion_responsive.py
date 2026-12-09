@@ -29,7 +29,7 @@ def test_script_de_cabecera_marca_js_antes_de_cargar_estilos():
     html = app.test_client().get("/").get_data(as_text=True)
     head = html[: html.index("</head>")]
     assert head.index('classList.add("js")') < head.index("styles.css")
-    assert "styles.css?v=65" in head
+    assert "styles.css?v=66" in head
 
 
 def test_todas_las_rutas_principales_mantienen_la_navegacion():
@@ -122,23 +122,25 @@ def test_escritorio_menu_visible_y_colapsable_a_riel_de_iconos(navegador, servid
     try:
         boton = page.locator("[data-sidebar-toggle]")
         nav = page.locator("#app-sidebar-nav")
+        # Arranca contraído: queda un riel de iconos, con los enlaces accesibles por teclado y con nombre.
         assert nav.is_visible()
-        ancho_inicial = page.evaluate("document.getElementById('app-sidebar').getBoundingClientRect().width")
-        boton.click()
         assert boton.get_attribute("aria-expanded") == "false"
         assert boton.get_attribute("aria-label") == "Expandir menú"
         assert boton.is_visible()
-        # Contraído queda un riel de iconos: los enlaces siguen accesibles por teclado y con nombre.
-        assert nav.is_visible()
         ancho = page.evaluate("document.getElementById('app-sidebar').getBoundingClientRect().width")
-        assert ancho < 100 < ancho_inicial
+        assert ancho < 100
         activo = page.locator('.sidebar-link[aria-current="page"]')
         assert activo.get_attribute("title") == "Comparar CSV"
         assert activo.inner_text().strip() == "Comparar CSV"
         assert _sin_desbordamiento(page)
         boton.click()
         assert boton.get_attribute("aria-expanded") == "true"
-        assert page.evaluate("document.getElementById('app-sidebar').getBoundingClientRect().width") == ancho_inicial
+        ancho_expandido = page.evaluate("document.getElementById('app-sidebar').getBoundingClientRect().width")
+        assert ancho_expandido > 100
+        assert page.evaluate("localStorage.getItem('sidebarCollapsed')") == "false"
+        boton.click()
+        assert boton.get_attribute("aria-expanded") == "false"
+        assert page.evaluate("document.getElementById('app-sidebar').getBoundingClientRect().width") == ancho
     finally:
         contexto.close()
 
