@@ -582,7 +582,7 @@ def generar_informe():
     datos["comentarios_enviados"] = len(comentarios)
     prompt = nps_informe.construir_prompt(criterio_texto, datos, comentarios)
     # El anexo se guarda con el informe (no va a la IA): así el informe se ve igual al reabrirlo.
-    datos["anexo_por_puntaje"] = nps_comentarios.anexo_por_puntaje(
+    datos["anexo_respuestas"] = nps_comentarios.anexo_por_sistema(
         por_sistema, *nps_informe.rango_ms(inicio, periodo["fin"]), multiadmin_nps.NOMBRES
     )
     try:

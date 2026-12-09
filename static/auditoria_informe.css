@@ -461,8 +461,155 @@ li {
   white-space: nowrap;
 }
 
-.nps-bloque {
-  break-inside: avoid-page;
+/* El informe fluye de corrido: solo se evita partir piezas chicas (tarjetas, gráfico, filas)
+   y dejar un título solo al final de una hoja. Así no quedan hojas medio vacías. */
+.informe--nps h2,
+.informe--nps h3,
+.informe--nps h4 {
+  break-after: avoid;
+}
+
+.informe--nps h3 {
+  margin: 16px 0 6px;
+  color: var(--acento-oscuro);
+  font-size: 11pt;
+}
+
+.informe--nps h4 {
+  margin: 12px 0 4px;
+  font-size: 9.5pt;
+}
+
+.informe--nps .seccion {
+  margin-top: 26px;
+}
+
+.informe--nps .kpis,
+.informe--nps .kpi {
+  break-inside: avoid;
+}
+
+.portada--compacta {
+  min-height: 0;
+  padding: 16mm 12mm 10mm;
+  break-after: auto;
+}
+
+.portada--compacta .portada__logo {
+  height: 48px;
+}
+
+.portada--compacta .portada__marca {
+  margin-top: 16px;
+}
+
+.portada--compacta h1 {
+  font-size: 24pt;
+}
+
+.portada--compacta .portada__periodo {
+  margin: 6px 0 16px;
+  font-size: 13pt;
+}
+
+.portada--compacta .portada__datos {
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 10px 18px;
+}
+
+.nps-indice {
+  margin: 14px 0 0;
+  padding: 10px 14px;
+  border: 1px solid var(--linea);
+  border-radius: 8px;
+  background: var(--fondo-suave);
+  break-inside: avoid;
+}
+
+.nps-indice ol {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 22px;
+  margin: 0;
+  padding-left: 18px;
+  font-size: 9.5pt;
+}
+
+.nps-reparto-kpi {
+  display: flex;
+  gap: 10px;
+  font-size: 14pt;
+}
+
+.nps-lecturas {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 8px;
+}
+
+.nps-lectura {
+  min-width: 0;
+  padding: 8px 12px;
+  border: 1px solid var(--linea);
+  border-left: 4px solid var(--linea);
+  border-radius: 6px;
+  break-inside: avoid;
+}
+
+.nps-lectura h4 {
+  margin: 0 0 4px;
+}
+
+.nps-lectura p {
+  margin: 2px 0;
+}
+
+.nps-lectura--estable {
+  border-left-color: var(--ok-texto);
+}
+
+.nps-lectura--atencion {
+  border-left-color: var(--aviso-texto);
+}
+
+.nps-lectura--riesgo {
+  border-left-color: var(--mal-texto);
+}
+
+.nps-grafico {
+  margin: 0 0 12px;
+  break-inside: avoid;
+}
+
+.tabla tfoot td {
+  border-top: 2px solid var(--linea);
+  background: var(--fondo-suave);
+}
+
+.nps-anexo-sistema + .nps-anexo-sistema {
+  margin-top: 22px;
+  padding-top: 4px;
+  border-top: 1px solid var(--linea);
+}
+
+.nps-anexo__datos {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 16px;
+  margin: 0 0 6px;
+  font-size: 9pt;
+  break-after: avoid;
+}
+
+.nps-anexo .nps-anexo__telefonos {
+  color: var(--suave);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: break-word;
+}
+
+.nps-anexo--sin-comentario td:first-child,
+.nps-anexo--sin-comentario td:nth-child(2) {
+  width: 1%;
 }
 
 .nps-resumen li {

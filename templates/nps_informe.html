@@ -6,13 +6,31 @@
   <title>Informe ejecutivo de NPS · {{ informe.etiqueta }}</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='auditoria_informe.css', v=asset_version('auditoria_informe.css')) }}">
 </head>
-<body class="informe">
+<body class="informe informe--nps">
 {# Los informes nuevos guardan el NPS con 2 decimales; los anteriores, en enteros (se muestran tal cual). #}
 {% macro num(valor) %}{% if valor is float %}{{ "%.2f"|format(valor) }}{% else %}{{ valor }}{% endif %}{% endmacro %}
 {% macro nps(valor) %}{% if valor is none %}—{% else %}{{ num(valor) }}{% endif %}{% endmacro %}
 {% macro nps_de(r) %}{{ nps(r.nps_decimal if r.nps_decimal is defined else r.nps) }}{% endmacro %}
 {% macro variacion(valor) %}{% if valor is none %}<span class="nota">—</span>{% elif valor > 0 %}<span class="nps-var nps-var--sube">▲ {{ num(valor) }}</span>{% elif valor < 0 %}<span class="nps-var nps-var--baja">▼ {{ num(-valor) }}</span>{% else %}<span class="nps-var">= 0</span>{% endif %}{% endmacro %}
+{% macro pct(parte, total) %}{{ ((parte / total * 100)|round|int) if total else 0 }}%{% endmacro %}
+{% macro sistemas_de(lista) %}{% for c in lista %}{{ nombres.get(c, c) }}{% if not loop.last %}, {% endif %}{% else %}—{% endfor %}{% endmacro %}
+{% macro tabla_temas(temas, encabezado) %}
+  <table class="tabla">
+    <thead><tr><th>{{ encabezado }}</th><th class="nps-num">Menciones</th><th>Sistemas</th><th>Ejemplo</th></tr></thead>
+    <tbody>
+      {% for t in temas %}
+        <tr>
+          <td><strong>{{ t.tema }}</strong></td>
+          <td class="nps-num">{{ t.menciones or "—" }}</td>
+          <td>{{ sistemas_de(t.sistemas) }}</td>
+          <td>{% if t.ejemplo %}«{{ t.ejemplo }}»{% endif %}</td>
+        </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+{% endmacro %}
 {% set total = datos.total %}
+{% set con_datos = (datos.sistemas or [])|rejectattr('error')|list %}
 
 <nav class="informe-barra" aria-label="Acciones del informe">
   <a href="{{ url_for('nps_sistemas.informes', **({'prueba': '1'} if prueba else {})) }}">← Volver a Informes</a>
@@ -20,7 +38,7 @@
   <span>En la ventana de impresión elige «Guardar como PDF».{% if prueba %} Modo prueba: este informe no está guardado en Supabase.{% endif %}</span>
 </nav>
 
-<section class="portada">
+<header class="portada portada--compacta">
   <img class="portada__logo" src="{{ url_for('static', filename=logo) }}" alt="Compinche">
   <p class="portada__marca">Experiencia de cliente · Dirección</p>
   <h1>Informe ejecutivo de NPS</h1>
@@ -28,17 +46,45 @@
   <dl class="portada__datos">
     <div><dt>Comparado con</dt><dd>{{ datos.periodo_anterior }}</dd></div>
     <div><dt>Sistemas</dt><dd>{{ (datos.sistemas or [])|map(attribute='nombre')|join(', ') }}</dd></div>
-    <div><dt>Criterio</dt><dd>{{ ("Versión " ~ informe.criterio_version) if informe.criterio_version else "Criterio base" }} · {{ informe.modelo }}</dd></div>
+    <div><dt>Criterio</dt><dd>{{ ("Versión " ~ informe.criterio_version) if informe.criterio_version else "Criterio base" }}</dd></div>
     <div><dt>Generado</dt><dd>{{ generado }}{% if informe.creado_por %} por {{ informe.creado_por }}{% endif %}</dd></div>
   </dl>
-</section>
+</header>
 
-<section class="seccion">
-  <h2>Resumen ejecutivo</h2>
+<nav class="nps-indice" aria-label="Contenido del informe">
+  <ol>
+    <li><a href="#resumen">Resumen ejecutivo</a></li>
+    <li><a href="#sistemas">NPS por sistema</a></li>
+    {% if grafico %}<li><a href="#tendencia">Tendencia</a></li>{% endif %}
+    <li><a href="#riesgos">Riesgos y recomendaciones</a></li>
+    <li><a href="#voz">Qué dicen los usuarios</a></li>
+    {% if datos.anexo_respuestas or datos.anexo_por_puntaje or datos.anexo_comentarios %}<li><a href="#anexo">Anexo · Respuestas del periodo</a></li>{% endif %}
+  </ol>
+</nav>
+
+<section class="seccion" id="resumen">
+  <h2>1. Resumen ejecutivo</h2>
   <div class="kpis">
-    <div class="kpi"><span class="kpi__valor">{{ nps_de(total.actual) }}</span><span class="kpi__etiqueta">NPS general · {{ variacion(total.variacion)|safe }} vs. periodo anterior</span></div>
-    <div class="kpi"><span class="kpi__valor">{{ total.actual.con_puntaje }}</span><span class="kpi__etiqueta">Respuestas ({{ total.anterior.con_puntaje }} en el periodo anterior)</span></div>
-    <div class="kpi"><span class="kpi__valor">{{ total.actual.detractores }}</span><span class="kpi__etiqueta">Detractores ({{ total.anterior.detractores }} en el periodo anterior)</span></div>
+    <div class="kpi">
+      <span class="kpi__valor">{{ nps_de(total.actual) }}</span>
+      <span class="kpi__etiqueta">NPS general · {{ variacion(total.variacion)|safe }} vs. periodo anterior ({{ nps_de(total.anterior) }})</span>
+    </div>
+    <div class="kpi">
+      <span class="kpi__valor">{{ total.actual.con_puntaje }}</span>
+      <span class="kpi__etiqueta">Respuestas · {{ total.anterior.con_puntaje }} en el periodo anterior</span>
+    </div>
+    <div class="kpi">
+      <span class="kpi__valor nps-reparto-kpi">
+        <span class="nps-anexo__puntaje--promotor">{{ pct(total.actual.promotores, total.actual.con_puntaje) }}</span>
+        <span class="nps-anexo__puntaje--pasivo">{{ pct(total.actual.pasivos, total.actual.con_puntaje) }}</span>
+        <span class="nps-anexo__puntaje--detractor">{{ pct(total.actual.detractores, total.actual.con_puntaje) }}</span>
+      </span>
+      <span class="kpi__etiqueta">Promotores · pasivos · detractores</span>
+    </div>
+    <div class="kpi">
+      <span class="kpi__valor">{{ total.actual.detractores }}</span>
+      <span class="kpi__etiqueta">Detractores · {{ total.anterior.detractores }} en el periodo anterior</span>
+    </div>
   </div>
   {% if analisis.resumen_ejecutivo %}
     <ul class="nps-resumen">{% for frase in analisis.resumen_ejecutivo %}<li>{{ frase }}</li>{% endfor %}</ul>
@@ -47,11 +93,14 @@
   {% endif %}
 </section>
 
-<section class="seccion">
-  <h2>NPS por sistema</h2>
+<section class="seccion" id="sistemas">
+  <h2>2. NPS por sistema</h2>
   <table class="tabla">
     <thead>
-      <tr><th>Sistema</th><th class="nps-num">NPS</th><th class="nps-num">Anterior</th><th class="nps-num">Variación</th><th class="nps-num">Respuestas</th><th class="nps-num">Detractores</th><th>Estado</th><th>Lectura</th></tr>
+      <tr>
+        <th>Sistema</th><th class="nps-num">NPS</th><th class="nps-num">Anterior</th><th class="nps-num">Variación</th>
+        <th class="nps-num">Respuestas</th><th class="nps-num">Prom.</th><th class="nps-num">Pas.</th><th class="nps-num">Det.</th><th>Estado</th>
+      </tr>
     </thead>
     <tbody>
       {% for s in datos.sistemas %}
@@ -59,47 +108,78 @@
         <tr>
           <td><strong>{{ s.nombre }}</strong></td>
           {% if s.error %}
-            <td colspan="7" class="nota">Sin datos: {{ s.error }}</td>
+            <td colspan="8" class="nota">Sin datos: {{ s.error }}</td>
           {% else %}
             <td class="nps-num"><strong>{{ nps_de(s.actual) }}</strong>{% if s.actual.con_puntaje and s.actual.con_puntaje < minimo_confiable %}<span class="nota"> *</span>{% endif %}</td>
             <td class="nps-num">{{ nps_de(s.anterior) }}</td>
             <td class="nps-num">{{ variacion(s.variacion)|safe }}</td>
             <td class="nps-num">{{ s.actual.con_puntaje }}</td>
+            <td class="nps-num">{{ s.actual.promotores }}</td>
+            <td class="nps-num">{{ s.actual.pasivos }}</td>
             <td class="nps-num">{{ s.actual.detractores }}</td>
             <td>{% if l.estado %}<span class="estado nps-estado--{{ l.estado }}">{{ estados_sistema[l.estado] }}</span>{% else %}<span class="nota">—</span>{% endif %}</td>
-            <td>{{ l.lectura or "" }}{% if l.temas %}<br><span class="nota">{{ l.temas|join(' · ') }}</span>{% endif %}</td>
           {% endif %}
         </tr>
       {% endfor %}
     </tbody>
+    <tfoot>
+      <tr>
+        <td><strong>Total</strong></td>
+        <td class="nps-num"><strong>{{ nps_de(total.actual) }}</strong></td>
+        <td class="nps-num">{{ nps_de(total.anterior) }}</td>
+        <td class="nps-num">{{ variacion(total.variacion)|safe }}</td>
+        <td class="nps-num">{{ total.actual.con_puntaje }}</td>
+        <td class="nps-num">{{ total.actual.promotores }}</td>
+        <td class="nps-num">{{ total.actual.pasivos }}</td>
+        <td class="nps-num">{{ total.actual.detractores }}</td>
+        <td></td>
+      </tr>
+    </tfoot>
   </table>
   <p class="nota">NPS = % promotores (9–10) − % detractores (0–6), de −100 a 100. * Menos de {{ minimo_confiable }} respuestas: poco confiable.</p>
+
+  {% set lecturas = con_datos|selectattr('clave', 'in', lectura)|list %}
+  {% if lecturas %}
+    <h3>Lectura por sistema</h3>
+    <div class="nps-lecturas">
+      {% for s in lecturas %}
+        {% set l = lectura[s.clave] %}
+        <article class="nps-lectura{% if l.estado %} nps-lectura--{{ l.estado }}{% endif %}">
+          <h4>{{ s.nombre }}{% if l.estado %} <span class="estado nps-estado--{{ l.estado }}">{{ estados_sistema[l.estado] }}</span>{% endif %}</h4>
+          {% if l.lectura %}<p>{{ l.lectura }}</p>{% endif %}
+          {% if l.temas %}<p class="nota">{{ l.temas|join(' · ') }}</p>{% endif %}
+        </article>
+      {% endfor %}
+    </div>
+  {% endif %}
 </section>
 
 {% if grafico %}
-<section class="seccion nps-bloque">
-  <h2>Tendencia</h2>
-  <svg class="nps-svg" viewBox="0 0 {{ grafico.ancho }} {{ grafico.alto }}" role="img" aria-label="Tendencia del NPS por sistema" preserveAspectRatio="xMidYMid meet">
-    {% for m in grafico.marcas_y %}
-      <line x1="{{ grafico.izq }}" x2="{{ grafico.der }}" y1="{{ m.y }}" y2="{{ m.y }}" class="nps-svg__grid{% if m.valor == 0 %} nps-svg__cero{% endif %}"></line>
-      <text x="{{ grafico.izq - 8 }}" y="{{ m.y + 4 }}" text-anchor="end" class="nps-svg__eje">{{ m.valor }}</text>
-    {% endfor %}
-    {% for m in grafico.marcas_x %}
-      <text x="{{ m.x }}" y="{{ grafico.base + 20 }}" text-anchor="middle" class="nps-svg__eje">{{ m.texto }}</text>
-    {% endfor %}
-    {% for linea in grafico.lineas %}
-      <path d="{{ linea.trazo }}" fill="none" stroke="{{ linea.color }}" stroke-width="2.5"></path>
-      {% for p in linea.puntos %}<circle cx="{{ p.x }}" cy="{{ p.y }}" r="3.5" fill="{{ linea.color }}"><title>{{ linea.nombre }} · {{ p.etiqueta }}: {{ num(p.valor) }}</title></circle>{% endfor %}
-    {% endfor %}
-  </svg>
-  <ul class="nps-leyenda">
-    {% for linea in grafico.lineas %}<li><span style="background: {{ linea.color }}"></span>{{ linea.nombre }}</li>{% endfor %}
-  </ul>
-  <p class="nota">El gráfico omite los puntos con menos de {{ minimo_confiable }} respuestas; la tabla muestra todos.</p>
+<section class="seccion" id="tendencia">
+  <h2>3. Tendencia</h2>
+  <figure class="nps-grafico">
+    <svg class="nps-svg" viewBox="0 0 {{ grafico.ancho }} {{ grafico.alto }}" role="img" aria-label="Tendencia del NPS por sistema" preserveAspectRatio="xMidYMid meet">
+      {% for m in grafico.marcas_y %}
+        <line x1="{{ grafico.izq }}" x2="{{ grafico.der }}" y1="{{ m.y }}" y2="{{ m.y }}" class="nps-svg__grid{% if m.valor == 0 %} nps-svg__cero{% endif %}"></line>
+        <text x="{{ grafico.izq - 8 }}" y="{{ m.y + 4 }}" text-anchor="end" class="nps-svg__eje">{{ m.valor }}</text>
+      {% endfor %}
+      {% for m in grafico.marcas_x %}
+        <text x="{{ m.x }}" y="{{ grafico.base + 20 }}" text-anchor="middle" class="nps-svg__eje">{{ m.texto }}</text>
+      {% endfor %}
+      {% for linea in grafico.lineas %}
+        <path d="{{ linea.trazo }}" fill="none" stroke="{{ linea.color }}" stroke-width="2.5"></path>
+        {% for p in linea.puntos %}<circle cx="{{ p.x }}" cy="{{ p.y }}" r="3.5" fill="{{ linea.color }}"><title>{{ linea.nombre }} · {{ p.etiqueta }}: {{ num(p.valor) }}</title></circle>{% endfor %}
+      {% endfor %}
+    </svg>
+    <ul class="nps-leyenda">
+      {% for linea in grafico.lineas %}<li><span style="background: {{ linea.color }}"></span>{{ linea.nombre }}</li>{% endfor %}
+    </ul>
+    <figcaption class="nota">El gráfico omite los puntos con menos de {{ minimo_confiable }} respuestas; la tabla muestra todos.</figcaption>
+  </figure>
   <table class="tabla tabla--compacta">
     <thead><tr><th>Sistema</th>{% for e in datos.etiquetas_tendencia %}<th class="nps-num">{{ e }}</th>{% endfor %}</tr></thead>
     <tbody>
-      {% for s in datos.sistemas if not s.error %}
+      {% for s in con_datos %}
         <tr><td>{{ s.nombre }}</td>{% for v in s.tendencia %}<td class="nps-num">{{ nps(v) }}</td>{% endfor %}</tr>
       {% endfor %}
       <tr><td><strong>Total</strong></td>{% for v in total.tendencia %}<td class="nps-num"><strong>{{ nps(v) }}</strong></td>{% endfor %}</tr>
@@ -108,8 +188,8 @@
 </section>
 {% endif %}
 
-<section class="seccion nps-bloque">
-  <h2>Riesgos</h2>
+<section class="seccion" id="riesgos">
+  <h2>{{ 4 if grafico else 3 }}. Riesgos y recomendaciones</h2>
   {% if analisis.riesgos %}
     {% for r in analisis.riesgos %}
       <article class="nps-riesgo nps-riesgo--{{ r.nivel }}">
@@ -122,56 +202,7 @@
   {% else %}
     <p class="nota">La IA no identificó riesgos con el criterio actual.</p>
   {% endif %}
-</section>
-
-<section class="seccion nps-bloque">
-  <h2>Qué dicen los detractores</h2>
-  {% if analisis.temas_detractores %}
-    <table class="tabla">
-      <thead><tr><th>Tema</th><th class="nps-num">Menciones</th><th>Sistemas</th><th>Ejemplo</th></tr></thead>
-      <tbody>
-        {% for t in analisis.temas_detractores %}
-          <tr>
-            <td><strong>{{ t.tema }}</strong></td>
-            <td class="nps-num">{{ t.menciones or "—" }}</td>
-            <td>{% for c in t.sistemas %}{{ nombres.get(c, c) }}{% if not loop.last %}, {% endif %}{% else %}—{% endfor %}</td>
-            <td>{% if t.ejemplo %}«{{ t.ejemplo }}»{% endif %}</td>
-          </tr>
-        {% endfor %}
-      </tbody>
-    </table>
-  {% else %}
-    <p class="nota">Sin temas destacados en los comentarios.</p>
-  {% endif %}
-  <p class="nota">Se analizaron {{ datos.comentarios_enviados or 0 }} comentarios del periodo, sin nombres ni teléfonos.</p>
-</section>
-
-{% if analisis.sugerencias is defined %}
-<section class="seccion nps-bloque">
-  <h2>Sugerencias de los usuarios</h2>
-  {% if analisis.sugerencias %}
-    <p class="nota">Lo que los usuarios proponen o piden en sus comentarios, agrupado por la IA.</p>
-    <table class="tabla">
-      <thead><tr><th>Qué piden</th><th class="nps-num">Menciones</th><th>Sistemas</th><th>Ejemplo</th></tr></thead>
-      <tbody>
-        {% for t in analisis.sugerencias %}
-          <tr>
-            <td><strong>{{ t.tema }}</strong></td>
-            <td class="nps-num">{{ t.menciones or "—" }}</td>
-            <td>{% for c in t.sistemas %}{{ nombres.get(c, c) }}{% if not loop.last %}, {% endif %}{% else %}—{% endfor %}</td>
-            <td>{% if t.ejemplo %}«{{ t.ejemplo }}»{% endif %}</td>
-          </tr>
-        {% endfor %}
-      </tbody>
-    </table>
-  {% else %}
-    <p class="nota">La IA no encontró sugerencias de los usuarios en el periodo.</p>
-  {% endif %}
-</section>
-{% endif %}
-
-<section class="seccion nps-bloque">
-  <h2>Recomendaciones</h2>
+  <h3>Acciones recomendadas</h3>
   {% if analisis.recomendaciones %}
     <ol class="nps-resumen">{% for r in analisis.recomendaciones %}<li>{{ r }}</li>{% endfor %}</ol>
   {% else %}
@@ -179,15 +210,89 @@
   {% endif %}
 </section>
 
-{% if datos.anexo_por_puntaje %}
-{% for parte in datos.anexo_por_puntaje %}
-<section class="seccion anexo">
-  <h2>Voz del usuario · {{ parte.titulo }}</h2>
-  {% if loop.first %}<p class="nota">Todos los comentarios del periodo, separados por puntaje y, dentro de cada parte, por sistema. Las respuestas sin comentario no aparecen aquí, pero sí cuentan en el NPS. Incluye el teléfono de cada usuario; los datos de contacto escritos dentro del comentario se ocultan.</p>{% endif %}
-  {% if parte.bloques %}
-    <p class="nota">{{ parte.comentarios }} comentario{{ "s" if parte.comentarios != 1 }} en el periodo.</p>
+<section class="seccion" id="voz">
+  <h2>{{ 5 if grafico else 4 }}. Qué dicen los usuarios</h2>
+  <p class="nota">Temas agrupados por la IA a partir de {{ datos.comentarios_enviados or 0 }} comentarios del periodo (sin nombres ni teléfonos). Todos los comentarios están en el anexo.</p>
+  <h3>Quejas de los detractores</h3>
+  {% if analisis.temas_detractores %}
+    {{ tabla_temas(analisis.temas_detractores, "Tema") }}
+  {% else %}
+    <p class="nota">Sin temas destacados en los comentarios.</p>
+  {% endif %}
+  {% if analisis.sugerencias is defined %}
+    <h3>Sugerencias de los usuarios</h3>
+    {% if analisis.sugerencias %}
+      {{ tabla_temas(analisis.sugerencias, "Qué piden") }}
+    {% else %}
+      <p class="nota">La IA no encontró sugerencias de los usuarios en el periodo.</p>
+    {% endif %}
+  {% endif %}
+</section>
+
+{% if datos.anexo_respuestas %}
+<section class="seccion anexo" id="anexo">
+  <h2>Anexo · Todas las respuestas del periodo</h2>
+  <p class="nota">Por sistema: primero los comentarios de puntaje bajo (0–7) y alto (8–10), luego las respuestas sin comentario agrupadas por puntaje. Incluye el teléfono de cada usuario; los datos de contacto escritos dentro del comentario se ocultan.</p>
+  {% for b in datos.anexo_respuestas %}
+    <article class="nps-anexo-sistema">
+      <h3 class="nps-anexo__sistema">{{ b.nombre }}</h3>
+      <p class="nps-anexo__datos">
+        <span><strong>{{ b.respuestas }}</strong> respuesta{{ "s" if b.respuestas != 1 }}</span>
+        <span>NPS <strong>{{ nps(b.nps) }}</strong></span>
+        <span class="nps-anexo__puntaje--promotor">{{ b.promotores }} promotores</span>
+        <span class="nps-anexo__puntaje--pasivo">{{ b.pasivos }} pasivos</span>
+        <span class="nps-anexo__puntaje--detractor">{{ b.detractores }} detractores</span>
+        <span>{{ b.con_comentario }} con comentario · {{ b.sin_comentario }} sin comentario</span>
+      </p>
+      {% for g in b.grupos %}
+        <h4>Comentarios · {{ g.titulo }} <span class="nota">· {{ g.filas|length }}</span></h4>
+        {% if g.filas %}
+          <table class="tabla tabla--compacta nps-anexo">
+            <thead><tr><th class="nps-num">Puntaje</th><th>Teléfono</th><th>Comentario</th><th class="nps-num">Fecha</th></tr></thead>
+            <tbody>
+              {% for f in g.filas %}
+                <tr>
+                  <td class="nps-num"><strong class="nps-anexo__puntaje--{{ f.categoria }}">{{ f.puntaje }}/10</strong></td>
+                  <td class="nps-anexo__telefono">{{ f.telefono or "—" }}</td>
+                  <td>{{ f.texto }}</td>
+                  <td class="nps-num">{{ f.fecha }}</td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        {% else %}
+          <p class="nota">Sin comentarios de {{ g.titulo|lower }}.</p>
+        {% endif %}
+      {% endfor %}
+      <h4>Sin comentario <span class="nota">· {{ b.sin_comentario }}</span></h4>
+      {% if b.sin_comentario_por_puntaje %}
+        <table class="tabla tabla--compacta nps-anexo nps-anexo--sin-comentario">
+          <thead><tr><th class="nps-num">Puntaje</th><th class="nps-num">Respuestas</th><th>Teléfonos</th></tr></thead>
+          <tbody>
+            {% for g in b.sin_comentario_por_puntaje %}
+              <tr>
+                <td class="nps-num"><strong class="nps-anexo__puntaje--{{ g.categoria }}">{{ g.puntaje }}/10</strong></td>
+                <td class="nps-num">{{ g.cantidad }}</td>
+                <td class="nps-anexo__telefonos">{{ g.telefonos|join(", ") or "—" }}</td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      {% else %}
+        <p class="nota">Todas las respuestas tienen comentario.</p>
+      {% endif %}
+    </article>
+  {% endfor %}
+</section>
+{% elif datos.anexo_por_puntaje %}
+{# Formato anterior: solo comentarios, separados por puntaje y luego por sistema. #}
+<section class="seccion anexo" id="anexo">
+  <h2>Anexo · Comentarios del periodo</h2>
+  <p class="nota">Este informe se generó antes de incluir las respuestas sin comentario: solo muestra los comentarios. Incluye el teléfono de cada usuario; los datos de contacto escritos dentro del comentario se ocultan.</p>
+  {% for parte in datos.anexo_por_puntaje %}
+    <h3>{{ parte.titulo }} <span class="nota">· {{ parte.comentarios }} comentario{{ "s" if parte.comentarios != 1 }}</span></h3>
     {% for bloque in parte.bloques %}
-      <h3 class="nps-anexo__sistema">{{ bloque.nombre }} <span class="nota">· {{ bloque.comentarios }} comentario{{ "s" if bloque.comentarios != 1 }}</span></h3>
+      <h4 class="nps-anexo__sistema">{{ bloque.nombre }} <span class="nota">· {{ bloque.comentarios }}</span></h4>
       <table class="tabla tabla--compacta nps-anexo">
         <thead><tr><th class="nps-num">Puntaje</th><th>Teléfono</th><th>Comentario</th><th class="nps-num">Fecha</th></tr></thead>
         <tbody>
@@ -201,17 +306,15 @@
           {% endfor %}
         </tbody>
       </table>
-      {% if bloque.omitidos %}<p class="nota">Se muestran {{ bloque.filas|length }}; {{ bloque.omitidos }} comentario{{ "s" if bloque.omitidos != 1 }} más no se incluyeron aquí. Consúltalos en la página de comentarios.</p>{% endif %}
+    {% else %}
+      <p class="nota">No hubo comentarios de {{ parte.titulo|lower }} en el periodo.</p>
     {% endfor %}
-  {% else %}
-    <p class="nota">No hubo comentarios de {{ parte.titulo|lower }} en el periodo.</p>
-  {% endif %}
+  {% endfor %}
 </section>
-{% endfor %}
 {% elif datos.anexo_comentarios %}
-{# Formato anterior (informes generados antes de separar por puntaje). #}
-<section class="seccion anexo">
-  <h2>Voz del usuario · Comentarios del periodo</h2>
+{# Formato más antiguo (informes generados antes de separar por puntaje). #}
+<section class="seccion anexo" id="anexo">
+  <h2>Anexo · Comentarios del periodo</h2>
   <p class="nota">Todos los comentarios del periodo agrupados por sistema: primero detractores, luego pasivos y promotores. Sin nombres ni teléfonos; los datos de contacto escritos en el comentario se ocultan.</p>
   {% for bloque in datos.anexo_comentarios %}
     <h3 class="nps-anexo__sistema">{{ bloque.nombre }} <span class="nota">· {{ bloque.comentarios }} comentario{{ "s" if bloque.comentarios != 1 }} de {{ bloque.respuestas }} respuestas{% if bloque.respuestas %} ({{ (bloque.comentarios / bloque.respuestas * 100)|round|int }}%){% endif %}</span></h3>

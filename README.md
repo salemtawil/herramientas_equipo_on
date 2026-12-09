@@ -398,7 +398,7 @@ En Comentarios, la pestaña **Sugerencias** muestra los comentarios de cualquier
 
 ### Informe ejecutivo con IA
 
-En la sección «Informe ejecutivo con IA» de `/nps-sistemas/` se genera un informe para dirección, semanal o mensual, con tendencias y riesgos por sistema. Cada informe queda guardado y se descarga en PDF desde su página imprimible (`/nps-sistemas/informes/<id>`).
+En la pestaña **Informes** de NPS (`/nps-sistemas/informes`) se genera un informe para dirección, semanal, mensual o personalizado. Cada informe queda guardado y se descarga en PDF desde su página imprimible (`/nps-sistemas/informes/<id>`).
 
 Puesta en marcha:
 
@@ -411,6 +411,8 @@ Cómo funciona:
 - **Números y texto**: la app calcula el NPS del periodo, del periodo anterior y la tendencia (8 semanas o 6 meses). La IA solo redacta el resumen, el estado de cada sistema, los riesgos, los temas de los detractores y las recomendaciones, en una sola llamada con respuesta JSON. Si el modelo principal responde con límite de uso, se prueba una vez con el modelo de respaldo.
 - **Privacidad**: a la IA se envían hasta 400 comentarios del periodo (primero los de detractores), recortados a 300 caracteres, sin nombres y con correos y teléfonos ocultos.
 - **Modo prueba**: llama a la IA de verdad, pero el informe y las versiones del criterio se guardan solo en memoria.
+- **Estructura**: encabezado e índice, 1) resumen ejecutivo, 2) NPS por sistema (con la lectura de la IA), 3) tendencia, 4) riesgos y recomendaciones, 5) qué dicen los usuarios (quejas y sugerencias agrupadas). El PDF fluye de corrido; solo el anexo empieza en hoja nueva.
+- **Anexo**: todas las respuestas del periodo, por sistema. Los comentarios van separados en puntaje bajo (0–7) y alto (8–10). Las respuestas sin comentario van agrupadas por puntaje, con su cantidad y teléfonos. Incluye el teléfono del usuario, no su nombre. Los informes generados antes se siguen viendo con su anexo anterior.
 
 ## Limitaciones conocidas
 

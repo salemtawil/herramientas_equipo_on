@@ -57,7 +57,7 @@ def test_paginar_corrige_paginas_fuera_de_rango(pedida, esperada):
     assert len(filas) == (20 if esperada == 3 else 50)
 
 
-def test_voz_del_usuario_separa_0_7_y_8_10_sin_tope_y_con_telefono():
+def test_anexo_por_sistema_separa_0_7_y_8_10_y_agrupa_sin_comentario():
     ms = _ms(2026, 10, 5)
     por_sistema = {"compinche": {"respuestas": [
         _r(10.0, ms + 1, "genial"),
@@ -65,30 +65,33 @@ def test_voz_del_usuario_separa_0_7_y_8_10_sin_tope_y_con_telefono():
         _r(7.0, ms + 2, "regular"),
         _r(2.0, ms, "llamen al +1 305 555 1234"),
         _r(0.0, ms + 5, "horrible"),
+        _r(10.0, ms + 6, telefono="+1999"),
+        _r(10.0, ms + 7, "   ", telefono="+1888"),
+        _r(3.0, ms + 8, telefono="+1777"),
         _r(5.0, _ms(2026, 9, 5), "fuera del periodo"),
-    ]}}
-    partes = nps_comentarios.anexo_por_puntaje(por_sistema, _ms(2026, 10, 1, 0), _ms(2026, 10, 31, 23), NOMBRES)
-    assert [(p["grupo"], p["titulo"]) for p in partes] == [("bajo", "Puntaje bajo (0–7)"), ("alto", "Puntaje alto (8–10)")]
-    bajo, alto = partes
-    assert bajo["comentarios"] == 3  # 0, 2 y 7
-    bloque = bajo["bloques"][0]
-    assert [f["puntaje"] for f in bloque["filas"]] == [0, 2, 7]  # todos, los más bajos primero
-    assert [f["puntaje"] for f in alto["bloques"][0]["filas"]] == [8, 10]  # el 8 va con los altos
-    assert set(bloque["filas"][0]) == {"puntaje", "categoria", "telefono", "texto", "fecha"}  # sin nombre
-    assert bloque["filas"][0]["telefono"] == "+15550001111"
-    assert "555" not in bloque["filas"][1]["texto"]  # el teléfono escrito en el comentario se oculta
+    ]}, "paripe": {"respuestas": [], "error": "500"}}
+    sistemas = nps_comentarios.anexo_por_sistema(por_sistema, _ms(2026, 10, 1, 0), _ms(2026, 10, 31, 23), NOMBRES)
+    assert [s["clave"] for s in sistemas] == ["compinche"]  # sin respuestas en el periodo, no aparece
+    s = sistemas[0]
+    assert (s["respuestas"], s["con_comentario"], s["sin_comentario"]) == (8, 5, 3)
+    assert (s["promotores"], s["pasivos"], s["detractores"]) == (3, 2, 3)
+    bajo, alto = s["grupos"]
+    assert (bajo["titulo"], alto["titulo"]) == ("Puntaje bajo (0–7)", "Puntaje alto (8–10)")
+    assert [f["puntaje"] for f in bajo["filas"]] == [0, 2, 7]  # los más bajos primero
+    assert [f["puntaje"] for f in alto["filas"]] == [8, 10]  # el 8 va con los altos
+    assert set(bajo["filas"][0]) == {"puntaje", "categoria", "telefono", "texto", "fecha"}  # sin nombre
+    assert "555" not in bajo["filas"][1]["texto"]  # el teléfono escrito en el comentario se oculta
+    assert s["sin_comentario_por_puntaje"] == [
+        {"puntaje": 3, "categoria": "detractor", "cantidad": 1, "telefonos": ["+1777"]},
+        {"puntaje": 10, "categoria": "promotor", "cantidad": 2, "telefonos": ["+1999", "+1888"]},
+    ]
 
 
-def test_voz_del_usuario_no_tiene_tope():
+def test_anexo_por_sistema_no_tiene_tope():
     ms = _ms(2026, 10, 5)
     muchos = [_r(3.0, ms + i, f"comentario {i}") for i in range(400)]
-    partes = nps_comentarios.anexo_por_puntaje({"paripe": {"respuestas": muchos}}, ms - 1, ms + 1000, NOMBRES)
-    assert len(partes[0]["bloques"][0]["filas"]) == 400
-
-
-def test_voz_del_usuario_parte_sin_comentarios_queda_vacia():
-    partes = nps_comentarios.anexo_por_puntaje({"paripe": {"respuestas": [_r(9.0, 5)]}}, 0, 10, NOMBRES)
-    assert [p["comentarios"] for p in partes] == [0, 0]
+    sistemas = nps_comentarios.anexo_por_sistema({"paripe": {"respuestas": muchos}}, ms - 1, ms + 1000, NOMBRES)
+    assert len(sistemas[0]["grupos"][0]["filas"]) == 400
 
 
 def test_grupo_de():
@@ -170,6 +173,7 @@ def test_informe_guarda_y_muestra_anexo_sin_datos_personales(monkeypatch):
     todos = {c: {"respuestas": [], "error": ""} for c, _ in multiadmin_nps.SISTEMAS}
     todos["compinche"]["respuestas"] = [
         _r(2.0, ms, "llámenme al +1 305 555 1234, me cobraron doble", nombre="Erick", telefono="+13170000000"),
+        _r(10.0, ms + 1, nombre="Luz", telefono="+13170000001"),
     ]
     store = MemoriaNpsInformeStore()
     monkeypatch.setattr(nps_sistemas, "obtener_store_informes", lambda: store)
@@ -179,14 +183,15 @@ def test_informe_guarda_y_muestra_anexo_sin_datos_personales(monkeypatch):
     r = client.post("/nps-sistemas/informes",
                     data={"tipo": "semanal", "periodo_semanal": periodo["inicio"].isoformat()})
     informe = store.listar_informes()[0]
-    assert informe["datos"]["anexo_por_puntaje"][0]["comentarios"] == 1
+    anexo = informe["datos"]["anexo_respuestas"]
+    assert [(b["clave"], b["respuestas"], b["con_comentario"]) for b in anexo] == [("compinche", 2, 1)]
     html = client.get(r.headers["Location"]).get_data(as_text=True)
-    assert "Voz del usuario · Puntaje bajo (0–7)" in html
-    assert "Voz del usuario · Puntaje alto (8–10)" in html
-    assert "No hubo comentarios de puntaje alto" in html
-    assert "Anexo" not in html
+    assert "Anexo · Todas las respuestas del periodo" in html
+    assert "Comentarios · Puntaje bajo (0–7)" in html and "Comentarios · Puntaje alto (8–10)" in html
+    assert "Sin comentarios de puntaje alto (8–10)." in html
+    assert "+13170000001" in html  # la respuesta sin comentario aparece agrupada con su teléfono
     assert "me cobraron doble" in html
-    assert "555 1234" not in html and "Erick" not in html  # sin nombre; lo escrito en el comentario se oculta
+    assert "555 1234" not in html and "Erick" not in html and "Luz" not in html  # sin nombre; lo escrito en el comentario se oculta
     assert "+13170000000" in html  # el teléfono del usuario sí aparece
 
 
@@ -203,7 +208,7 @@ def test_informe_con_anexo_del_formato_anterior_se_sigue_viendo(monkeypatch):
                                      "modelo": "m", "criterio_version": None, "created_at": ""})
     monkeypatch.setattr(nps_sistemas, "obtener_store_informes", lambda: store)
     html = app_module.app.test_client().get(f"/nps-sistemas/informes/{informe['id']}").get_data(as_text=True)
-    assert "Voz del usuario · Comentarios del periodo" in html and "comentario viejo" in html
+    assert "Anexo · Comentarios del periodo" in html and "comentario viejo" in html
 
 
 def test_informe_viejo_sin_anexo_se_muestra(monkeypatch):
@@ -217,4 +222,23 @@ def test_informe_viejo_sin_anexo_se_muestra(monkeypatch):
     monkeypatch.setattr(nps_sistemas, "obtener_store_informes", lambda: store)
     r = app_module.app.test_client().get(f"/nps-sistemas/informes/{informe['id']}")
     assert r.status_code == 200
-    assert "Voz del usuario" not in r.get_data(as_text=True)
+    assert 'id="anexo"' not in r.get_data(as_text=True)
+
+
+def test_informe_con_anexo_por_puntaje_se_sigue_viendo(monkeypatch):
+    import app as app_module
+
+    store = MemoriaNpsInformeStore()
+    datos = nps_informe.construir_datos("semanal", nps_informe.periodos_disponibles("semanal")[0]["inicio"],
+                                        {"compinche": {"respuestas": []}}, NOMBRES)
+    datos["anexo_por_puntaje"] = [
+        {"grupo": "bajo", "titulo": "Puntaje bajo (0–7)", "comentarios": 1, "bloques": [
+            {"clave": "compinche", "nombre": "Compinche", "comentarios": 1, "filas": [
+                {"puntaje": 2, "categoria": "detractor", "telefono": "+1", "texto": "comentario previo", "fecha": "01/11"}]}]},
+        {"grupo": "alto", "titulo": "Puntaje alto (8–10)", "comentarios": 0, "bloques": []},
+    ]
+    informe = store.guardar_informe({"tipo": "semanal", "etiqueta": "Previo", "datos": datos, "analisis": {},
+                                     "modelo": "m", "criterio_version": None, "created_at": ""})
+    monkeypatch.setattr(nps_sistemas, "obtener_store_informes", lambda: store)
+    html = app_module.app.test_client().get(f"/nps-sistemas/informes/{informe['id']}").get_data(as_text=True)
+    assert "comentario previo" in html and "No hubo comentarios de puntaje alto" in html

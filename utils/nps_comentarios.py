@@ -114,44 +114,64 @@ def conteo_por_grupo(filas):
     return {grupo: sum(1 for f in filas if f["grupo"] == grupo) for grupo in GRUPOS_PUNTAJE}
 
 
-def anexo_por_puntaje(por_sistema, desde_ms, hasta_ms, nombres):
-    """Todos los comentarios del periodo, separados en puntaje bajo (0–7) y alto (8–10), y por sistema.
+def _fila_anexo(r):
+    return {
+        "puntaje": int(r["puntaje"]),
+        "categoria": nps_calculo.categoria(r["puntaje"]),
+        "telefono": r.get("telefono") or "",
+        "texto": anonimizar(_comentario(r)),
+        "fecha": datetime.fromtimestamp(r["creado_ms"] / 1000, nps_calculo.ZONA).strftime("%d/%m"),
+    }
+
+
+def anexo_por_sistema(por_sistema, desde_ms, hasta_ms, nombres):
+    """Todas las respuestas del periodo, por sistema: las que tienen comentario separadas en puntaje
+    bajo (0–7) y alto (8–10), y las que no tienen comentario agrupadas por puntaje.
 
     Se guarda con el informe. Incluye el teléfono de cada usuario (no su nombre); los datos de contacto
-    escritos dentro del comentario se ocultan. Sin tope: aparecen todos los comentarios del periodo.
+    escritos dentro del comentario se ocultan. Sin tope.
     """
-    partes = []
-    for grupo, titulo in GRUPOS_PUNTAJE.items():
-        bloques = []
-        for clave, datos in por_sistema.items():
-            en_periodo = [
-                r for r in datos.get("respuestas") or []
-                if r.get("creado_ms") is not None and desde_ms <= r["creado_ms"] <= hasta_ms
-            ]
-            del_grupo = [r for r in en_periodo if _comentario(r) and grupo_de(r.get("puntaje")) == grupo]
-            if not del_grupo:
-                continue
-            del_grupo.sort(key=lambda r: (r["puntaje"], -r["creado_ms"]))  # los más bajos primero
-            bloques.append({
-                "clave": clave,
-                "nombre": nombres.get(clave, clave),
-                "comentarios": len(del_grupo),
-                "filas": [
-                    {
-                        "puntaje": int(r["puntaje"]),
-                        "categoria": nps_calculo.categoria(r["puntaje"]),
-                        "telefono": r.get("telefono") or "",
-                        "texto": anonimizar(_comentario(r)),
-                        "fecha": datetime.fromtimestamp(r["creado_ms"] / 1000, nps_calculo.ZONA).strftime("%d/%m"),
-                    }
-                    for r in del_grupo
-                ],
-            })
-        bloques.sort(key=lambda b: b["comentarios"], reverse=True)
-        partes.append({
-            "grupo": grupo,
-            "titulo": titulo,
-            "comentarios": sum(b["comentarios"] for b in bloques),
-            "bloques": bloques,
+    sistemas = []
+    for clave, datos in por_sistema.items():
+        en_periodo = [
+            r for r in datos.get("respuestas") or []
+            if r.get("creado_ms") is not None and desde_ms <= r["creado_ms"] <= hasta_ms
+            and nps_calculo.categoria(r.get("puntaje"))
+        ]
+        if not en_periodo:
+            continue
+        con_texto = sorted((r for r in en_periodo if _comentario(r)), key=lambda r: (r["puntaje"], -r["creado_ms"]))
+        grupos = [
+            {"grupo": grupo, "titulo": titulo,
+             "filas": [_fila_anexo(r) for r in con_texto if grupo_de(r["puntaje"]) == grupo]}
+            for grupo, titulo in GRUPOS_PUNTAJE.items()
+        ]
+        sin_texto = {}
+        for r in en_periodo:
+            if not _comentario(r):
+                sin_texto.setdefault(int(r["puntaje"]), []).append(r)
+        resumen = nps_calculo.resumen(en_periodo)
+        sistemas.append({
+            "clave": clave,
+            "nombre": nombres.get(clave, clave),
+            "respuestas": len(en_periodo),
+            "nps": resumen["nps_decimal"],
+            "promotores": resumen["promotores"],
+            "pasivos": resumen["pasivos"],
+            "detractores": resumen["detractores"],
+            "con_comentario": len(con_texto),
+            "grupos": grupos,
+            "sin_comentario": len(en_periodo) - len(con_texto),
+            # Del puntaje más bajo al más alto: primero los que más conviene contactar.
+            "sin_comentario_por_puntaje": [
+                {
+                    "puntaje": puntaje,
+                    "categoria": nps_calculo.categoria(puntaje),
+                    "cantidad": len(filas),
+                    "telefonos": [r.get("telefono") for r in sorted(filas, key=lambda r: r["creado_ms"]) if r.get("telefono")],
+                }
+                for puntaje, filas in sorted(sin_texto.items())
+            ],
         })
-    return partes
+    sistemas.sort(key=lambda s: s["respuestas"], reverse=True)
+    return sistemas
