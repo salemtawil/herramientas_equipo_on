@@ -8,7 +8,6 @@ HERRAMIENTAS = [
         "titulo": "Usuarios activos",
         "icono": "actividad",
         "descripcion": "Estado consolidado de cada sistema: activos, en ejecución y alertas en un solo tablero.",
-        "destacada": True,
     },
     {
         "endpoint": "reporte_agentes.reporte_agentes",
@@ -17,7 +16,6 @@ HERRAMIENTAS = [
         "titulo": "Reporte de agentes",
         "icono": "reporte",
         "descripcion": "Reporte diario desde Chatwoot o CSV con resumen por turno y ranking de agentes.",
-        "destacada": True,
     },
     {
         "endpoint": "informe_semanal_cs.informe_semanal_cs",
@@ -26,7 +24,6 @@ HERRAMIENTAS = [
         "titulo": "Informe Semanal CS",
         "icono": "documento",
         "descripcion": "Une la bitácora y el contexto de la semana y genera un informe editable.",
-        "destacada": False,
     },
     {
         "endpoint": "panel_auditorias.index",
@@ -35,7 +32,6 @@ HERRAMIENTAS = [
         "titulo": "Panel de auditorías",
         "icono": "calidad",
         "descripcion": "Resumen de las auditorías y el manual de procedimientos que usa la IA: subir, activar y borrar versiones.",
-        "destacada": False,
     },
     {
         "endpoint": "auditoria_csat.auditoria_csat",
@@ -44,7 +40,6 @@ HERRAMIENTAS = [
         "titulo": "Auditoría CSAT",
         "icono": "estrella",
         "descripcion": "Revisa cada valoración, marca justificaciones y exporta el CSV auditado.",
-        "destacada": False,
     },
     {
         "endpoint": "auditoria_chats.index",
@@ -53,7 +48,6 @@ HERRAMIENTAS = [
         "titulo": "Auditoría de chats",
         "icono": "chat",
         "descripcion": "Audita con IA chats aleatorios de cada agente y deja la revisión final a una persona.",
-        "destacada": False,
     },
     {
         "endpoint": "incidencias_chats.index",
@@ -62,7 +56,6 @@ HERRAMIENTAS = [
         "titulo": "Incidencias de chats",
         "icono": "bandera",
         "descripcion": "Revisa los chats de un rango de horas y resalta reportes de clientes y mala atención.",
-        "destacada": False,
     },
     {
         "endpoint": "auditoria_salientes.auditoria_salientes",
@@ -71,7 +64,6 @@ HERRAMIENTAS = [
         "titulo": "Auditoría de salientes",
         "icono": "llamada",
         "descripcion": "Agrupa llamadas por caso y valida el cumplimiento por agente y turno.",
-        "destacada": False,
     },
     {
         "endpoint": "auditoria_ia_llamadas.index",
@@ -80,7 +72,6 @@ HERRAMIENTAS = [
         "titulo": "Auditoría IA de llamadas",
         "icono": "onda",
         "descripcion": "Saca llamadas al azar analizadas por la IA de Multiadmin y crea un Google Sheet para revisarlas.",
-        "destacada": False,
     },
     {
         "endpoint": "nps_sistemas.index",
@@ -89,7 +80,6 @@ HERRAMIENTAS = [
         "titulo": "NPS por sistema",
         "icono": "medidor",
         "descripcion": "NPS semanal de los 8 sistemas del multiadmin y seguimiento de los detractores.",
-        "destacada": False,
     },
     {
         "endpoint": "comparar_csv.comparar_csv",
@@ -98,7 +88,6 @@ HERRAMIENTAS = [
         "titulo": "Comparar CSV",
         "icono": "comparar",
         "descripcion": "Compara dos reportes y muestra variaciones por turno y por agente.",
-        "destacada": False,
     },
     {
         "endpoint": "usuarios_a_sheets.usuarios_a_sheets",
@@ -107,7 +96,6 @@ HERRAMIENTAS = [
         "titulo": "Usuarios a Sheets",
         "icono": "tabla",
         "descripcion": "Limpia una lista de usuarios y la descarga o la crea como Google Sheet.",
-        "destacada": False,
     },
     {
         "endpoint": "turnos_trabajo.turnos_trabajo",
@@ -116,7 +104,6 @@ HERRAMIENTAS = [
         "titulo": "Turnos de trabajo",
         "icono": "equipo",
         "descripcion": "Integrantes por turno: importa agentes, muévelos y revisa el historial.",
-        "destacada": False,
     },
     {
         "endpoint": "break_admin.break_admin",
@@ -125,7 +112,6 @@ HERRAMIENTAS = [
         "titulo": "Breaks reservables",
         "icono": "reloj",
         "descripcion": "Turnos, horarios, cupos y reservas de breaks compartidos con los agentes.",
-        "destacada": False,
     },
 ]
 
