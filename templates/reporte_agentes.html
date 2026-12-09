@@ -1,74 +1,13 @@
 {% extends "base.html" %}
+{% import "_pagina.html" as pagina %}
 
 {% block title %}Reporte de agentes{% endblock %}
 {% block page_name %}Reporte de agentes{% endblock %}
 
 {% block content %}
 <div class="page-stack reporte-agentes-page">
-  <section class="card page-hero">
-    <div class="page-section-title">
-      <div>
-        <h1>Reporte de agentes</h1>
-        <p>Presiona el botón y la herramienta consulta Chatwoot para construir el reporte diario con los turnos actuales.</p>
-      </div>
-      <span class="hero-badge">Chatwoot automático</span>
-    </div>
-
-    <div class="dashboard-highlight-grid top-space">
-      <article class="dashboard-highlight-card dashboard-highlight-card--primary">
-        <span class="dashboard-highlight-card__eyebrow">Automático</span>
-        <strong>Resumen, detalle y ranking</strong>
-        <p>Consulta Chatwoot y reutiliza las mismas tablas, turnos y ranking del reporte actual.</p>
-      </article>
-      <article class="dashboard-highlight-card">
-        <span class="dashboard-highlight-card__eyebrow">Base fija</span>
-        <strong>Turnos controlados por configuración</strong>
-        <p>El reporte conserva los turnos definidos por el equipo y solo muestra agentes con actividad real.</p>
-      </article>
-    </div>
-
-    {% if mensaje %}
-      <div class="success">{{ mensaje }}</div>
-    {% endif %}
-
-    {% if advertencia %}
-      <div class="warning">{{ advertencia }}</div>
-    {% endif %}
-  </section>
-
-  <details class="card seccion-desplegable">
-    <summary class="titulo-desplegable">
-      <span>Configuración actual de turnos</span>
-      <span class="small">{{ turnos_config|length }} turnos</span>
-    </summary>
-
-    <div class="top-space">
-      <p class="small">Para cambiar turnos, usa la opción <strong>Turnos de trabajo</strong> del menú.</p>
-
-      <div class="turno-grid">
-        {% for turno, agentes in turnos_config.items() %}
-        <div class="card card-interno">
-          <div class="header-turno">
-            <h3>{{ turno }}</h3>
-            <span class="small">{{ agentes|length }} agentes</span>
-          </div>
-
-          <div class="agente-lista">
-            {% if agentes %}
-              {% for agente in agentes %}
-                <div class="agente-item">
-                  <label>{{ agente }}</label>
-                </div>
-              {% endfor %}
-            {% else %}
-              <p class="small">No hay agentes configurados en este turno.</p>
-            {% endif %}
-          </div>
-        </div>
-        {% endfor %}
-      </div>
-    </div>
-  </details>
+  {{ pagina.encabezado("Reporte de agentes", "Consulta Chatwoot y arma el reporte diario por turno, con resumen, detalle y ranking de agentes.") }}
+  {{ pagina.mensajes(mensaje, advertencia) }}
 
   <section class="card">
     <div class="page-section-title">
@@ -173,6 +112,10 @@
     </div>
   </details>
 
+  {% if resumen %}
+  {{ pagina.kpis(resumen.items(), "Resumen general", destacado="Llamadas") }}
+  {% endif %}
+
   {% if datos_exportacion %}
   <section class="card reporte-descarga" aria-labelledby="reporte-descarga-titulo">
     <div class="page-section-title">
@@ -190,26 +133,6 @@
     </div>
     <script type="application/json" id="reporte-datos-exportacion" data-estilos-impresion="{{ url_for('static', filename='reporte_impresion.css', v=asset_version('reporte_impresion.css')) }}" data-logo="{{ url_for('static', filename='brand/compinche-logo.png') }}">{{ datos_exportacion|tojson }}</script>
   </section>
-  {% endif %}
-
-  {% if resumen %}
-  <details class="card seccion-desplegable">
-    <summary class="titulo-desplegable">
-      <span>Resumen general</span>
-      <span class="small">Ver detalles</span>
-    </summary>
-
-    <div class="top-space">
-      <div class="grid">
-        {% for nombre, valor in resumen.items() %}
-          <div class="metric">
-            <div class="label">{{ nombre }}</div>
-            <div class="value">{{ valor }}</div>
-          </div>
-        {% endfor %}
-      </div>
-    </div>
-  </details>
   {% endif %}
 
   {% if agentes_sin_asignar %}
@@ -426,6 +349,46 @@
     </div>
   </details>
   {% endif %}
+
+  <details class="card seccion-desplegable">
+    <summary class="titulo-desplegable">
+      <span>Configuración actual de turnos</span>
+      <span class="small">{{ turnos_config|length }} turnos</span>
+    </summary>
+
+    <div class="top-space">
+      <p class="small">Para cambiar turnos, usa la opción <strong>Turnos de trabajo</strong> del menú.</p>
+
+      <div class="turno-grid">
+        {% for turno, agentes in turnos_config.items() %}
+        <div class="card card-interno">
+          <div class="header-turno">
+            <h3>{{ turno }}</h3>
+            <span class="small">{{ agentes|length }} agentes</span>
+          </div>
+
+          <div class="agente-lista">
+            {% if agentes %}
+              {% for agente in agentes %}
+                <div class="agente-item">
+                  <label>{{ agente }}</label>
+                </div>
+              {% endfor %}
+            {% else %}
+              <p class="small">No hay agentes configurados en este turno.</p>
+            {% endif %}
+          </div>
+        </div>
+        {% endfor %}
+      </div>
+    </div>
+  </details>
+
+  {{ pagina.como_funciona([
+    ("Automático", "Resumen, detalle y ranking", "Consulta Chatwoot y arma las tablas por turno y el ranking del reporte."),
+    ("Base fija", "Turnos controlados por configuración", "El reporte usa los turnos definidos por el equipo y solo muestra agentes con actividad real."),
+    ("Respaldo", "CSV manual", "Si Chatwoot no responde, se puede procesar un CSV exportado con el mismo resultado."),
+  ]) }}
 </div>
 {% endblock %}
 

@@ -1,40 +1,13 @@
 {% extends "base.html" %}
+{% import "_pagina.html" as pagina %}
 
 {% block title %}Auditoría de salientes{% endblock %}
 {% block page_name %}Auditoría de salientes{% endblock %}
 
 {% block content %}
 <div class="page-stack auditoria-salientes-page">
-  <section class="card page-hero">
-    <div class="page-section-title">
-      <div>
-        <h1>Auditoría de salientes</h1>
-        <p>Sube un CSV de historial de llamadas y valida cumplimiento por agente, número y ventana operativa de 10 minutos.</p>
-      </div>
-      <span class="hero-badge">Control operativo</span>
-    </div>
-
-    <div class="dashboard-highlight-grid top-space">
-      <article class="dashboard-highlight-card dashboard-highlight-card--primary">
-        <span class="dashboard-highlight-card__eyebrow">Regla</span>
-        <strong>Casos agrupados por primera llamada</strong>
-        <p>La vista agrupa por agente, número y la hora del primer intento dentro de una ventana operativa.</p>
-      </article>
-      <article class="dashboard-highlight-card">
-        <span class="dashboard-highlight-card__eyebrow">Alertas</span>
-        <strong>Casos raros visibles</strong>
-        <p>Si un agente llama más de 3 veces al mismo número en 10 minutos, se marca para revisión.</p>
-      </article>
-    </div>
-
-    {% if mensaje %}
-      <div class="success">{{ mensaje }}</div>
-    {% endif %}
-
-    {% if advertencia %}
-      <div class="warning">{{ advertencia }}</div>
-    {% endif %}
-  </section>
+  {{ pagina.encabezado("Auditoría de salientes", "Sube el CSV del historial de llamadas y valida el cumplimiento por agente, número y ventana operativa de 10 minutos.") }}
+  {{ pagina.mensajes(mensaje, advertencia) }}
 
   <section class="card">
     <div class="page-section-title">
@@ -64,11 +37,15 @@
         <div><button type="submit">Analizar CSV</button></div>
       </div>
     </form>
-
-    <div class="top-space contextual-note">
-      <p>Contestada: fecha de contestación informada o más de 75 segundos. 2do intento sin VM: desde {{ configuracion_auditoria.min_segundo_intento_sin_vm }} hasta 14 segundos. Voicemail probable: desde el segundo intento, una llamada entre 15 y 75 segundos.</p>
-    </div>
   </section>
+
+  {% if resumen_general %}
+  {% set kpis_salientes = [] %}
+  {% for nombre, valor in resumen_general.items() %}
+    {% set _ = kpis_salientes.append((nombre, (valor ~ "%") if "Porcentaje" in nombre else valor)) %}
+  {% endfor %}
+  {{ pagina.kpis(kpis_salientes, "Resumen general", destacado="Porcentaje general de cumplimiento") }}
+  {% endif %}
 
   {% if reconciliacion %}
   <details class="card seccion-desplegable" open>
@@ -178,32 +155,6 @@
             {% endfor %}
           </tbody>
         </table>
-      </div>
-    </div>
-  </details>
-  {% endif %}
-
-  {% if resumen_general %}
-  <details class="card seccion-desplegable" open>
-    <summary class="titulo-desplegable">
-      <span>Resumen general</span>
-      <span class="small">{{ resumen_general["Total de casos evaluados"] }} casos</span>
-    </summary>
-
-    <div class="top-space">
-      <div class="grid">
-        {% for nombre, valor in resumen_general.items() %}
-          <div class="metric">
-            <div class="label">{{ nombre }}</div>
-            <div class="value">
-              {% if "Porcentaje" in nombre %}
-                {{ valor }}%
-              {% else %}
-                {{ valor }}
-              {% endif %}
-            </div>
-          </div>
-        {% endfor %}
       </div>
     </div>
   </details>
@@ -442,6 +393,12 @@
   </details>
   {% endif %}
 
+
+  {{ pagina.como_funciona([
+    ("Regla", "Casos agrupados por primera llamada", "Se agrupa por agente, número y la hora del primer intento dentro de una ventana de 10 minutos."),
+    ("Alertas", "Casos raros visibles", "Si un agente llama más de 3 veces al mismo número en 10 minutos, se marca para revisión."),
+    ("Estados", "Cómo se clasifica cada caso", "Contestada: fecha de contestación informada o más de 75 s. 2do intento sin VM: desde " ~ configuracion_auditoria.min_segundo_intento_sin_vm ~ " hasta 14 s. Voicemail probable: desde el segundo intento, una llamada entre 15 y 75 s."),
+  ]) }}
 </div>
 {% endblock %}
 

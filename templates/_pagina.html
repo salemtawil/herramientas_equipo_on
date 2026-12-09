@@ -1,0 +1,55 @@
+{# Plantilla compartida de página. Orden de una herramienta:
+   encabezado → mensajes → formulario/filtros → kpis → contenido → como_funciona. #}
+
+{# Título y descripción de la página. Con {% call %} se agregan acciones a la derecha. #}
+{% macro encabezado(titulo, descripcion="") -%}
+<header class="page-header">
+  <div class="page-header__text">
+    <h1>{{ titulo }}</h1>
+    {% if descripcion %}<p>{{ descripcion }}</p>{% endif %}
+  </div>
+  {% if caller %}<div class="page-header__actions">{{ caller() }}</div>{% endif %}
+</header>
+{%- endmacro %}
+
+{# Avisos que devuelve el backend después de una acción. #}
+{% macro mensajes(mensaje=None, advertencia=None) -%}
+{% if mensaje %}<div class="success" role="status">{{ mensaje }}</div>{% endif %}
+{% if advertencia %}<div class="warning" role="status">{{ advertencia }}</div>{% endif %}
+{%- endmacro %}
+
+{# Fila de indicadores. items: lista de (nombre, valor) ya formateados.
+   destacado: nombre del indicador principal. #}
+{% macro kpis(items, titulo="Resumen", destacado=None) -%}
+<section class="kpi-section" aria-label="{{ titulo }}">
+  <p class="eyebrow kpi-section__title" aria-hidden="true">{{ titulo }}</p>
+  <dl class="kpi-row">
+    {% for nombre, valor in items %}
+      <div class="kpi{% if nombre == destacado %} kpi--destacado{% endif %}">
+        <dt>{{ nombre }}</dt>
+        <dd>{{ valor }}</dd>
+      </div>
+    {% endfor %}
+  </dl>
+</section>
+{%- endmacro %}
+
+{# Explicación de la herramienta: plegada y al final de la página.
+   items: lista de (etiqueta, título, texto). Con {% call %} se agrega una nota. #}
+{% macro como_funciona(items) -%}
+<details class="card seccion-desplegable page-help">
+  <summary class="titulo-desplegable">
+    <span>Cómo funciona</span>
+    <span class="small">{{ items|length }} puntos</span>
+  </summary>
+  <dl class="page-help__list top-space">
+    {% for etiqueta, titulo, texto in items %}
+      <div class="page-help__item">
+        <dt><span class="page-help__tag">{{ etiqueta }}</span>{{ titulo }}</dt>
+        <dd>{{ texto }}</dd>
+      </div>
+    {% endfor %}
+  </dl>
+  {% if caller %}<div class="top-space">{{ caller() }}</div>{% endif %}
+</details>
+{%- endmacro %}
