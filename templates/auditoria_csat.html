@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% import "_pagina.html" as pagina %}
 {% from "_criterio_ia.html" import criterio_ia with context %}
 
 {% block title %}Auditoría CSAT{% endblock %}
@@ -8,32 +9,31 @@
 {% set clase_decision = {"SÍ": "is-si", "NO": "is-no", "TAL VEZ": "is-dudoso"} %}
 {% set marca_decision = {"SÍ": "✓", "NO": "✗", "TAL VEZ": "?"} %}
 <div class="page-stack auditoria-csat-page">
-  {# 1. Barra superior: qué es, período y traer encuestas #}
-  <section class="card page-hero csat-barra">
-    <div class="page-section-title">
-      <div>
-        <h1>Auditoría CSAT</h1>
-        <p>Revisa los negativos y descubre cuáles no fueron culpa del agente.</p>
-        {{ criterio_ia(criterio, "Las auditorías nuevas usan") }}
-        {% if contexto and contexto.manual_version %}
-          <p class="criterio-ia small"><span class="criterio-ia__etiqueta">Esta auditoría usó</span> <strong>Manual {{ contexto.manual_version }}</strong></p>
+  {# 1. Encabezado: qué es, criterio de la IA y estado de la auditoría abierta #}
+  {% set meta_criterio %}
+    {{ criterio_ia(criterio, "Las auditorías nuevas usan") }}
+    {% if contexto and contexto.manual_version %}
+      <p class="criterio-ia small"><span class="criterio-ia__etiqueta">Esta auditoría usó</span> <strong>Manual {{ contexto.manual_version }}</strong></p>
+    {% endif %}
+  {% endset %}
+  {% call pagina.encabezado("Auditoría CSAT", "Revisa los negativos y descubre cuáles no fueron culpa del agente.", meta=meta_criterio) %}
+    {% if contexto %}
+      <div class="csat-barra__estado">
+        <span class="hero-badge hero-badge-soft">{{ contexto.periodo_texto or contexto.metricas.periodo or "Auditoría abierta" }}</span>
+        {% if contexto.modo != "chatwoot" %}
+          <span class="hero-badge is-muted">CSV · no se guarda</span>
+        {% elif contexto.prueba %}
+          <span class="hero-badge is-muted">Modo prueba</span>
+        {% else %}
+          <span class="hero-badge is-ready">Guardada</span>
         {% endif %}
       </div>
-      {% if contexto %}
-        <div class="csat-barra__estado">
-          <span class="hero-badge hero-badge-soft">{{ contexto.periodo_texto or contexto.metricas.periodo or "Auditoría abierta" }}</span>
-          {% if contexto.modo != "chatwoot" %}
-            <span class="hero-badge is-muted">CSV · no se guarda</span>
-          {% elif contexto.prueba %}
-            <span class="hero-badge is-muted">Modo prueba</span>
-          {% else %}
-            <span class="hero-badge is-ready">Guardada</span>
-          {% endif %}
-        </div>
-      {% endif %}
-    </div>
+    {% endif %}
+  {% endcall %}
 
-    <form method="post" class="csat-traer" data-processing-message="Trayendo encuestas CSAT de Chatwoot...">
+  {# Período y traer encuestas #}
+  <section class="csat-barra" aria-label="Traer encuestas">
+    <form method="post" class="csat-traer filter-bar" data-processing-message="Trayendo encuestas CSAT de Chatwoot...">
       <input type="hidden" name="accion" value="traer_chatwoot">
       <div class="csat-traer__campo">
         <label class="small" for="csat-tipo-periodo">Período</label>

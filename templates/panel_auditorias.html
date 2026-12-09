@@ -1,19 +1,14 @@
 {% extends "base.html" %}
+{% import "_pagina.html" as pagina %}
 
 {% block title %}Panel de auditorías{% endblock %}
 {% block page_name %}Panel de auditorías{% endblock %}
 
 {% block content %}
 <div class="page-stack panel-auditorias-page">
-  <section class="card page-hero">
-    <div class="page-section-title">
-      <div>
-        <h1>Panel de auditorías</h1>
-        <p>Resumen de las auditorías y el criterio único con el que la IA evalúa chats y CSAT: el manual activo.</p>
-      </div>
-      <span class="hero-badge">Calidad</span>
-    </div>
-
+  {% set descripcion_pagina %}Resumen de las auditorías y el criterio único con el que la IA evalúa chats y CSAT: el manual activo.{% endset %}
+  {{ pagina.encabezado("Panel de auditorías", descripcion_pagina) }}
+  <div class="page-intro">
     {% with mensajes = get_flashed_messages(with_categories=true) %}
       {% for categoria, texto in mensajes %}
         <div class="{% if categoria == 'success' %}success{% else %}warning{% endif %} top-space">{{ texto }}</div>
@@ -45,15 +40,15 @@
         <strong class="pa-kpi__valor">{{ activa or respaldo or "—" }}</strong>
         <span class="pa-kpi__nota">{% if activa %}Lo usan chats y CSAT{% elif respaldo %}Versión de respaldo{% else %}Sube y activa un manual{% endif %}</span>
       </article>
-    </div>
+  </div>
 
-    <p class="small top-space pa-enlaces">
-      {% if lote %}Último lote de chats: {{ lote.etiqueta }} · {{ estados_lote.get(lote.estado, lote.estado) }}. {% endif %}
-      <a href="{{ url_for('auditoria_chats.index') }}">Auditoría de chats</a> ·
-      <a href="{{ url_for('auditoria_chats.historial') }}">Historial semanal</a> ·
-      <a href="{{ url_for('auditoria_csat.auditoria_csat') }}">Auditoría CSAT</a>
-    </p>
-  </section>
+  <p class="small top-space pa-enlaces">
+    {% if lote %}Último lote de chats: {{ lote.etiqueta }} · {{ estados_lote.get(lote.estado, lote.estado) }}. {% endif %}
+    <a href="{{ url_for('auditoria_chats.index') }}">Auditoría de chats</a> ·
+    <a href="{{ url_for('auditoria_chats.historial') }}">Historial semanal</a> ·
+    <a href="{{ url_for('auditoria_csat.auditoria_csat') }}">Auditoría CSAT</a>
+  </p>
+  </div>
 
   {% macro grafico_lineas(g, titulo_id, unidad) %}
     <div class="pa-svg-wrap">

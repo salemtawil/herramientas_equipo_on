@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% import "_pagina.html" as pagina %}
 
 {% block title %}Seguimiento de detractores · NPS{% endblock %}
 {% block page_name %}NPS por sistema{% endblock %}
@@ -7,13 +8,9 @@
 {% from "_nps_periodo.html" import selector, ocultos with context %}
 {% from "_nps_secciones.html" import navegacion, mensajes with context %}
 <div class="page-stack nps-page">
-  <section class="card page-hero">
-    <div class="page-section-title">
-      <div>
-        <h1>NPS por sistema</h1>
-        <p>Seguimiento de detractores: contactar a cada usuario que puntuó de 0 a 6 en menos de {{ plazo_horas }} horas y cerrar el caso cuando el problema quede resuelto.</p>
-      </div>
-    </div>
+  {% set descripcion_pagina %}Seguimiento de detractores: contactar a cada usuario que puntuó de 0 a 6 en menos de {{ plazo_horas }} horas y cerrar el caso cuando el problema quede resuelto.{% endset %}
+  {{ pagina.encabezado("NPS por sistema", descripcion_pagina) }}
+  <div class="page-intro">
     {{ navegacion(seccion) }}
     {{ mensajes() }}
     {% if error_store %}<div class="warning top-space">{{ error_store }} Ejecuta también <code>supabase_nps_followups.sql</code> en Supabase. Mientras tanto puedes ver los detractores y usar el Modo prueba para el seguimiento.</div>{% endif %}
@@ -21,7 +18,7 @@
     {% for nombre, error in errores %}<div class="warning top-space">{{ nombre }}: no se pudo consultar ({{ error }}).</div>{% endfor %}
     {% if filtros.prueba %}<div class="warning top-space">Modo prueba: el seguimiento que guardes no se escribe en Supabase y se pierde al reiniciar.</div>{% endif %}
     {{ selector(filtros, url_for('nps_sistemas.detractores'), ocultos={'estado': filtros.estado}) }}
-  </section>
+  </div>
 
   <section class="card" id="detractores" aria-labelledby="nps-det-titulo">
     <div class="pa-kpis">

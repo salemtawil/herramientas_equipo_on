@@ -1,12 +1,14 @@
 {# Plantilla compartida de página. Orden de una herramienta:
    encabezado → mensajes → formulario/filtros → kpis → contenido → como_funciona. #}
 
-{# Título y descripción de la página. Con {% call %} se agregan acciones a la derecha. #}
-{% macro encabezado(titulo, descripcion="") -%}
+{# Título y descripción de la página. meta: HTML corto bajo la descripción (por ejemplo el
+   criterio de la IA). Con {% call %} se agregan acciones o estados a la derecha. #}
+{% macro encabezado(titulo, descripcion="", meta=None) -%}
 <header class="page-header">
   <div class="page-header__text">
     <h1>{{ titulo }}</h1>
     {% if descripcion %}<p>{{ descripcion }}</p>{% endif %}
+    {% if meta %}<div class="page-header__meta">{{ meta }}</div>{% endif %}
   </div>
   {% if caller %}<div class="page-header__actions">{{ caller() }}</div>{% endif %}
 </header>

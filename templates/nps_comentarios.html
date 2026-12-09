@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% import "_pagina.html" as pagina %}
 
 {% block title %}Voz del usuario · NPS{% endblock %}
 {% block page_name %}NPS por sistema{% endblock %}
@@ -7,13 +8,9 @@
 {% from "_nps_periodo.html" import selector, ocultos with context %}
 {% from "_nps_secciones.html" import navegacion, mensajes with context %}
 <div class="page-stack nps-page">
-  <section class="card page-hero">
-    <div class="page-section-title">
-      <div>
-        <h1>NPS por sistema</h1>
-        <p>Voz del usuario: lo que escriben al valorar el sistema. Lee qué se repite, revisa las sugerencias y escala a Gerencia o Dev las que piden un cambio en el sistema.</p>
-      </div>
-    </div>
+  {% set descripcion_pagina %}Voz del usuario: lo que escriben al valorar el sistema. Lee qué se repite, revisa las sugerencias y escala a Gerencia o Dev las que piden un cambio en el sistema.{% endset %}
+  {{ pagina.encabezado("NPS por sistema", descripcion_pagina) }}
+  <div class="page-intro">
     {{ navegacion("voz") }}
     {{ mensajes() }}
     {% if filtros.prueba %}<div class="warning top-space">Modo prueba: la revisión de sugerencias no se guarda en Supabase y se pierde al reiniciar.</div>{% endif %}
@@ -55,7 +52,7 @@
       {% endfor %}
     </ul>
     <p class="small">Comentarios / respuestas del periodo. Haz clic en un sistema para ver solo ese; otro clic vuelve a los elegidos arriba.</p>
-  </section>
+  </div>
 
   <section class="card" aria-labelledby="nps-com-titulo">
     <nav class="nps-pestanas" aria-label="Comentarios por puntaje">

@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% import "_pagina.html" as pagina %}
 
 {% block title %}NPS por sistema{% endblock %}
 {% block page_name %}NPS por sistema{% endblock %}
@@ -20,20 +21,16 @@
 {% from "_nps_secciones.html" import navegacion, mensajes, variacion, reparto with context %}
 {% set actual = total.actual %}
 <div class="page-stack nps-page">
-  <section class="card page-hero">
-    <div class="page-section-title">
-      <div>
-        <h1>NPS por sistema</h1>
-        <p>Lo que valoran los usuarios al pagar, sistema por sistema: cómo va el NPS, a quién hay que llamar y qué nos están pidiendo.</p>
-      </div>
-    </div>
+  {% set descripcion_pagina %}Lo que valoran los usuarios al pagar, sistema por sistema: cómo va el NPS, a quién hay que llamar y qué nos están pidiendo.{% endset %}
+  {{ pagina.encabezado("NPS por sistema", descripcion_pagina) }}
+  <div class="page-intro">
     {{ navegacion(seccion) }}
     {{ mensajes() }}
     {% if error_store %}<div class="warning top-space">{{ error_store }} Ejecuta también <code>supabase_nps_followups.sql</code> en Supabase; mientras tanto los detractores se cuentan como pendientes.</div>{% endif %}
     {% for aviso in avisos %}<div class="warning top-space">{{ aviso }}</div>{% endfor %}
     {% if filtros.prueba %}<div class="warning top-space">Modo prueba: el NPS es real, pero lo que guardes en Seguimiento, Voz del usuario e Informes no va a Supabase.</div>{% endif %}
     {{ selector(filtros, url_for('nps_sistemas.index')) }}
-  </section>
+  </div>
 
   <section class="card" aria-label="Resumen del periodo">
     <div class="pa-kpis">

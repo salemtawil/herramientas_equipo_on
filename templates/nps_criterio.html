@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% import "_pagina.html" as pagina %}
 
 {% block title %}Criterio de la IA · NPS{% endblock %}
 {% block page_name %}NPS por sistema{% endblock %}
@@ -6,15 +7,11 @@
 {% block content %}
 {% set extra = {'prueba': '1'} if prueba else {} %}
 <div class="page-stack nps-page">
-  <section class="card page-hero">
-    <div class="page-section-title">
-      <div>
-        <h1>Criterio de la IA para el NPS</h1>
-        <p>Instrucciones que sigue la IA al redactar el informe ejecutivo: qué cuenta como riesgo, qué umbrales importan y en qué fijarse. Los números siempre los calcula la app.</p>
-      </div>
-      <a class="btn secondary" href="{{ url_for('nps_sistemas.informes', **extra) }}">Volver a Informes</a>
-    </div>
-
+  {% set descripcion_pagina %}Instrucciones que sigue la IA al redactar el informe ejecutivo: qué cuenta como riesgo, qué umbrales importan y en qué fijarse. Los números siempre los calcula la app.{% endset %}
+  {% call pagina.encabezado("Criterio de la IA para el NPS", descripcion_pagina) %}
+    <a class="btn secondary" href="{{ url_for('nps_sistemas.informes', **extra) }}">Volver a Informes</a>
+  {% endcall %}
+  <div class="page-intro">
     {% with mensajes = get_flashed_messages(with_categories=true) %}
       {% for categoria, texto_msg in mensajes %}
         <div class="{% if categoria == 'success' %}success{% else %}warning{% endif %} top-space">{{ texto_msg }}</div>
@@ -42,7 +39,7 @@
         <button type="submit"{% if error_store %} disabled{% endif %}>Guardar como nueva versión</button>
       </div>
     </form>
-  </section>
+  </div>
 
   <section class="card" aria-labelledby="nps-versiones-titulo">
     <div class="page-section-title">

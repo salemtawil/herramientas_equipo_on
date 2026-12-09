@@ -1,7 +1,7 @@
 {# Selector de periodo (desde/hasta + atajos) y sistemas, compartido por las pantallas de NPS. #}
 
 {% macro selector(filtros, action, ocultos={}, con_prueba=true, boton="Aplicar") %}
-<form method="get" action="{{ action }}" class="nps-periodo top-space">
+<form method="get" action="{{ action }}" class="nps-periodo filter-bar top-space">
   {% for nombre, valor in ocultos.items() %}{% if valor %}<input type="hidden" name="{{ nombre }}" value="{{ valor }}">{% endif %}{% endfor %}
   <div class="nps-periodo__fechas">
     <label>
