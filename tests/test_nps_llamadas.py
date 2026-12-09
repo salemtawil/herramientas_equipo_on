@@ -147,3 +147,36 @@ def test_vista_muestra_las_llamadas_y_el_estado_sin_respuesta(cliente):
     html = client.get("/nps-sistemas/detractores").get_data(as_text=True)
     assert "Cargar lo que pasó en las llamadas" in html and "Sin respuesta" in html
     assert 'id="seg-paripe-a"' in html and "nps_seguimiento.js" in html
+
+
+def _varios(client, seleccion, **extra):
+    datos = dict({"f_semanas": "8", "f_estado": "todos", "seleccion": seleccion}, **extra)
+    return client.post("/nps-sistemas/seguimiento/varios", data=datos, follow_redirects=True)
+
+
+def test_cambiar_varios_a_la_vez_aplica_el_estado_y_suma_la_nota(cliente):
+    client, store = cliente
+    store.guardar("paripe", "a", {"estado": "no_contesto", "nota": "buzón", "atendido_por": "Angel"})
+    html = _varios(client, ["paripe|a", "paripe|b", "paripe|zzz"], estado="resuelto",
+                   nota="cerrado en lote").get_data(as_text=True)
+    filas = store.seguimientos([("paripe", "a"), ("paripe", "b")])
+    assert filas[("paripe", "a")]["estado"] == filas[("paripe", "b")]["estado"] == "resuelto"
+    assert filas[("paripe", "a")]["nota"] == "buzón\ncerrado en lote"
+    assert filas[("paripe", "a")]["atendido_por"] == "Angel"  # sin responsable nuevo, se mantiene
+    assert filas[("paripe", "b")]["telefono"] == "+16155128438"  # datos tomados del periodo, no del formulario
+    assert "2 casos guardados como «Resuelto»" in html and "1 no está en el periodo" in html
+
+
+def test_cambiar_varios_sin_estado_o_sin_seleccion_no_guarda(cliente):
+    client, store = cliente
+    assert "Elige el estado" in _varios(client, ["paripe|a"], estado="").get_data(as_text=True)
+    assert "Marca al menos un detractor" in _varios(client, [], estado="resuelto").get_data(as_text=True)
+    assert "Marca al menos un detractor" in _varios(client, ["otro|a"], estado="resuelto").get_data(as_text=True)
+    assert store.filas == {}
+
+
+def test_vista_tiene_casillas_para_seleccion_multiple(cliente):
+    client, _ = cliente
+    html = client.get("/nps-sistemas/detractores").get_data(as_text=True)
+    assert 'id="nps-masivo"' in html and "data-nps-todos" in html
+    assert 'value="paripe|a" form="nps-masivo"' in html

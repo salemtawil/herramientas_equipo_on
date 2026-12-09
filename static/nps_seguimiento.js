@@ -117,15 +117,18 @@
 
       var form = fila.querySelector("form[data-nps-seguimiento]") || fila.formSeguimiento;
       fila.formSeguimiento = form;
-      actual = { fila: fila, form: form, celdaForm: fila.cells[2] };
+      actual = { fila: fila, form: form, celdaForm: fila.celdaSeguimiento };
       detalle.appendChild(form);
       if (enfocar) form.querySelector("select").focus();
     }
 
     filas.forEach(function (fila) {
+      fila.celdaSeguimiento = fila.querySelector("form[data-nps-seguimiento]").parentNode;
       fila.tabIndex = 0;
       fila.setAttribute("aria-controls", "nps-vd-detalle");
-      fila.addEventListener("click", function () { abrir(fila, false); });
+      fila.addEventListener("click", function (evento) {
+        if (!evento.target.closest(".nps-sel")) abrir(fila, false);
+      });
       fila.addEventListener("keydown", function (evento) {
         if (evento.target !== fila) return;
         if (evento.key === "Enter" || evento.key === " ") {
@@ -143,8 +146,75 @@
     abrir(filas.indexOf(ancla) >= 0 ? ancla : filas[0], false);
   }
 
-  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", armarVistaDividida);
-  else armarVistaDividida();
+  // Selección múltiple: marcar varios casos (o todos) y aplicarles el mismo estado de una vez.
+  function armarSeleccion() {
+    var form = document.querySelector("[data-nps-masivo]");
+    if (!form) return;
+    var casillas = Array.prototype.slice.call(document.querySelectorAll('input[name="seleccion"][form="nps-masivo"]'));
+    var todos = document.querySelector("[data-nps-todos]");
+    var conteo = form.querySelector("[data-nps-conteo-seleccion]");
+    var aplicar = form.querySelector("[data-nps-aplicar]");
+    var quitar = form.querySelector("[data-nps-quitar]");
+    var ultima = null;
+
+    function marcadas() {
+      return casillas.filter(function (c) { return c.checked; });
+    }
+
+    function actualizar() {
+      var n = marcadas().length;
+      casillas.forEach(function (c) { c.closest("tr").classList.toggle("nps-fila--marcada", c.checked); });
+      todos.checked = n > 0 && n === casillas.length;
+      todos.indeterminate = n > 0 && n < casillas.length;
+      conteo.textContent = n ? n + (n === 1 ? " seleccionado" : " seleccionados") + " de " + casillas.length
+        : "Marca los casos en la lista para cambiarlos juntos";
+      form.classList.toggle("nps-masivo--activa", n > 0);
+      aplicar.disabled = n === 0;
+      quitar.hidden = n === 0;
+    }
+
+    todos.hidden = false;
+    todos.addEventListener("change", function () {
+      casillas.forEach(function (c) { c.checked = todos.checked; });
+      ultima = null;
+      actualizar();
+    });
+    casillas.forEach(function (casilla) {
+      casilla.addEventListener("click", function (evento) {
+        // Shift + clic marca (o desmarca) todo el tramo desde la última casilla tocada.
+        if (evento.shiftKey && ultima && ultima !== casilla) {
+          var a = casillas.indexOf(ultima), b = casillas.indexOf(casilla);
+          casillas.slice(Math.min(a, b), Math.max(a, b) + 1).forEach(function (c) { c.checked = casilla.checked; });
+        }
+        ultima = casilla;
+        actualizar();
+      });
+    });
+    quitar.addEventListener("click", function () {
+      casillas.forEach(function (c) { c.checked = false; });
+      ultima = null;
+      actualizar();
+    });
+    form.addEventListener("submit", function (evento) {
+      var n = marcadas().length;
+      var opcion = form.elements.estado.selectedOptions[0];
+      if (!n || !window.confirm("¿Pasar " + n + (n === 1 ? " caso" : " casos") + " a «" + opcion.textContent + "»?")) {
+        evento.preventDefault();
+        return;
+      }
+      aplicar.disabled = true;
+      aplicar.textContent = "Guardando…";
+    });
+    actualizar();
+  }
+
+  function iniciar() {
+    armarVistaDividida();
+    armarSeleccion();
+  }
+
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", iniciar);
+  else iniciar();
 
   document.addEventListener("submit", guardar);
   document.addEventListener("input", marcarCambio);

@@ -33,6 +33,7 @@ SECCIONES = {
 }
 MAX_NOTA = 500
 MAX_POR = 80
+MAX_SELECCION = 500
 COOKIE_POR = "nps_por"
 DIAS_COOKIE_POR = 180
 
@@ -453,6 +454,84 @@ def guardar_seguimiento():
     return _recordar_por(respuesta, atendido_por)
 
 
+def _datos_detractor(d):
+    """Datos fijos de la respuesta que se copian a la fila de seguimiento al guardarla."""
+    return {
+        "nombre": (d.get("nombre") or "")[:200],
+        "telefono": (d.get("telefono") or "")[:40],
+        "puntaje": d.get("puntaje"),
+        "comentario": (d.get("comentario") or "")[:2000],
+        "respondido_en": datetime.fromtimestamp(d["creado_ms"] / 1000, nps_calculo.ZONA).isoformat(),
+    }
+
+
+@nps_sistemas_bp.route("/nps-sistemas/seguimiento/varios", methods=["POST"])
+def guardar_seguimiento_varios():
+    """Aplica el mismo estado (y, si se escriben, responsable y nota) a todos los detractores marcados."""
+    form = request.form
+    filtros = _filtros(form, prefijo="f_")
+    volver = redirect(_url_vista(filtros, ancla="detractores"))
+    estado = form.get("estado") or ""
+    claves = []
+    for valor in form.getlist("seleccion")[:MAX_SELECCION]:
+        sistema, _, respuesta_id = valor.partition("|")
+        if sistema in multiadmin_nps.NOMBRES and respuesta_id and (sistema, respuesta_id) not in claves:
+            claves.append((sistema, respuesta_id))
+    if estado not in ESTADOS:
+        flash("Elige el estado que quieres aplicar a los seleccionados.", "warning")
+        return volver
+    if not claves:
+        flash("Marca al menos un detractor de la lista.", "warning")
+        return volver
+
+    store, error_store = _store(filtros["prueba"])
+    if not store:
+        flash(f"{error_store} Usa el Modo prueba para probar sin guardar.", "warning")
+        return volver
+
+    # Los datos salen del periodo consultado en el servidor, no del formulario.
+    lunes = nps_periodo.lunes_del_rango(filtros["desde"], filtros["hasta"])
+    por_sistema = multiadmin_nps.listar_todos(
+        *nps_periodo.rango_ms(filtros["desde"], filtros["hasta"]), claves=filtros["sistemas"]
+    )
+    detractores, _, avisos, _ = _detractores_con_seguimiento(por_sistema, lunes, dict(filtros, estado="todos", semana=None))
+    if avisos:
+        flash(f"No se guardó: {avisos[0]}", "warning")
+        return volver
+    por_clave = {(d["sistema"], d["id"]): d for d in detractores}
+
+    atendido_por = (form.get("atendido_por") or "").strip()[:MAX_POR]
+    nota_nueva = (form.get("nota") or "").strip()
+    guardados = sin_cambio = no_encontrados = 0
+    for clave in claves:
+        d = por_clave.get(clave)
+        if not d:
+            no_encontrados += 1
+            continue
+        if d["estado"] == estado and not nota_nueva and atendido_por in ("", d["atendido_por"]):
+            sin_cambio += 1
+            continue
+        nota = "\n".join(t for t in (d["nota"], nota_nueva) if t)[:MAX_NOTA]
+        datos = dict(_datos_detractor(d), estado=estado, nota=nota, atendido_por=atendido_por or d["atendido_por"])
+        try:
+            store.guardar(d["sistema"], d["id"], datos)
+        except NpsError as exc:
+            logger.warning("No se pudo guardar el seguimiento masivo de NPS: %s", exc)
+            flash(f"Se guardaron {guardados} y luego falló: {exc}", "warning")
+            return _recordar_por(volver, atendido_por)
+        guardados += 1
+
+    sufijo = " (Modo prueba, no se guardó en Supabase)" if filtros["prueba"] else ""
+    partes = [f"{guardados} caso{'s' if guardados != 1 else ''} guardado{'s' if guardados != 1 else ''} "
+              f"como «{ESTADOS[estado]}»"]
+    if sin_cambio:
+        partes.append(f"{sin_cambio} ya estaba{'n' if sin_cambio != 1 else ''} así")
+    if no_encontrados:
+        partes.append(f"{no_encontrados} no está{'n' if no_encontrados != 1 else ''} en el periodo")
+    flash(f"{', '.join(partes)}{sufijo}.", "success" if guardados or sin_cambio else "warning")
+    return _recordar_por(volver, atendido_por)
+
+
 @nps_sistemas_bp.route("/nps-sistemas/detractores/llamadas", methods=["POST"])
 def importar_llamadas():
     """Carga el CSV de la hoja de llamadas: cada teléfono llamado pasa a «Contactado» o «Sin respuesta»."""
@@ -481,9 +560,7 @@ def importar_llamadas():
     resultado = nps_llamadas.cruzar(filas, detractores, multiadmin_nps.NOMBRES, MAX_NOTA, MAX_POR)
     guardados = {"contactado": 0, "no_contesto": 0}
     for d, cambio in resultado["cambios"]:
-        datos = dict(cambio, nombre=(d.get("nombre") or "")[:200], telefono=(d.get("telefono") or "")[:40],
-                     puntaje=d.get("puntaje"), comentario=(d.get("comentario") or "")[:2000],
-                     respondido_en=datetime.fromtimestamp(d["creado_ms"] / 1000, nps_calculo.ZONA).isoformat())
+        datos = dict(cambio, **_datos_detractor(d))
         if not datos["atendido_por"]:
             datos["atendido_por"] = d.get("atendido_por") or ""
         try:

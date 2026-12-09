@@ -6895,6 +6895,58 @@ a.nps-resumen-sistemas__item:hover,
   color: var(--danger-text);
 }
 
+/* NPS · Seguimiento: selección múltiple (casilla por fila y barra para cambiar varios a la vez) */
+.nps-sel {
+  width: 32px;
+  text-align: center;
+}
+
+.nps-sel input { width: 16px; height: 16px; margin: 2px 0 0; cursor: pointer; }
+
+/* El color va en la fila (la celda de usuario es grid y no ocupa todo el alto) */
+.nps-det-tabla tbody tr.nps-fila--marcada { background: var(--primary-soft); }
+.nps-det-tabla tbody tr.nps-fila--marcada td { background: transparent; }
+
+.nps-masivo {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-2) var(--space-3);
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-muted);
+}
+
+.nps-masivo--activa {
+  border-color: var(--primary);
+  background: var(--surface);
+  box-shadow: inset 3px 0 0 var(--primary);
+}
+
+.nps-masivo__conteo {
+  flex: 1 1 100%;
+  font-size: 13px;
+  color: var(--title);
+}
+
+.nps-masivo:not(.nps-masivo--activa) .nps-masivo__conteo { font-weight: 400; color: var(--muted); }
+
+.nps-masivo__campo {
+  display: grid;
+  gap: 2px;
+  flex: 0 1 170px;
+  min-width: 0;
+}
+
+.nps-masivo__nota { flex: 1 1 220px; }
+
+.nps-masivo__acciones {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
 /* ==========================================================================
    v23: compacto operativo
    Paneles sin barra decorada, grupos internos sin borde, etiquetas en texto
@@ -7087,8 +7139,8 @@ tbody tr:hover td {
   overflow: auto;
 }
 
-.nps-vd td:nth-child(3),
-.nps-vd th:nth-child(3) {
+.nps-vd td:nth-child(4),
+.nps-vd th:nth-child(4) {
   display: none;
 }
 
