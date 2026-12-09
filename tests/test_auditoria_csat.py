@@ -86,6 +86,21 @@ class AuditoriaCsatPropuestaIaTests(unittest.TestCase):
         self.assertEqual("OTRO", fila["motivo_inconformidad"])
         self.assertEqual("humana", fila["origen_decision"])
 
+    def test_ia_no_culpa_al_agente_sin_una_falta_concreta(self):
+        # Culpar al agente exige nombrar qué regla rompió; sin eso el caso queda dudoso para una persona.
+        fila = fila_negativa()
+        aplicar_resultado_ia(fila, {"justificable": "NO", "motivo_inconformidad": "HE LLEGADO", "reglas_incumplidas": []}, "m")
+        self.assertEqual("TAL VEZ", fila["ia_justificable"])
+        self.assertEqual("TAL VEZ", fila["justificable"])
+
+        fila = fila_negativa()
+        aplicar_resultado_ia(
+            fila,
+            {"justificable": "NO", "motivo_inconformidad": "HE LLEGADO", "reglas_incumplidas": ["primera respuesta de 9 min"]},
+            "m",
+        )
+        self.assertEqual("NO", fila["ia_justificable"])
+
     def test_ia_fuente_chatwoot_si_hay_survey_id_y_transcripcion(self):
         fila = fila_negativa(survey_id="9", transcripcion_conversacion="hola")
         aplicar_resultado_ia(fila, {"justificable": "NO"}, "m")

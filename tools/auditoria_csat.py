@@ -769,6 +769,9 @@ def aplicar_resultado_ia(fila, resultado, modelo):
     fila["ia_evidencia"] = evidencia
     fila["ia_puntaje"] = normalizar_puntaje_ia(resultado.get("puntaje"))
     fila["ia_reglas"] = normalizar_reglas_ia(resultado.get("reglas_incumplidas"))
+    if justificable == "NO" and not fila["ia_reglas"]:
+        # Culpar al agente exige nombrar la regla que rompió; sin eso lo decide una persona.
+        justificable = fila["ia_justificable"] = "TAL VEZ"
     fila["ia_modelo"] = modelo
     fila["ia_fecha"] = datetime.utcnow().isoformat()
     if fila.get("survey_id") and fila.get("transcripcion_conversacion"):

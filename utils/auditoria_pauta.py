@@ -789,6 +789,17 @@ def texto_decision_csat(rubrica):
         "«SI» excluye el negativo del CSAT del agente, «NO» lo cuenta y «TAL VEZ» lo deja para revisión humana.\n"
         "Separa resultado del servicio, causa del problema y conducta del agente; una falla del sistema no prueba "
         "culpa del agente ni borra una falta independiente demostrada. Aplica los tiempos y reglas del manual.\n"
+        "Antes de marcar «NO» comprueba estas tres cosas; si falta alguna, no es «NO»:\n"
+        "1. Hay una falta concreta del agente: qué hizo u omitió, a qué hora y qué obligación del manual incumple "
+        "(nómbrala en «reglas_incumplidas»).\n"
+        "2. La falta es relevante: no cuentan pausas dentro de los márgenes del manual, un tono mejorable ni "
+        "detalles de la rúbrica que no cambiaron la atención.\n"
+        "3. Esa falta causó o contribuyó a la molestia por la que el cliente calificó mal, no a otra cosa.\n"
+        "Son «SI» si no hay otra falta: la verificación salió bien o la gestión se resolvió y el cliente calificó mal "
+        "igual; el agente negó correctamente lo que la política no permite; el cliente dejó de responder y el agente "
+        "comprobó si seguía en línea y cerró bien; la causa es de Amazon o del sistema (cuenta bloqueada, verificación "
+        "que no pasa) y el agente lo intentó, orientó o escaló.\n"
+        "Si ves una falta pero no puedes mostrar que causó la molestia, usa «TAL VEZ», no «NO».\n"
     )
 
 

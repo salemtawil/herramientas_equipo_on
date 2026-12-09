@@ -260,5 +260,9 @@ def test_csat_decide_con_la_atribucion_del_manual():
     assert "R02 Gestión (peso 50%)" in texto and "### 9.1" in texto
     assert "Presentación inicial" not in texto  # la rúbrica fija de CSAT ya no se usa
     assert "Datos de cada caso" in texto
+    # Culpar al agente exige una falta concreta, relevante y ligada a la molestia del cliente.
+    assert "Antes de marcar «NO»" in texto
+    assert "la verificación salió bien" in texto and "dejó de responder" in texto
+    assert "usa «TAL VEZ», no «NO»" in texto
     # Sin rúbrica en el manual sigue el criterio anterior.
     assert "Presentación inicial" in construir_instrucciones([])
