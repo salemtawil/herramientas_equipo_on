@@ -72,10 +72,40 @@ def test_negativos_para_guardar_no_incluye_contacto_ni_transcripcion():
     assert set(datos[0]) == {
         "survey_id", "conversation_id", "agente_id", "agente_nombre", "rating", "comentario",
         "enlace", "fecha", "ia_justificable", "ia_motivo", "ia_confianza", "ia_evidencia",
-        "decision_final", "motivo_final", "origen_decision", "nota_auditor",
+        "ia_explicacion", "ia_reglas", "ia_puntaje", "decision_final", "motivo_final", "origen_decision", "nota_auditor",
     }
     assert len(datos[0]["comentario"]) <= 500 and len(datos[0]["ia_evidencia"]) <= 500
     assert datos[0]["ia_confianza"] == 90.0 and datos[0]["rating"] == 1
+
+
+def test_guarda_explicacion_reglas_y_rubrica_de_la_ia():
+    filas = _filas_con_transcripcion()
+    filas[0]["ia_explicacion"] = "x" * 1200
+    filas[0]["ia_reglas"] = ["R03 · Tiempo de respuesta"]
+    filas[0]["ia_puntaje"] = 70
+    datos = negativos_para_guardar(filas)[0]
+    assert len(datos["ia_explicacion"]) == 900
+    assert datos["ia_reglas"] == ["R03 · Tiempo de respuesta"] and datos["ia_puntaje"] == 70.0
+
+
+def test_sin_rubrica_se_guarda_none():
+    datos = negativos_para_guardar(filas_desde_encuestas([enc(1)], ChatwootFalso(), TZ))[0]
+    assert datos["ia_puntaje"] is None and datos["ia_reglas"] == [] and datos["ia_explicacion"] == ""
+
+
+def test_fusionar_recupera_explicacion_reglas_y_rubrica():
+    filas = filas_desde_encuestas([enc(1, rating=1)], ChatwootFalso(), TZ)
+    fusionar_guardado(filas, [{"survey_id": 1, "ia_justificable": "NO", "ia_explicacion": "Tardó 20 min",
+                               "ia_reglas": ["R03"], "ia_puntaje": 70.0}])
+    assert filas[0]["ia_explicacion"] == "Tardó 20 min"
+    assert filas[0]["ia_reglas"] == ["R03"] and filas[0]["ia_puntaje"] == 70
+
+
+def test_fusionar_guardado_antiguo_sin_columnas_nuevas():
+    filas = filas_desde_encuestas([enc(1, rating=1)], ChatwootFalso(), TZ)
+    fusionar_guardado(filas, [{"survey_id": 1, "ia_justificable": "SÍ", "ia_explicacion": None,
+                               "ia_reglas": None, "ia_puntaje": None}])
+    assert filas[0]["ia_explicacion"] == "" and filas[0]["ia_reglas"] == [] and filas[0]["ia_puntaje"] == ""
 
 
 def test_confianza_vacia_es_none():

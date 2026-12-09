@@ -907,6 +907,25 @@ def test_ver_conversacion_muestra_lo_que_decidio_la_ia_en_la_auditoria(cliente, 
     assert "Qué decidió la IA" not in cliente.get("/auditoria-csat/conversacion/501").get_data(as_text=True)
 
 
+def test_auditoria_guardada_conserva_explicacion_reglas_y_rubrica_de_la_ia(cliente, store, chatwoot, monkeypatch):
+    chatwoot.encuestas = [enc(1, rating=1)]
+    monkeypatch.setenv("AUDITORIA_CHATS_AI_API_KEY", "clave-de-prueba")
+
+    def ia(filas, config, secciones=None):
+        return [{"row_id": "1", "justificable": "NO", "motivo_inconformidad": "HE LLEGADO", "confianza": 0.8,
+                 "puntaje": 58, "reglas_incumplidas": ["primera respuesta de 9 min"],
+                 "explicacion": "Tardó 9 minutos en responder la llegada urgente.", "evidencia": "Buen día"}]
+
+    monkeypatch.setattr(herramienta, "auditar_lote_con_proveedor", ia)
+    html = _traer(cliente).get_data(as_text=True)
+    pid = _hidden(html, "period_id")
+    cliente.post("/auditoria-csat", data={"accion": "auditar_con_ia", "analysis_id": _hidden(html, "analysis_id")})
+
+    pagina = cliente.get(f"/auditoria-csat/conversacion/501?p={pid}").get_data(as_text=True)
+    assert "Tardó 9 minutos en responder la llegada urgente." in pagina
+    assert "Rompió: primera respuesta de 9 min" in pagina and "Rúbrica 58%" in pagina
+
+
 def test_ver_conversacion_desde_comparar_muestra_ambas_auditorias(cliente, store, chatwoot):
     aid, pid = _dos_negativos(cliente, chatwoot)
     _decidir(cliente, aid, pid, "1", justificable="NO")

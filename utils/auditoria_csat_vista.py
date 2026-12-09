@@ -163,7 +163,7 @@ def decision_de_conversacion(titulo, fila, oficial=False):
             "clase": CLASE_DECISION.get(ia_decision, ""),
             "motivo": fila.get("ia_motivo", ""),
             "confianza": _porcentaje(fila.get("ia_confianza")),
-            "puntaje": fila.get("ia_puntaje", ""),
+            "puntaje": _porcentaje(fila.get("ia_puntaje")),
             "reglas": list(fila.get("ia_reglas") or []),
             "explicacion": fila.get("ia_explicacion", ""),
             "evidencia": fila.get("ia_evidencia", ""),

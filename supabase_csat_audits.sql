@@ -60,3 +60,9 @@ alter table public.csat_audit_periods add column if not exists oficial boolean n
 alter table public.csat_audit_periods drop constraint if exists csat_audit_periods_fecha_inicio_fecha_fin_key;
 create unique index if not exists csat_audit_periods_oficial_uidx
   on public.csat_audit_periods (fecha_inicio, fecha_fin) where oficial;
+
+-- «Ver conversación» de auditorías guardadas (diciembre 2026): por qué decidió la IA, qué reglas
+-- del manual dijo que rompió el agente y su puntaje en la rúbrica (0–100).
+alter table public.csat_audit_negatives add column if not exists ia_explicacion text;
+alter table public.csat_audit_negatives add column if not exists ia_reglas jsonb not null default '[]'::jsonb;
+alter table public.csat_audit_negatives add column if not exists ia_puntaje numeric;

@@ -9,6 +9,7 @@ from utils.errores import mensaje_error_publico
 logger = logging.getLogger(__name__)
 
 MAX_TEXTO_GUARDADO = 500
+MAX_EXPLICACION_GUARDADA = 900  # el mismo tope que aplica la IA a su explicación
 
 
 def _texto(valor):
@@ -147,7 +148,7 @@ def cargar_transcripciones(filas, chatwoot, tz_name, max_chars=12000):
 
 
 def fusionar_guardado(filas, negativos_guardados):
-    from tools.auditoria_csat import calcular_flag_csat
+    from tools.auditoria_csat import calcular_flag_csat, normalizar_puntaje_ia, normalizar_reglas_ia
 
     guardados = {}
     for guardado in negativos_guardados or []:
@@ -166,6 +167,11 @@ def fusionar_guardado(filas, negativos_guardados):
             valor = guardado.get(clave)
             if valor is not None:
                 fila[clave] = valor
+        # Guardados antes de diciembre 2026 no traen estas columnas: quedan vacías.
+        fila["ia_explicacion"] = _texto(guardado.get("ia_explicacion")) or fila.get("ia_explicacion") or ""
+        fila["ia_reglas"] = normalizar_reglas_ia(guardado.get("ia_reglas")) or fila.get("ia_reglas") or []
+        puntaje = normalizar_puntaje_ia(guardado.get("ia_puntaje"))
+        fila["ia_puntaje"] = puntaje if puntaje != "" else fila.get("ia_puntaje", "")
         if _texto(fila.get("ia_justificable")):
             fila["ia_estado"] = fila.get("ia_estado") or "sugerida"
             fila["ia_fuente"] = fila.get("ia_fuente") or "guardado"
@@ -192,6 +198,9 @@ def negativos_para_guardar(filas):
             "ia_motivo": fila.get("ia_motivo") or "",
             "ia_confianza": _numero_o_none(fila.get("ia_confianza")),
             "ia_evidencia": _recortar(fila.get("ia_evidencia")),
+            "ia_explicacion": _recortar(fila.get("ia_explicacion"), MAX_EXPLICACION_GUARDADA),
+            "ia_reglas": list(fila.get("ia_reglas") or []),
+            "ia_puntaje": _numero_o_none(fila.get("ia_puntaje")),
             "decision_final": fila.get("justificable") or "",
             "motivo_final": fila.get("motivo_inconformidad") or "",
             "origen_decision": fila.get("origen_decision") or "",
