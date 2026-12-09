@@ -7,7 +7,7 @@ import unicodedata
 
 import pandas as pd
 import requests
-from flask import Blueprint, Response, current_app, render_template, request
+from flask import Blueprint, Response, current_app, flash, redirect, render_template, request, url_for
 
 from utils.archivos import _leer_csv_desde_bytes
 from utils.archivos import leer_bytes_archivo_csv
@@ -15,6 +15,8 @@ from utils.errores import mensaje_error_publico
 from utils.estado_temporal import cargar_estado_temporal
 from utils.estado_temporal import guardar_estado_temporal
 from utils.estado_temporal import limpiar_estados_temporales_expirados
+from utils import regiones_timezone
+from utils.regiones_timezone import completar_regiones_desconocidas
 from utils.turnos import cargar_turnos_fijos
 
 usuarios_a_sheets_bp = Blueprint("usuarios_a_sheets", __name__)
@@ -600,8 +602,26 @@ def extraer_columnas_base(df, nombre_archivo=""):
     )
 
 
-def preparar_dataframe_usuarios(df, sistema=SISTEMA_DEFAULT, nombres_archivos=None):
-    """Acepta un DataFrame o una lista de DataFrames (varios CSV) y los unifica."""
+def aplicar_regiones_aprendidas(regiones, tzs, resolver_regiones):
+    """Completa las TZ "Sin asignar" con `resolver_regiones` (regiones aprendidas / IA).
+
+    Devuelve (lista de TZ actualizada, cantidad de regiones distintas resueltas).
+    """
+    tzs = list(tzs)
+    desconocidas = sorted({limpiar_valor(r) for r, tz in zip(regiones, tzs) if tz == "Sin asignar" and limpiar_valor(r)})
+    if not desconocidas or resolver_regiones is None:
+        return tzs, 0
+    aprendidas = resolver_regiones(desconocidas) or {}
+    tzs = [aprendidas.get(limpiar_valor(r), tz) if tz == "Sin asignar" else tz for r, tz in zip(regiones, tzs)]
+    return tzs, len(aprendidas)
+
+
+def preparar_dataframe_usuarios(df, sistema=SISTEMA_DEFAULT, nombres_archivos=None, resolver_regiones=None):
+    """Acepta un DataFrame o una lista de DataFrames (varios CSV) y los unifica.
+
+    `resolver_regiones(regiones) -> {region: tz}` completa las regiones que la lista fija no
+    reconoce (regiones aprendidas en Supabase o IA). Sin él solo se usa la lista fija.
+    """
     dfs = list(df) if isinstance(df, (list, tuple)) else [df]
     nombres = list(nombres_archivos or [])
     nombres += [""] * (len(dfs) - len(nombres))
@@ -635,7 +655,11 @@ def preparar_dataframe_usuarios(df, sistema=SISTEMA_DEFAULT, nombres_archivos=No
     )
     df_salida["Telefono"] = df_salida["telefono_limpio"]
     df_salida["Preferido"] = df_salida["preferencial_limpio"]
-    df_salida["TZ"] = df_salida["Region"].apply(timezone_desde_region)
+    df_salida["TZ"], regiones_aprendidas = aplicar_regiones_aprendidas(
+        list(df_salida["Region"]),
+        df_salida["Region"].apply(timezone_desde_region),
+        resolver_regiones,
+    )
     df_salida["Agente"] = ""
     df_salida["Contesto"] = False
     df_salida["SMS"] = False
@@ -669,6 +693,8 @@ def preparar_dataframe_usuarios(df, sistema=SISTEMA_DEFAULT, nombres_archivos=No
         "Regiones sin timezone": int(len(regiones_sin_tz)),
         "Columnas finales": int(len(df_final.columns)),
     }
+    if resolver_regiones is not None:
+        resumen["Regiones aprendidas"] = int(regiones_aprendidas)
 
     return df_final, resumen, regiones_sin_tz
 
@@ -818,6 +844,7 @@ def usuarios_a_sheets():
                         dfs,
                         sistema=sistema_seleccionado,
                         nombres_archivos=[a.filename for a in archivos],
+                        resolver_regiones=completar_regiones_desconocidas,
                     )
                     payload_cache = serializar_resultado(
                         df_final,
@@ -889,6 +916,49 @@ def usuarios_a_sheets():
         payload_cache=payload_cache,
         sistema_seleccionado=sistema_seleccionado,
         sistemas_perfil=SISTEMAS_PERFIL,
+    )
+
+
+TZ_OPCIONES = list(regiones_timezone.TZ_VALIDAS) + [regiones_timezone.TZ_DESCONOCIDA]
+
+
+@usuarios_a_sheets_bp.route("/usuarios-a-sheets/regiones", methods=["GET", "POST"])
+def regiones_aprendidas():
+    """Revisión de las regiones que la app aprendió (IA) o que se corrigieron a mano."""
+    filas, error_store, store = [], "", None
+    try:
+        store = regiones_timezone.obtener_store()
+    except regiones_timezone.RegionesError as exc:
+        error_store = str(exc)
+
+    if request.method == "POST" and store is not None:
+        region = (request.form.get("region") or "").strip()
+        tz = (request.form.get("tz") or "").strip()
+        if not region or tz not in TZ_OPCIONES:
+            flash("Elige una zona horaria válida.", "warning")
+        else:
+            try:
+                if store.actualizar(region, tz, revisada=True):
+                    flash(f"Región «{region}» guardada como {tz}.", "success")
+                else:
+                    flash("Esa región ya no existe.", "warning")
+            except regiones_timezone.RegionesError as exc:
+                logger.exception("No se pudo guardar la región %s", region)
+                flash(mensaje_error_publico(exc, "No se pudo guardar la región"), "warning")
+        return redirect(url_for("usuarios_a_sheets.regiones_aprendidas"))
+
+    if store is not None:
+        try:
+            filas = store.listar()
+        except regiones_timezone.RegionesError as exc:
+            error_store = str(exc)
+
+    return render_template(
+        "usuarios_a_sheets_regiones.html",
+        filas=filas,
+        pendientes=sum(1 for f in filas if not f.get("revisada")),
+        error_store=error_store,
+        tz_opciones=TZ_OPCIONES,
     )
 
 

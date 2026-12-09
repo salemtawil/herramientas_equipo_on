@@ -1,0 +1,85 @@
+{% extends "base.html" %}
+
+{% block title %}Regiones aprendidas{% endblock %}
+{% block page_name %}Usuarios a Google Sheets{% endblock %}
+
+{% block content %}
+<div class="page-stack usuarios-sheets-page">
+  <section class="card page-hero">
+    <div class="page-section-title">
+      <div>
+        <h1>Regiones aprendidas</h1>
+        <p>
+          Regiones de Amazon Flex que no estaban en la lista fija. La IA les asigna una zona horaria la
+          primera vez que aparecen en un CSV o en NPS; aquí puedes revisarlas y corregirlas.
+        </p>
+      </div>
+      <a class="btn secondary" href="{{ url_for('usuarios_a_sheets.usuarios_a_sheets') }}">Volver a Usuarios a Sheets</a>
+    </div>
+
+    {% with mensajes = get_flashed_messages(with_categories=true) %}
+      {% for categoria, texto_msg in mensajes %}
+        <div class="{% if categoria == 'success' %}success{% else %}warning{% endif %} top-space">{{ texto_msg }}</div>
+      {% endfor %}
+    {% endwith %}
+    {% if error_store %}
+      <div class="warning top-space">{{ error_store }} Ejecuta <code>supabase_regiones_timezone.sql</code> en Supabase.</div>
+    {% endif %}
+
+    <div class="top-space sheet-note contextual-note">
+      <p>Al guardar una zona, la región queda <strong>revisada</strong> y la IA no la vuelve a cambiar.</p>
+      <p>Usa <strong>desconocida</strong> si el nombre no es una región real: seguirá saliendo «Sin asignar».</p>
+    </div>
+  </section>
+
+  {% if not error_store %}
+  <section class="card">
+    <div class="page-section-title">
+      <div>
+        <h2>{{ filas|length }} regiones</h2>
+        <p class="small">{{ pendientes }} pendientes de revisión.</p>
+      </div>
+    </div>
+
+    {% if filas %}
+      <div class="table-wrap top-space">
+        <table class="tabla-compacta">
+          <thead>
+            <tr>
+              <th>Región</th>
+              <th>Zona</th>
+              <th>Origen</th>
+              <th>Estado</th>
+              <th>Cambiar</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for fila in filas %}
+              <tr>
+                <td>{{ fila.region_original or fila.region }}</td>
+                <td><strong>{{ fila.tz }}</strong></td>
+                <td>{{ "IA" if fila.origen == "ia" else "Manual" }}</td>
+                <td>{{ "Revisada" if fila.revisada else "Pendiente" }}</td>
+                <td>
+                  <form method="post" class="sheet-inline-actions">
+                    <input type="hidden" name="region" value="{{ fila.region }}">
+                    <select name="tz" aria-label="Zona horaria de {{ fila.region_original or fila.region }}">
+                      {% for opcion in tz_opciones %}
+                        <option value="{{ opcion }}" {% if opcion == fila.tz %}selected{% endif %}>{{ opcion }}</option>
+                      {% endfor %}
+                    </select>
+                    <button type="submit" class="btn secondary">{{ "Guardar" if fila.revisada else "Confirmar" }}</button>
+                  </form>
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <p class="small top-space">Todavía no hay regiones aprendidas. Aparecerán cuando un CSV traiga una región que no está en la lista fija.</p>
+    {% endif %}
+  </section>
+  {% endif %}
+</div>
+{% endblock %}

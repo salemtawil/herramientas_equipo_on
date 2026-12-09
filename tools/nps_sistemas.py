@@ -885,7 +885,7 @@ def comentarios_csv():
 # ---------------------------------------------------------------------------
 
 
-def _filas_para_sheets(detractores):
+def _filas_para_sheets(detractores, resolver_regiones=None):
     """Filas con las columnas de Usuarios a Sheets; el puntaje y el comentario van en la Nota."""
     from tools.usuarios_a_sheets import construir_link_perfil, solo_digitos, timezone_desde_region
 
@@ -914,6 +914,14 @@ def _filas_para_sheets(detractores):
             "Ticket": "",
             "Nota": nota,
         })
+    # Regiones que la lista fija no reconoce: regiones aprendidas (Supabase) o IA.
+    from tools.usuarios_a_sheets import aplicar_regiones_aprendidas
+
+    tzs, _ = aplicar_regiones_aprendidas(
+        [f["Region"] for f in filas], [f["TZ"] for f in filas], resolver_regiones
+    )
+    for fila, tz in zip(filas, tzs):
+        fila["TZ"] = tz
     return filas, len(detractores) - len(filas)
 
 
@@ -934,7 +942,12 @@ def detractores_a_sheets():
         flash("No hay detractores con estos filtros para enviar a Google Sheets.", "warning")
         return redirect(_url_vista(filtros, ancla="detractores"))
 
-    filas, duplicados = _filas_para_sheets(detractores)
+    from utils.regiones_timezone import completar_regiones_desconocidas
+
+    # Modo prueba no toca Supabase: solo la lista fija de regiones.
+    filas, duplicados = _filas_para_sheets(
+        detractores, resolver_regiones=None if filtros["prueba"] else completar_regiones_desconocidas
+    )
     sistemas_en_lista = sorted({d["sistema"] for d in detractores})
     un_sistema = len(sistemas_en_lista) == 1
     nombre_sistema = multiadmin_nps.NOMBRES[sistemas_en_lista[0]] if un_sistema else "Varios sistemas"

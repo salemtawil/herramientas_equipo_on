@@ -415,6 +415,19 @@ Cómo funciona:
 - **Estructura**: encabezado e índice, 1) resumen ejecutivo, 2) NPS por sistema (con la lectura de la IA), 3) tendencia, 4) riesgos y recomendaciones, 5) qué dicen los usuarios (quejas y sugerencias agrupadas). El PDF fluye de corrido; solo el anexo empieza en hoja nueva.
 - **Anexo**: todas las respuestas del periodo, por sistema. Los comentarios van separados en puntaje bajo (0–7) y alto (8–10). Las respuestas sin comentario van agrupadas por puntaje, con su cantidad y teléfonos. Incluye el teléfono del usuario, no su nombre. Los informes generados antes se siguen viendo con su anexo anterior.
 
+## Usuarios a Sheets: regiones aprendidas
+
+La zona horaria de cada región de Amazon Flex sale primero de la lista fija `REGION_TIMEZONE_MAP` (en `tools/usuarios_a_sheets.py`). Las regiones que esa lista no reconoce se aprenden solas:
+
+1. Ejecuta `supabase_regiones_timezone.sql` una sola vez en el editor SQL de Supabase.
+2. Usa las variables que ya existen: `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` y la IA de la Auditoría de chats (`AUDITORIA_CHATS_AI_*`). No hay variables nuevas.
+
+- **Cómo aprende**: al analizar un CSV (o al mandar detractores de NPS a Sheets), las regiones que quedan «Sin asignar» se buscan en la tabla `regiones_timezone`. Las que tampoco están se le preguntan a la IA en una sola consulta (hasta 80 por análisis) y se guardan como pendientes de revisión, así no se vuelve a consultar.
+- **Revisión** (`/usuarios-a-sheets/regiones`): lista las regiones aprendidas. Al guardar una zona queda revisada y la IA no la vuelve a cambiar. «desconocida» deja la región «Sin asignar».
+- **Qué no se manda a la IA**: regiones vacías, números e IDs (Amazon Flex a veces exporta la región así).
+- **Si algo falla** (sin tabla, sin Supabase o límite de la IA), la región queda «Sin asignar» y la herramienta sigue funcionando.
+- **Modo prueba de NPS**: usa solo la lista fija; no lee ni escribe en Supabase.
+
 ## Limitaciones conocidas
 
 - `usuarios_a_sheets` y `auditoria_salientes` guardan estado temporal firmado. Si el estado es pequeño, viaja inline; si crece, se apoya en almacenamiento temporal del runtime.
