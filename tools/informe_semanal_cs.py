@@ -506,6 +506,7 @@ def listar_auditorias_csat():
             "texto": (
                 f"{formatear_periodo(_fecha_iso(periodo['fecha_inicio']), _fecha_iso(periodo['fecha_fin']))}"
                 f" — {periodo.get('negativos_pendientes') or 0} pendientes"
+                + (" · oficial" if periodo.get("oficial") else f" · otra auditoría del {str(periodo.get('created_at') or '')[:10]}")
             ),
         }
         for periodo in periodos

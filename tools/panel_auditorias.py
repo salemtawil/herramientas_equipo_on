@@ -116,7 +116,7 @@ def _ultimo_lote(store):
 
 def _periodos_csat():
     try:
-        return obtener_store_csat().listar_periodos(limite=SEMANAS_DASHBOARD), ""
+        return obtener_store_csat().listar_periodos(limite=SEMANAS_DASHBOARD, solo_oficiales=True), ""
     except Exception as exc:
         logger.warning("Panel de auditorías sin datos de CSAT: %s", exc)
         return [], mensaje_error_publico(exc, "No se pudo leer la Auditoría CSAT")

@@ -55,6 +55,10 @@
         <input type="checkbox" name="prueba" value="1" {% if formulario.prueba %}checked{% endif %}>
         <span>Modo prueba (no se guarda)</span>
       </label>
+      <label class="csat-check" title="Si el período ya está auditado, crea otra auditoría aparte (por ejemplo con otro criterio) y deja la guardada como está.">
+        <input type="checkbox" name="nueva" value="1">
+        <span>Nueva auditoría (no toca la guardada)</span>
+      </label>
       <button type="submit">Traer encuestas</button>
     </form>
 
@@ -142,7 +146,6 @@
           {% if contexto.prueba %}<input type="hidden" name="prueba" value="1">{% endif %}
           <button type="submit" class="btn secondary" name="accion" value="auditar_con_ia" data-csat-ia {% if not contexto.ia_disponible %}disabled{% endif %}><span aria-hidden="true">🤖</span> Revisar con IA los que faltan</button>
           <button type="submit" name="accion" value="aceptar_propuestas_ia">Aceptar todo lo que propuso la IA</button>
-          <button type="submit" name="accion" value="volver_a_revisar_con_ia" data-confirm="¿Volver a revisar con la IA los negativos que decidió la IA? Se borran sus decisiones; las tuyas se mantienen.">Volver a revisar con IA</button>
         </form>
       </div>
 
@@ -445,7 +448,7 @@
       <span>Auditorías guardadas</span>
       <span class="small">Últimas 12 semanas · {{ periodos_guardados|length }} períodos</span>
     </summary>
-    <p class="small">Al abrir una se vuelve a traer de Chatwoot y se aplican las decisiones guardadas.</p>
+    <p class="small">Al abrir una se vuelve a traer de Chatwoot y se aplican las decisiones guardadas. Si un período tiene varias auditorías, la <strong>oficial</strong> es la que cuentan el Panel de auditorías y el Informe semanal.</p>
 
     {% if aviso_guardadas %}
       <div class="warning">{{ aviso_guardadas }}</div>
@@ -460,6 +463,8 @@
               <th>CSAT ajustado</th>
               <th>Por confirmar</th>
               <th>Manual</th>
+              <th>Creada</th>
+              <th>Cuenta</th>
               <th></th>
             </tr>
           </thead>
@@ -472,6 +477,18 @@
                 <td>{{ periodo.csat_ajustado }}%</td>
                 <td>{{ periodo.negativos_pendientes }}</td>
                 <td>{{ periodo.manual_version or "—" }}</td>
+                <td>{{ (periodo.created_at or "")[:10] }}</td>
+                <td>
+                  {% if periodo.oficial %}
+                    <span class="hero-badge is-ready">Oficial</span>
+                  {% else %}
+                    <form method="post">
+                      <input type="hidden" name="accion" value="marcar_oficial">
+                      <input type="hidden" name="period_id" value="{{ periodo.id }}">
+                      <button type="submit" class="btn secondary">Marcar como oficial</button>
+                    </form>
+                  {% endif %}
+                </td>
                 <td><a class="csat-link" href="{{ url_for('auditoria_csat.auditoria_csat', period_id=periodo.id) }}">Abrir</a></td>
               </tr>
             {% endfor %}

@@ -103,10 +103,17 @@ class SupabaseCsatStore:
         return data[0] if data else None
 
     # Períodos
-    def guardar_periodo(self, tipo_periodo, inicio, fin, resumen):
+    def guardar_periodo(self, tipo_periodo, inicio, fin, resumen, period_id=None):
+        """Con `period_id` actualiza esa auditoría; sin él crea una nueva.
+
+        Un período puede tener varias auditorías (p. ej. con otro criterio): la primera queda oficial.
+        """
         fila = _fila_periodo(tipo_periodo, inicio, fin, resumen)
         fila["updated_at"] = _ahora_iso()
-        return self._uno(self.client.table(TABLA_PERIODOS).upsert(fila, on_conflict="fecha_inicio,fecha_fin"))
+        if period_id and _uuid_valido(period_id):
+            return self._uno(self.client.table(TABLA_PERIODOS).update(fila).eq("id", period_id))
+        fila["oficial"] = self.buscar_periodo(inicio, fin) is None
+        return self._uno(self.client.table(TABLA_PERIODOS).insert(fila))
 
     def obtener_periodo(self, period_id):
         if not _uuid_valido(period_id):
@@ -114,18 +121,35 @@ class SupabaseCsatStore:
         return self._uno(self.client.table(TABLA_PERIODOS).select("*").eq("id", period_id).limit(1))
 
     def buscar_periodo(self, inicio, fin):
+        """La auditoría oficial del período (la que cuentan el panel y el informe)."""
         return self._uno(
             self.client.table(TABLA_PERIODOS)
             .select("*")
             .eq("fecha_inicio", _iso(inicio))
             .eq("fecha_fin", _iso(fin))
+            .eq("oficial", True)
             .limit(1)
         )
 
-    def listar_periodos(self, limite=20):
-        return self._execute(
-            self.client.table(TABLA_PERIODOS).select("*").order("fecha_fin", desc=True).limit(limite)
+    def listar_periodos(self, limite=20, solo_oficiales=False):
+        query = self.client.table(TABLA_PERIODOS).select("*")
+        if solo_oficiales:
+            query = query.eq("oficial", True)
+        return self._execute(query.order("fecha_fin", desc=True).order("created_at").limit(limite))
+
+    def marcar_oficial(self, period_id):
+        periodo = self.obtener_periodo(period_id)
+        if not periodo:
+            return None
+        # Primero se quita la marca a las demás: el índice único solo admite una oficial por período.
+        self._execute(
+            self.client.table(TABLA_PERIODOS)
+            .update({"oficial": False})
+            .eq("fecha_inicio", periodo["fecha_inicio"])
+            .eq("fecha_fin", periodo["fecha_fin"])
+            .neq("id", period_id)
         )
+        return self._uno(self.client.table(TABLA_PERIODOS).update({"oficial": True}).eq("id", period_id))
 
     # Negativos
     def negativos(self, period_id):
@@ -173,14 +197,14 @@ class MemoriaCsatStore:
         self.periodos = {}
         self.negativos_por_periodo = {}
 
-    def guardar_periodo(self, tipo_periodo, inicio, fin, resumen):
+    def guardar_periodo(self, tipo_periodo, inicio, fin, resumen, period_id=None):
         fila = _fila_periodo(tipo_periodo, inicio, fin, resumen)
-        existente = self.buscar_periodo(inicio, fin)
-        if existente:
-            periodo = self.periodos[existente["id"]]
+        if period_id in self.periodos:
+            periodo = self.periodos[period_id]
             periodo.update(fila, updated_at=_ahora_iso())
         else:
-            periodo = dict(fila, id=str(uuid.uuid4()), created_at=_ahora_iso(), updated_at=_ahora_iso())
+            oficial = self.buscar_periodo(inicio, fin) is None
+            periodo = dict(fila, id=str(uuid.uuid4()), oficial=oficial, created_at=_ahora_iso(), updated_at=_ahora_iso())
             self.periodos[periodo["id"]] = periodo
         return copy.deepcopy(periodo)
 
@@ -190,13 +214,24 @@ class MemoriaCsatStore:
 
     def buscar_periodo(self, inicio, fin):
         for periodo in self.periodos.values():
-            if periodo["fecha_inicio"] == _iso(inicio) and periodo["fecha_fin"] == _iso(fin):
+            if periodo["fecha_inicio"] == _iso(inicio) and periodo["fecha_fin"] == _iso(fin) and periodo.get("oficial"):
                 return copy.deepcopy(periodo)
         return None
 
-    def listar_periodos(self, limite=20):
-        periodos = sorted(self.periodos.values(), key=lambda p: p["fecha_fin"], reverse=True)
+    def listar_periodos(self, limite=20, solo_oficiales=False):
+        periodos = [p for p in self.periodos.values() if p.get("oficial") or not solo_oficiales]
+        periodos = sorted(periodos, key=lambda p: p["created_at"])
+        periodos = sorted(periodos, key=lambda p: p["fecha_fin"], reverse=True)
         return copy.deepcopy(periodos[:limite])
+
+    def marcar_oficial(self, period_id):
+        periodo = self.periodos.get(period_id)
+        if not periodo:
+            return None
+        for otro in self.periodos.values():
+            if (otro["fecha_inicio"], otro["fecha_fin"]) == (periodo["fecha_inicio"], periodo["fecha_fin"]):
+                otro["oficial"] = otro["id"] == period_id
+        return copy.deepcopy(periodo)
 
     def negativos(self, period_id):
         filas = self.negativos_por_periodo.get(period_id, {}).values()

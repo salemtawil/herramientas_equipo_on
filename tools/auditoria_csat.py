@@ -970,34 +970,6 @@ def aceptar_propuestas_ia(estado):
     return aceptadas
 
 
-CAMPOS_IA = (
-    "ia_justificable", "ia_motivo", "ia_estado", "ia_confianza", "ia_explicacion", "ia_evidencia",
-    "ia_puntaje", "ia_reglas", "ia_modelo", "ia_fecha", "ia_fuente",
-)
-
-
-def reiniciar_revision_ia(estado):
-    """Deja para revisar de nuevo con IA los negativos que no decidió una persona (p. ej. tras cambiar el criterio).
-
-    Las decisiones humanas se respetan. Devuelve cuántos negativos vuelven a la IA.
-    """
-    reiniciados = 0
-    for fila in estado.get("rows", []):
-        if fila.get("tipo_rating") != "Negativo" or fila.get("origen_decision") == "humana":
-            continue
-        if not fila.get("ia_justificable") and not fila.get("justificable"):
-            continue
-        for campo in CAMPOS_IA:
-            fila[campo] = [] if campo == "ia_reglas" else ""
-        fila["justificable"] = ""
-        fila["motivo_inconformidad"] = ""
-        fila["origen_decision"] = ""
-        fila["estado_auditoria"] = "pendiente"
-        fila["csat_flag"] = calcular_flag_csat(fila.get("tipo_rating"), "")
-        reiniciados += 1
-    return reiniciados
-
-
 def aplicar_propuesta_ia(fila):
     propuesta = fila.get("ia_justificable")
     fila["justificable"] = propuesta
@@ -1500,6 +1472,7 @@ def sincronizar_periodo(estado, retencion=True):
         _fecha_de_periodo(estado["fecha_inicio"]),
         _fecha_de_periodo(estado["fecha_fin"]),
         dict(resumen_para_guardar(filas), **({"manual_version": estado["manual_version"]} if estado.get("manual_version") else {})),
+        period_id=estado.get("period_id") or None,
     )
     store.reemplazar_negativos(periodo["id"], negativos_para_guardar(filas))
     estado["period_id"] = periodo["id"]
@@ -1524,6 +1497,8 @@ def traer_de_chatwoot(form):
     """Devuelve (estado, mensaje, advertencia)."""
     tipo_periodo = limpiar_texto(form.get("tipo_periodo")) or "semana_pasada"
     prueba = bool(limpiar_texto(form.get("prueba")))
+    # «Nueva auditoría»: otra auditoría del mismo período (p. ej. con otro criterio) sin tocar la guardada.
+    nueva = bool(limpiar_texto(form.get("nueva")))
     try:
         inicio, fin = resolver_periodo(
             tipo_periodo,
@@ -1554,15 +1529,20 @@ def traer_de_chatwoot(form):
     estado = construir_estado_chatwoot(filas, tipo_periodo, inicio, fin, prueba)
     if store is not None:
         try:
-            existente = store.buscar_periodo(inicio, fin)
+            existente = None if nueva else store.buscar_periodo(inicio, fin)
             if existente:
                 fusionar_guardado(filas, store.negativos(existente["id"]))
+                estado["period_id"] = existente["id"]
+                if existente.get("manual_version"):
+                    estado["manual_version"] = existente["manual_version"]
         except Exception as exc:
             logger.exception("Error leyendo auditoría CSAT guardada")
             return None, "", mensaje_error_publico(exc, "No se pudo leer la auditoría guardada")
 
     advertencia = persistir_estado(estado)
     sufijo = "Modo prueba: no se guarda." if prueba else "Auditoría guardada."
+    if nueva and not prueba:
+        sufijo = "Nueva auditoría guardada aparte: la anterior del período no se toca."
     if advertencia:
         sufijo = "No se guardó."
     mensaje = f"Se trajeron {len(filas)} encuesta(s) de Chatwoot del {periodo_texto}. {sufijo}"
@@ -1726,6 +1706,13 @@ def auditoria_csat():
                 estado, mensaje, advertencia = traer_de_chatwoot(request.form)
                 if estado:
                     contexto_analisis = construir_contexto_analisis(estado)
+            elif accion == "marcar_oficial":
+                periodo = obtener_store_csat().marcar_oficial(limpiar_texto(request.form.get("period_id")))
+                if periodo:
+                    texto = formatear_periodo(_fecha_de_periodo(periodo["fecha_inicio"]), _fecha_de_periodo(periodo["fecha_fin"]))
+                    mensaje = f"La auditoría del {texto} creada el {str(periodo.get('created_at') or '')[:10]} ahora es la oficial: es la que cuentan el panel y el informe."
+                else:
+                    advertencia = "Esa auditoría ya no existe."
             else:
                 estado = cargar_estado_chatwoot(request.form)
                 if not estado:
@@ -1776,17 +1763,6 @@ def auditoria_csat():
                             mensaje = f"Se aceptaron {aceptadas} propuesta(s) de la IA como decisión confirmada."
                         else:
                             advertencia = unir_advertencias(advertencia, "No hay propuestas de la IA pendientes de aceptar.")
-                        contexto_analisis = construir_contexto_analisis(estado)
-                    elif accion == "volver_a_revisar_con_ia":
-                        reiniciados = reiniciar_revision_ia(estado)
-                        advertencia = unir_advertencias(advertencia, persistir_estado(estado))
-                        if reiniciados:
-                            mensaje = (
-                                f"{reiniciados} negativo(s) vuelven a la IA con el criterio actual. "
-                                "Pulsa «Revisar con IA los que faltan». Tus decisiones a mano se mantienen."
-                            )
-                        else:
-                            advertencia = unir_advertencias(advertencia, "No hay negativos decididos por la IA para revisar de nuevo.")
                         contexto_analisis = construir_contexto_analisis(estado)
                     elif accion == "descargar_csv_auditado":
                         df_export = construir_dataframe_exportable(

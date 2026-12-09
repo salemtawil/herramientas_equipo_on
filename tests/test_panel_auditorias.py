@@ -358,3 +358,16 @@ def test_borrar_incidencia(store):
     r = app.test_client().post(f"/auditorias/incidencias/{fila['id']}/borrar", follow_redirects=True)
     assert "Incidencia borrada." in r.get_data(as_text=True)
     assert store.listar_incidencias("2000-01-01") == []
+
+
+def test_panel_cuenta_solo_la_auditoria_csat_oficial(monkeypatch):
+    from datetime import date as _date
+
+    from utils.auditoria_csat_store import MemoriaCsatStore
+
+    memoria = MemoriaCsatStore()
+    oficial = memoria.guardar_periodo("semana_pasada", _date(2026, 11, 16), _date(2026, 11, 22), {"csat_real": 80.0})
+    memoria.guardar_periodo("semana_pasada", _date(2026, 11, 16), _date(2026, 11, 22), {"csat_real": 95.0})
+    monkeypatch.setattr(panel, "obtener_store_csat", lambda: memoria)
+    periodos, aviso = panel._periodos_csat()
+    assert aviso == "" and [p["id"] for p in periodos] == [oficial["id"]]

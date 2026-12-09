@@ -795,31 +795,38 @@ def test_ficha_muestra_rubrica_y_reglas_incumplidas(cliente, store, chatwoot, mo
         assert ficha.index("La IA cree") < ficha.index("<details")
 
 
-def test_volver_a_revisar_con_ia_repite_lo_decidido_por_la_ia(cliente, store, chatwoot, monkeypatch):
+
+def test_traer_periodo_ya_auditado_sigue_la_misma_auditoria(cliente, store, chatwoot):
     aid, pid = _dos_negativos(cliente, chatwoot)
-    monkeypatch.setenv("AUDITORIA_CHATS_AI_API_KEY", "clave-de-prueba")
-    monkeypatch.setenv("CSAT_AI_MAX_CASES", "2")
-    vistos = []
+    _decidir(cliente, aid, pid, "1")
+    html = _traer(cliente).get_data(as_text=True)
+    assert _hidden(html, "period_id") == pid
+    assert len(store.listar_periodos()) == 1
+    assert _decision_actual(html, "1") == "SÍ"
 
-    def ia(filas, config, secciones=None):
-        vistos.append([f["row_id"] for f in filas])
-        return [{"row_id": f["row_id"], "justificable": "NO", "motivo_inconformidad": "OTRO",
-                 "confianza": 0.8, "puntaje": 50} for f in filas]
 
-    monkeypatch.setattr(herramienta, "auditar_lote_con_proveedor", ia)
-    aid = _decidir(cliente, aid, pid, "1").get_json()["analysis_id"]
-    html = cliente.post("/auditoria-csat", data={"accion": "auditar_con_ia", "analysis_id": aid, "period_id": pid}).get_data(as_text=True)
-    assert vistos == [["2"]]
-    assert {str(n["survey_id"]): n["decision_final"] for n in store.negativos(pid)} == {"1": "SÍ", "2": "NO"}
+def test_nueva_auditoria_del_mismo_periodo_no_toca_la_guardada(cliente, store, chatwoot):
+    aid, pid = _dos_negativos(cliente, chatwoot)
+    _decidir(cliente, aid, pid, "1")
+    html = _traer(cliente, nueva="1").get_data(as_text=True)
+    nuevo = _hidden(html, "period_id")
+    assert nuevo and nuevo != pid
+    assert "Nueva auditoría" in html
+    assert _decision_actual(html, "1") == ""
+    assert {str(n["survey_id"]): n["decision_final"] for n in store.negativos(pid)}["1"] == "SÍ"
+    assert all(n["decision_final"] == "" for n in store.negativos(nuevo))
+    assert store.obtener_periodo(pid)["oficial"] and not store.obtener_periodo(nuevo)["oficial"]
+    # Lo que se decida en la nueva queda en la nueva.
+    _decidir(cliente, _hidden(html, "analysis_id"), nuevo, "2", justificable="NO")
+    assert {str(n["survey_id"]): n["decision_final"] for n in store.negativos(nuevo)}["2"] == "NO"
+    assert {str(n["survey_id"]): n["decision_final"] for n in store.negativos(pid)}["2"] == ""
 
-    html = cliente.post(
-        "/auditoria-csat",
-        data={"accion": "volver_a_revisar_con_ia", "analysis_id": _hidden(html, "analysis_id"), "period_id": pid},
-    ).get_data(as_text=True)
-    assert "1 negativo(s) vuelven a la IA" in html
-    por_id = {str(n["survey_id"]): n for n in store.negativos(pid)}
-    assert por_id["1"]["decision_final"] == "SÍ" and por_id["1"]["origen_decision"] == "humana"
-    assert por_id["2"]["decision_final"] == "" and not por_id["2"].get("ia_justificable")
 
-    cliente.post("/auditoria-csat", data={"accion": "auditar_con_ia", "analysis_id": _hidden(html, "analysis_id"), "period_id": pid})
-    assert vistos == [["2"], ["2"]]
+def test_marcar_oficial_desde_auditorias_guardadas(cliente, store, chatwoot):
+    _aid, pid = _dos_negativos(cliente, chatwoot)
+    nuevo = _hidden(_traer(cliente, nueva="1").get_data(as_text=True), "period_id")
+    html = cliente.get("/auditoria-csat").get_data(as_text=True)
+    assert "Oficial" in html and f'name="period_id" value="{nuevo}"' in html and "Marcar como oficial" in html
+    html = cliente.post("/auditoria-csat", data={"accion": "marcar_oficial", "period_id": nuevo}).get_data(as_text=True)
+    assert "ahora es la oficial" in html
+    assert store.obtener_periodo(nuevo)["oficial"] and not store.obtener_periodo(pid)["oficial"]

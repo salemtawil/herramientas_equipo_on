@@ -52,3 +52,11 @@ alter table public.csat_audit_negatives enable row level security;
 
 -- Panel de auditorías (noviembre 2026): versión del manual de procedimientos que usó la IA.
 alter table public.csat_audit_periods add column if not exists manual_version text;
+
+-- Varias auditorías por período (diciembre 2026): p. ej. repetir un período con otro criterio sin tocar
+-- la guardada. Solo una es «oficial» por período: la que cuentan el Panel de auditorías y el Informe semanal.
+-- Las auditorías que ya existen quedan como oficiales.
+alter table public.csat_audit_periods add column if not exists oficial boolean not null default true;
+alter table public.csat_audit_periods drop constraint if exists csat_audit_periods_fecha_inicio_fecha_fin_key;
+create unique index if not exists csat_audit_periods_oficial_uidx
+  on public.csat_audit_periods (fecha_inicio, fecha_fin) where oficial;

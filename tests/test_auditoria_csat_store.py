@@ -19,12 +19,33 @@ def store():
     return MemoriaCsatStore()
 
 
-def test_guardar_periodo_es_upsert_por_fechas(store):
+def test_guardar_con_period_id_actualiza_esa_auditoria(store):
     a = store.guardar_periodo("semana_pasada", D1, D7, {"csat_real": 80.0})
-    b = store.guardar_periodo("semana_pasada", D1, D7, {"csat_real": 82.0})
+    b = store.guardar_periodo("semana_pasada", D1, D7, {"csat_real": 82.0}, period_id=a["id"])
     assert a["id"] == b["id"]
     assert store.obtener_periodo(a["id"])["csat_real"] == 82.0
     assert len(store.listar_periodos()) == 1
+
+
+def test_varias_auditorias_del_mismo_periodo_la_primera_es_oficial(store):
+    a = store.guardar_periodo("semana_pasada", D1, D7, {"csat_real": 80.0})
+    b = store.guardar_periodo("semana_pasada", D1, D7, {"csat_real": 85.0})
+    assert a["id"] != b["id"]
+    assert a["oficial"] is True and b["oficial"] is False
+    assert store.buscar_periodo(D1, D7)["id"] == a["id"]
+    assert len(store.listar_periodos()) == 2
+    assert [p["id"] for p in store.listar_periodos(solo_oficiales=True)] == [a["id"]]
+
+
+def test_marcar_oficial_cambia_cual_cuenta(store):
+    a = store.guardar_periodo("semana_pasada", D1, D7, {})
+    b = store.guardar_periodo("semana_pasada", D1, D7, {})
+    otro = store.guardar_periodo("semana_pasada", date(2026, 10, 1), date(2026, 10, 7), {})
+    assert store.marcar_oficial(b["id"])["oficial"] is True
+    assert store.obtener_periodo(a["id"])["oficial"] is False
+    assert store.buscar_periodo(D1, D7)["id"] == b["id"]
+    assert store.obtener_periodo(otro["id"])["oficial"] is True
+    assert store.marcar_oficial("no-existe") is None
 
 
 def test_fechas_se_guardan_como_iso_y_se_busca_por_fechas(store):
@@ -107,7 +128,7 @@ class FakeQuery:
 
     def execute(self):
         self.cliente.consultas.append(self)
-        accion = next((n for n, _, _ in self.llamadas if n in ("upsert", "delete", "select")), None)
+        accion = next((n for n, _, _ in self.llamadas if n in ("upsert", "insert", "update", "delete", "select")), None)
         return SimpleNamespace(data=self.cliente.respuestas.get((self.tabla, accion), []))
 
     def llamada(self, nombre):
@@ -122,14 +143,31 @@ class FakeClient:
         return FakeQuery(self, nombre)
 
 
-def test_supabase_guardar_periodo_hace_upsert_con_fechas_iso():
-    fake = FakeClient({("csat_audit_periods", "upsert"): [{"id": "x"}]})
+def test_supabase_guardar_periodo_nuevo_inserta_oficial_si_no_hay_otro():
+    fake = FakeClient({("csat_audit_periods", "insert"): [{"id": "x"}]})
     fila = SupabaseCsatStore(fake).guardar_periodo("semana_pasada", D1, D7, {"csat_real": 80.0})
     assert fila == {"id": "x"}
-    args, kwargs = fake.consultas[0].llamada("upsert")
-    assert kwargs["on_conflict"] == "fecha_inicio,fecha_fin"
+    args, _ = fake.consultas[-1].llamada("insert")
     assert args[0]["fecha_inicio"] == "2026-11-16" and args[0]["fecha_fin"] == "2026-11-22"
-    assert args[0]["csat_real"] == 80.0
+    assert args[0]["csat_real"] == 80.0 and args[0]["oficial"] is True
+
+
+def test_supabase_guardar_periodo_ya_auditado_inserta_no_oficial():
+    fake = FakeClient({("csat_audit_periods", "select"): [{"id": "a", "oficial": True}],
+                       ("csat_audit_periods", "insert"): [{"id": "b"}]})
+    SupabaseCsatStore(fake).guardar_periodo("semana_pasada", D1, D7, {})
+    args, _ = fake.consultas[-1].llamada("insert")
+    assert args[0]["oficial"] is False
+
+
+def test_supabase_guardar_con_period_id_actualiza_por_id():
+    pid = "11111111-1111-1111-1111-111111111111"
+    fake = FakeClient({("csat_audit_periods", "update"): [{"id": pid}]})
+    assert SupabaseCsatStore(fake).guardar_periodo("semana_pasada", D1, D7, {"csat_real": 1.0}, period_id=pid) == {"id": pid}
+    consulta = fake.consultas[-1]
+    assert consulta.llamada("update")[0][0]["csat_real"] == 1.0
+    assert consulta.llamada("eq")[0] == ("id", pid)
+    assert "oficial" not in consulta.llamada("update")[0][0]
 
 
 def test_supabase_reemplazar_negativos_upsert_y_borra_sobrantes():
