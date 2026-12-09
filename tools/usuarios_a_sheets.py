@@ -203,7 +203,6 @@ REGION_TIMEZONE_MAP = {
     "lima-findlay": "ET",
     "melbourne": "ET",
     "mount pleasant-midland": "ET",
-    "ottawa": "ET",
     "pennsylvania": "ET",
     "poughkeepsie-middletown": "ET",
     "providence": "ET",
@@ -274,12 +273,15 @@ REGION_TIMEZONE_MAP = {
     "saint cloud": "CT",
     "waterloo-cedar falls": "CT",
     "wausau-weston": "CT",
+    # Región de Amazon Flex en Illinois, no Ottawa (Canadá).
+    "ottawa": "CT",
 
     # Mountain / MT
     "denver": "MT",
     "colorado springs": "MT",
     "salt lake city": "MT",
     "albuquerque": "MT",
+    "las cruces": "MT",
     "boise": "MT",
     "el paso": "MT",
     "cheyenne": "MT",
@@ -338,6 +340,10 @@ REGION_TIMEZONE_MAP = {
     # Hawaii / HT
     "honolulu hi": "HT",
     "honolulu": "HT",
+
+    # Alaska / AKT
+    "anchorage": "AKT",
+    "fairbanks": "AKT",
 }
 
 STATE_TIMEZONE_MAP = {
@@ -455,27 +461,60 @@ def extraer_estado_desde_region(region):
     return ""
 
 
+# Estados con más de una zona horaria: para estos la ciudad manda sobre el
+# estado (p. ej. "Pensacola, FL" es CT y "El Paso, TX" es MT).
+ESTADOS_CON_VARIAS_TZ = {"ak", "fl", "id", "in", "ks", "ky", "mi", "nd", "ne", "or", "sd", "tn", "tx"}
+
+
+def normalizar_region(region):
+    texto = normalizar_texto(region)
+    texto = texto.replace("–", "-").replace("—", "-")
+    texto = texto.replace("&", " and ")
+    texto = texto.replace("/", " / ")
+    return re.sub(r"\s+", " ", texto).strip()
+
+
+def _construir_regiones_normalizadas():
+    regiones = {}
+    for clave, tz in REGION_TIMEZONE_MAP.items():
+        regiones.setdefault(normalizar_region(clave), tz)
+    # Más largas primero: "greater west palm beach area" antes que "west palm beach".
+    patrones = [
+        (re.compile(r"(?<![a-z0-9])" + re.escape(clave) + r"(?![a-z0-9])"), tz)
+        for clave, tz in sorted(regiones.items(), key=lambda item: -len(item[0]))
+    ]
+    return regiones, patrones
+
+
+REGIONES_NORMALIZADAS, PATRONES_REGION = _construir_regiones_normalizadas()
+
+
 def timezone_desde_region(region):
-    region_limpia = normalizar_texto(region)
+    region_limpia = normalizar_region(region)
 
     if not region_limpia:
         return "Sin asignar"
 
-    region_limpia = region_limpia.replace("–", "-").replace("—", "-")
-    region_limpia = region_limpia.replace("&", " and ")
-    region_limpia = region_limpia.replace("/", " / ")
-    region_limpia = re.sub(r"\s+", " ", region_limpia).strip()
+    # 1) Región exacta.
+    if region_limpia in REGIONES_NORMALIZADAS:
+        return REGIONES_NORMALIZADAS[region_limpia]
 
-    if region_limpia in REGION_TIMEZONE_MAP:
-        return REGION_TIMEZONE_MAP[region_limpia]
-
-    for clave, tz in REGION_TIMEZONE_MAP.items():
-        if clave in region_limpia or region_limpia in clave:
-            return tz
-
+    # 2) Si trae sigla de estado ("Portland, ME"), el estado manda, salvo en
+    #    estados con varias zonas, donde primero se mira la ciudad.
     estado = extraer_estado_desde_region(region_limpia)
-    if estado and estado in STATE_TIMEZONE_MAP:
+    if estado:
+        if estado in ESTADOS_CON_VARIAS_TZ:
+            ciudad = region_limpia.rsplit(",", 1)[0].strip()
+            if ciudad in REGIONES_NORMALIZADAS:
+                return REGIONES_NORMALIZADAS[ciudad]
         return STATE_TIMEZONE_MAP[estado]
+
+    # 3) Una región conocida contenida como palabras completas ("Greater
+    #    Miami Area" -> miami). Ya no se buscan pedazos sueltos de texto,
+    #    que hacían que "LA" coincidiera con "atlanta".
+    for patron, tz in PATRONES_REGION:
+        if patron.search(region_limpia):
+            return tz
 
     return "Sin asignar"
 

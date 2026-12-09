@@ -70,6 +70,38 @@ class LinkPerfilTests(unittest.TestCase):
         self.assertEqual("", construir_link_perfil("", "secuaz"))
 
 
+class TimezoneRegionTests(unittest.TestCase):
+    def test_casos(self):
+        from tools.usuarios_a_sheets import timezone_desde_region as tz
+
+        casos = {
+            "Greater West Palm Beach Area": "ET",
+            "Yonkers/White Plains": "ET",
+            "Ottawa": "CT",  # Amazon Flex: Ottawa, Illinois
+            "Portland": "PT",
+            "Portland, ME": "ET",  # el estado manda sobre la ciudad
+            "Florence, AL": "CT",
+            "Madison Heights, VA": "ET",
+            "Pensacola, FL": "CT",  # estado con varias zonas: manda la ciudad
+            "El Paso, TX": "MT",
+            "Greater Miami Area": "ET",  # palabras completas
+            "Anchorage": "AKT",
+            "LA": "Sin asignar",  # ya no coincide con pedazos de "atlanta"
+            "12": "Sin asignar",
+            "": "Sin asignar",
+        }
+        for region, esperado in casos.items():
+            with self.subTest(region=region):
+                self.assertEqual(esperado, tz(region))
+
+    def test_todas_las_regiones_del_mapa_dan_su_zona(self):
+        from tools.usuarios_a_sheets import REGION_TIMEZONE_MAP, timezone_desde_region
+
+        for region, esperado in REGION_TIMEZONE_MAP.items():
+            with self.subTest(region=region):
+                self.assertEqual(esperado, timezone_desde_region(region))
+
+
 class UnificarCsvTests(unittest.TestCase):
     def test_preferido_vacio_no_agrega_cero(self):
         df = leer(
