@@ -375,13 +375,14 @@ Cómo funciona:
 La herramienta se organiza en cuatro pestañas, siguiendo el ciclo de gestión del NPS:
 
 - **Resumen** (`/nps-sistemas/`): NPS general con el cambio en puntos frente al periodo anterior de la misma duración, reparto de promotores, pasivos y detractores, tabla por sistema y tendencia semanal. El cambio solo se muestra cuando ambos periodos tienen al menos 5 respuestas.
-- **Seguimiento de detractores** (`/nps-sistemas/detractores`): el ciclo interno. Cada detractor pendiente muestra cuánto falta para el plazo de 48 h desde que respondió o desde cuándo está fuera de plazo; hay filtro «Pendientes fuera de plazo». Resuelto significa que el usuario confirmó que su problema quedó solucionado.
+- **Seguimiento de detractores** (`/nps-sistemas/detractores`): el ciclo interno. Estados: Por contactar, Sin respuesta (se llamó y no contestó), Contactado y Resuelto (el usuario confirmó que su problema quedó solucionado). Cada detractor por contactar muestra cuánto falta para el plazo de 48 h o desde cuándo está fuera de plazo. Guardar una fila no recarga la página: la lista se queda donde está.
+- **Llamadas**: «Crear lista en Google Sheets» arma la hoja de llamadas. Luego se descarga esa hoja como CSV y se carga en «Cargar lo que pasó en las llamadas»: cada teléfono se cruza con los detractores del periodo (por los últimos 10 dígitos y, si la Nota lo dice, por sistema y fecha). Contesto marcado → Contactado; sin contestar pero con Respuesta → Sin respuesta; la Respuesta queda como nota y el Agente como responsable. Nunca devuelve un caso atrás y avisa qué teléfonos no encontró.
 - **Voz del usuario** (`/nps-sistemas/comentarios`): el ciclo externo. Comentarios por puntaje y sugerencias para revisar y escalar a Gerencia o Dev.
 - **Informes** (`/nps-sistemas/informes`): el informe ejecutivo con IA y su criterio.
 
 Puesta en marcha:
 
-1. Ejecuta `supabase_nps_followups.sql` una sola vez en el editor SQL de Supabase.
+1. Ejecuta `supabase_nps_followups.sql` en el editor SQL de Supabase. Si la tabla ya existía, vuelve a ejecutarlo para habilitar el estado «Sin respuesta» (`no_contesto`).
 2. No hay variables nuevas. Usa los tokens de Multiadmin (`MULTIADMIN_*`, con `MULTIADMIN_ADMIN_API_URL` opcional) y las de Supabase que ya existen.
 
 Cómo funciona:
@@ -389,7 +390,7 @@ Cómo funciona:
 - **Periodo y sistemas**: las pestañas comparten el mismo selector, que se conserva al cambiar de pestaña: fechas Desde/Hasta (máximo 180 días), atajos (últimas 4/8/12 semanas, este mes, mes anterior) y casillas de sistemas (sin marcar = los 8). Solo se consultan los sistemas elegidos. El informe admite además el tipo «Personalizado», que se compara con el periodo anterior de la misma duración; si `nps_ai_reports` ya existía, vuelve a ejecutar `supabase_nps_ai.sql` para que acepte ese tipo.
 - **Lectura en vivo**: cada carga consulta en paralelo `GET /projects/<clave>/nps` de cada sistema, con un timeout de 20 s por sistema. Si un sistema falla, se muestra un aviso en su fila y el resto se ve normal. Complice (`veho`) no acepta fechas, así que se filtra del lado de la app.
 - **Cálculo**: usa las mismas escalas que el multiadmin. Promotor es 9–10, pasivo 7–8 y detractor 0–6. NPS = % promotores − % detractores. Las semanas van de lunes a domingo en hora de Nueva York. Las celdas con menos de 5 respuestas se ven en gris.
-- **Seguimiento**: en Supabase (`nps_followups`) solo se guardan el estado (pendiente, contactado o resuelto), la nota, quién lo atendió y una copia del detractor.
+- **Seguimiento**: en Supabase (`nps_followups`) solo se guardan el estado (pendiente, sin respuesta, contactado o resuelto), la nota, quién lo atendió y una copia del detractor.
 - **Modo prueba**: el NPS es real, pero el seguimiento se guarda solo en memoria. Úsalo mientras el `.env` local apunte a producción.
 
 ### Sugerencias de los usuarios

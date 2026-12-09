@@ -7209,3 +7209,110 @@ a.nps-resumen-sistemas__item:hover,
   color: var(--danger-text);
   font-weight: 600;
 }
+
+/* NPS · Seguimiento de detractores: llamadas (crear hoja → cargar resultado) y filas por estado. */
+.nps-llamadas {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: var(--space-3);
+  margin-top: var(--space-2);
+}
+
+.nps-llamadas__paso {
+  display: grid;
+  align-content: start;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+
+.nps-llamadas__paso h3 {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  font-size: 1rem;
+}
+
+.nps-llamadas__paso .btn {
+  justify-self: start;
+}
+
+.nps-llamadas__numero {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 1.6em;
+  height: 1.6em;
+  border-radius: 50%;
+  background: var(--primary-solid);
+  color: #fff;
+  font-size: 0.85rem;
+}
+
+.nps-llamadas__carga {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.nps-llamadas__carga input[type="file"] {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.nps-sistema {
+  color: var(--muted);
+  font-size: 0.8rem;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+.nps-comentario__texto {
+  margin: 4px 0 0;
+}
+
+.nps-fila {
+  border-left: 3px solid transparent;
+}
+
+.nps-fila--no_contesto {
+  border-left-color: var(--status-warn, #d9a521);
+}
+
+.nps-fila--contactado {
+  border-left-color: var(--primary-solid);
+}
+
+.nps-fila--resuelto {
+  border-left-color: #2f9e62;
+}
+
+.nps-fila--fuera {
+  opacity: 0.55;
+}
+
+.nps-seguimiento__acciones {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  flex: 1 1 100%;
+}
+
+.nps-seguimiento--sin-guardar .nps-seguimiento__estado {
+  color: var(--warning-text, #9a6700);
+}
+
+.nps-seguimiento__estado {
+  flex: 1 1 160px;
+  min-width: 0;
+}
+
+.nps-seguimiento__estado--error {
+  color: var(--danger-text);
+}

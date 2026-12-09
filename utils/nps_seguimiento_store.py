@@ -5,7 +5,8 @@ import os
 from datetime import datetime, timezone
 
 TABLA = "nps_followups"
-ESTADOS = {"pendiente": "Pendiente", "contactado": "Contactado", "resuelto": "Resuelto"}
+# «Sin respuesta»: se llamó (o se dejó mensaje) pero el usuario no contestó; queda para reintentar.
+ESTADOS = {"pendiente": "Pendiente", "no_contesto": "Sin respuesta", "contactado": "Contactado", "resuelto": "Resuelto"}
 
 
 class NpsError(Exception):
@@ -43,7 +44,8 @@ class SupabaseNpsStore:
             response = query.execute()
         except Exception as exc:
             raise NpsError(
-                f"No se pudo consultar Supabase: {exc}. Verifica que exista la tabla de supabase_nps_followups.sql."
+                f"No se pudo consultar Supabase: {exc}. Verifica que se haya ejecutado supabase_nps_followups.sql "
+                "(completo, incluido el estado «no_contesto»)."
             ) from exc
         return getattr(response, "data", None) or []
 

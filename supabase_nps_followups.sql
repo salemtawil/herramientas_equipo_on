@@ -8,7 +8,7 @@ create table if not exists public.nps_followups (
   sistema text not null,          -- clave de API en Multiadmin: compinche, paripe, veho, shipt, ...
   respuesta_id text not null,     -- id estable de la respuesta (id, npsId o telefono-createdAt)
   estado text not null default 'pendiente'
-    check (estado in ('pendiente', 'contactado', 'resuelto')),
+    check (estado in ('pendiente', 'no_contesto', 'contactado', 'resuelto')),
   nota text not null default '',
   atendido_por text not null default '',
   nombre text not null default '',
@@ -24,3 +24,8 @@ create table if not exists public.nps_followups (
 create index if not exists nps_followups_estado_idx on public.nps_followups (estado, updated_at desc);
 
 alter table public.nps_followups enable row level security;
+
+-- Estado «no_contesto» (se llamó y no contestó). Para tablas creadas antes: se puede volver a ejecutar.
+alter table public.nps_followups drop constraint if exists nps_followups_estado_check;
+alter table public.nps_followups add constraint nps_followups_estado_check
+  check (estado in ('pendiente', 'no_contesto', 'contactado', 'resuelto'));

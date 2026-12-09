@@ -3,11 +3,13 @@
 import csv
 import io
 import logging
+import re
 from datetime import date, datetime
 
-from flask import Blueprint, Response, abort, flash, redirect, render_template, request, url_for
+from flask import Blueprint, Response, abort, flash, jsonify, redirect, render_template, request, url_for
 
-from utils import multiadmin_nps, nps_calculo, nps_comentarios, nps_ia, nps_informe, nps_periodo, nps_sugerencias
+from utils import multiadmin_nps, nps_calculo, nps_comentarios, nps_ia, nps_informe, nps_llamadas, nps_periodo
+from utils import nps_sugerencias
 from utils.nps_informe_store import MemoriaNpsInformeStore, NpsInformeConfigError, NpsInformeError
 from utils.nps_informe_store import obtener_store as obtener_store_informes
 from utils.nps_seguimiento_store import ESTADOS, MemoriaNpsStore, NpsConfigError, NpsError, obtener_store
@@ -17,8 +19,8 @@ nps_sistemas_bp = Blueprint("nps_sistemas", __name__)
 logger = logging.getLogger(__name__)
 
 FILTROS_ESTADO = {
-    "pendiente": "Pendientes", "fuera_plazo": "Pendientes fuera de plazo", "contactado": "Contactados",
-    "resuelto": "Resueltos", "todos": "Todos",
+    "pendiente": "Por contactar", "fuera_plazo": "Fuera de plazo", "no_contesto": "Sin respuesta",
+    "contactado": "Contactados", "resuelto": "Resueltos", "todos": "Todos",
 }
 # Plazo para contactar a un detractor desde que respondió (buena práctica: 24–48 h).
 PLAZO_HORAS = 48
@@ -201,8 +203,10 @@ def _detractores_con_seguimiento(por_sistema, lunes, filtros):
         d["estado"] = guardado.get("estado") or "pendiente"
         d["nota"] = guardado.get("nota") or ""
         d["atendido_por"] = guardado.get("atendido_por") or ""
+        d["actualizado"] = _fecha_generado(guardado["updated_at"]) if guardado.get("updated_at") else ""
         d["fecha"] = _fecha(d["creado_ms"])
         d["plazo"] = _plazo(d["creado_ms"], ahora_ms) if d["estado"] == "pendiente" else None
+        d["ancla"] = _ancla(d["sistema"], d["id"])
     conteo_estados = {e: sum(1 for d in detractores if d["estado"] == e) for e in ESTADOS}
     conteo_estados["fuera_plazo"] = sum(1 for d in detractores if d["plazo"] and d["plazo"]["vencido"])
     if filtros["estado"] == "fuera_plazo":
@@ -210,6 +214,15 @@ def _detractores_con_seguimiento(por_sistema, lunes, filtros):
     elif filtros["estado"] != "todos":
         detractores = [d for d in detractores if d["estado"] == filtros["estado"]]
     return detractores, conteo_estados, avisos, error_store
+
+
+def _ancla(sistema, respuesta_id):
+    """Id HTML de la fila de un detractor (para volver a ella después de guardar)."""
+    return "seg-" + re.sub(r"[^A-Za-z0-9_-]", "_", f"{sistema}-{respuesta_id}")
+
+
+def _en_filtro(estado, filtro):
+    return filtro == "todos" or estado == filtro or (filtro == "fuera_plazo" and estado == "pendiente")
 
 
 def _ahora_ms():
@@ -385,14 +398,20 @@ def guardar_seguimiento():
     sistema = form.get("sistema") or ""
     respuesta_id = (form.get("respuesta_id") or "").strip()
     estado = form.get("estado") or ""
+    en_linea = request.headers.get("X-Requested-With") == "fetch"
+
+    def fallo(mensaje):
+        if en_linea:
+            return jsonify(ok=False, mensaje=mensaje), 400
+        flash(mensaje, "warning")
+        return redirect(_url_vista(filtros, ancla=form.get("ancla") or "detractores"))
+
     if sistema not in multiadmin_nps.NOMBRES or not respuesta_id or estado not in ESTADOS:
-        flash("No se pudo guardar: el detractor o el estado no son válidos.", "warning")
-        return redirect(_url_vista(filtros))
+        return fallo("No se pudo guardar: el detractor o el estado no son válidos.")
 
     store, error_store = _store(filtros["prueba"])
     if not store:
-        flash(f"{error_store} Usa el Modo prueba para probar sin guardar.", "warning")
-        return redirect(_url_vista(filtros))
+        return fallo(f"{error_store} Usa el Modo prueba para probar sin guardar.")
 
     atendido_por = (form.get("atendido_por") or "").strip()[:MAX_POR]
     try:
@@ -417,16 +436,79 @@ def guardar_seguimiento():
         store.guardar(sistema, respuesta_id, datos)
     except NpsError as exc:
         logger.warning("No se pudo guardar el seguimiento de NPS: %s", exc)
-        flash(str(exc), "warning")
-        return redirect(_url_vista(filtros))
+        return fallo(str(exc))
 
     nombre = datos["nombre"] or datos["telefono"] or "el detractor"
     sufijo = " (Modo prueba, no se guardó en Supabase)" if filtros["prueba"] else ""
-    flash(f"Seguimiento de {nombre} guardado como «{ESTADOS[estado]}»{sufijo}.", "success")
-    respuesta = redirect(_url_vista(filtros, ancla="detractores"))
-    if atendido_por:
-        respuesta.set_cookie(COOKIE_POR, atendido_por, max_age=DIAS_COOKIE_POR * 86400, samesite="Lax")
-    return respuesta
+    mensaje = f"Seguimiento de {nombre} guardado como «{ESTADOS[estado]}»{sufijo}."
+    if en_linea:
+        respuesta = jsonify(ok=True, mensaje=mensaje, estado=estado, estado_texto=ESTADOS[estado],
+                            sigue_en_lista=_en_filtro(estado, filtros["estado"]),
+                            actualizado=datetime.now(nps_calculo.ZONA).strftime("%d/%m/%Y %H:%M"))
+    else:
+        flash(mensaje, "success")
+        # Vuelve a la misma fila; si ya no entra en el filtro, a la siguiente de la lista.
+        ancla = form.get("ancla") if _en_filtro(estado, filtros["estado"]) else form.get("siguiente")
+        respuesta = redirect(_url_vista(filtros, ancla=ancla or "detractores"))
+    return _recordar_por(respuesta, atendido_por)
+
+
+@nps_sistemas_bp.route("/nps-sistemas/detractores/llamadas", methods=["POST"])
+def importar_llamadas():
+    """Carga el CSV de la hoja de llamadas: cada teléfono llamado pasa a «Contactado» o «Sin respuesta»."""
+    filtros = _filtros(request.form, prefijo="f_")
+    archivo = request.files.get("archivo")
+    try:
+        filas = nps_llamadas.leer_csv(archivo.read() if archivo else b"")
+    except nps_llamadas.LlamadasError as exc:
+        flash(str(exc), "warning")
+        return redirect(_url_vista(filtros, ancla="llamadas"))
+
+    store, error_store = _store(filtros["prueba"])
+    if not store:
+        flash(f"{error_store} Usa el Modo prueba para probar sin guardar.", "warning")
+        return redirect(_url_vista(filtros, ancla="llamadas"))
+
+    lunes = nps_periodo.lunes_del_rango(filtros["desde"], filtros["hasta"])
+    por_sistema = multiadmin_nps.listar_todos(
+        *nps_periodo.rango_ms(filtros["desde"], filtros["hasta"]), claves=filtros["sistemas"]
+    )
+    detractores, _, avisos, _ = _detractores_con_seguimiento(por_sistema, lunes, dict(filtros, estado="todos", semana=None))
+    if avisos:
+        flash(f"No se importó: {avisos[0]}", "warning")
+        return redirect(_url_vista(filtros, ancla="llamadas"))
+
+    resultado = nps_llamadas.cruzar(filas, detractores, multiadmin_nps.NOMBRES, MAX_NOTA, MAX_POR)
+    guardados = {"contactado": 0, "no_contesto": 0}
+    for d, cambio in resultado["cambios"]:
+        datos = dict(cambio, nombre=(d.get("nombre") or "")[:200], telefono=(d.get("telefono") or "")[:40],
+                     puntaje=d.get("puntaje"), comentario=(d.get("comentario") or "")[:2000],
+                     respondido_en=datetime.fromtimestamp(d["creado_ms"] / 1000, nps_calculo.ZONA).isoformat())
+        if not datos["atendido_por"]:
+            datos["atendido_por"] = d.get("atendido_por") or ""
+        try:
+            store.guardar(d["sistema"], d["id"], datos)
+        except NpsError as exc:
+            logger.warning("No se pudo guardar el resultado de una llamada de NPS: %s", exc)
+            flash(f"Se guardaron {sum(guardados.values())} y luego falló: {exc}", "warning")
+            return redirect(_url_vista(filtros, ancla="llamadas"))
+        guardados[cambio["estado"]] += 1
+
+    partes = [f"{guardados['contactado']} contactado{'s' if guardados['contactado'] != 1 else ''}",
+              f"{guardados['no_contesto']} sin respuesta"]
+    if resultado["ya_estaban"]:
+        partes.append(f"{resultado['ya_estaban']} ya estaban al día")
+    if resultado["sin_llamar"]:
+        partes.append(f"{resultado['sin_llamar']} filas aún sin llamar")
+    sufijo = " (Modo prueba, no se guardó en Supabase)" if filtros["prueba"] else ""
+    flash(f"Llamadas importadas: {', '.join(partes)}{sufijo}.", "success")
+    no_encontrados = resultado["no_encontrados"]
+    if no_encontrados:
+        muestra = ", ".join(no_encontrados[:8]) + (" …" if len(no_encontrados) > 8 else "")
+        flash(f"{len(no_encontrados)} teléfono{'s' if len(no_encontrados) != 1 else ''} de la hoja no "
+              f"{'están' if len(no_encontrados) != 1 else 'está'} entre los detractores de este periodo y "
+              f"sistemas: {muestra}. Amplía el periodo si son de antes.", "warning")
+    return redirect(_url_vista(filtros, ancla="detractores"))
 
 
 # ---------------------------------------------------------------------------
