@@ -5375,6 +5375,69 @@ th {
   font-size: 15px;
 }
 
+/* Comparar dos auditorías CSAT del mismo período */
+.auditoria-csat-page .csat-comparar__lados {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: var(--space-3);
+}
+
+.auditoria-csat-page .csat-comparar__lado {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-muted);
+}
+
+.auditoria-csat-page .csat-comparar__transiciones {
+  margin: 0 0 var(--space-3);
+  padding-left: 20px;
+}
+
+.auditoria-csat-page .csat-comparar__tabla td {
+  vertical-align: top;
+}
+
+.auditoria-csat-page .csat-comparar__tabla tr.is-cambio td {
+  background: color-mix(in srgb, var(--status-warn) 10%, transparent);
+}
+
+.auditoria-csat-page .csat-comparar__tabla tr.is-cambio-motivo td {
+  background: var(--surface-muted);
+}
+
+.auditoria-csat-page .csat-comparar__decisiones {
+  display: grid;
+  gap: 6px;
+  min-width: 200px;
+}
+
+.auditoria-csat-page .csat-comparar__letra {
+  display: inline-block;
+  min-width: 1.6em;
+  margin-right: 6px;
+  color: var(--muted);
+  font-weight: 700;
+}
+
+.auditoria-csat-page .csat-comparar__comentario {
+  min-width: 160px;
+  max-width: 420px;
+  overflow-wrap: anywhere;
+}
+
+.auditoria-csat-page .csat-comparar__motivo {
+  display: block;
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
 .auditoria-csat-page .csat-estrellas {
   color: var(--status-warn);
   letter-spacing: 1px;

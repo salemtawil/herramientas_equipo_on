@@ -1,0 +1,121 @@
+{% extends "base.html" %}
+
+{% block title %}Comparar auditorías · Auditoría CSAT{% endblock %}
+{% block page_name %}Auditoría CSAT{% endblock %}
+
+{% macro lado(l) %}
+  <span class="csat-insignia {{ l.clase }}">{{ l.texto }}</span>
+  {% if l.motivo %}<span class="csat-comparar__motivo">{{ l.motivo }}</span>{% endif %}
+  {% if l.origen %}<span class="small">· {{ l.origen }}</span>{% endif %}
+{% endmacro %}
+
+{% macro tabla(filas, c) %}
+  <div class="table-wrap">
+    <table class="tabla-compacta csat-comparar__tabla">
+      <thead>
+        <tr>
+          <th>Agente</th>
+          <th>Comentario del cliente</th>
+          <th>Decisión A → B</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for f in filas %}
+          <tr class="{% if f.cambia_decision %}is-cambio{% elif f.cambia_motivo %}is-cambio-motivo{% endif %}">
+            <td>
+              <strong>{{ f.agente or "Sin agente" }}</strong><br>
+              <span class="csat-estrellas" role="img" aria-label="{{ f.estrellas }} de 5 estrellas">{% for i in range(5) %}{{ "★" if i < f.estrellas else "☆" }}{% endfor %}</span>
+            </td>
+            <td class="csat-comparar__comentario">{{ f.comentario or "Sin comentario" }}</td>
+            <td class="csat-comparar__decisiones">
+              <div><span class="csat-comparar__letra">A</span>{{ lado(f.a) }}</div>
+              <div><span class="csat-comparar__letra">B</span>{{ lado(f.b) }}{% if f.cambia_motivo %} <span class="small">(cambia el motivo)</span>{% endif %}</div>
+            </td>
+            <td>
+              {% if f.conversation_id %}
+                <a class="csat-link" href="{{ url_for('auditoria_csat.conversacion_csat', conversation_id=f.conversation_id) }}" target="_blank" rel="noopener">Ver conversación <span aria-hidden="true">↗</span></a>
+              {% endif %}
+            </td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+{% endmacro %}
+
+{% block content %}
+<div class="page-stack auditoria-csat-page">
+  <section class="card page-hero">
+    <div class="page-section-title">
+      <div>
+        <h1>Comparar auditorías</h1>
+        <p class="small">{% if periodo_texto %}Período {{ periodo_texto }}. {% endif %}Mismas encuestas negativas, decididas con criterios distintos.</p>
+      </div>
+      <a class="btn secondary" href="{{ url_for('auditoria_csat.auditoria_csat') }}">Volver a Auditoría CSAT</a>
+    </div>
+  </section>
+
+  {% if error %}
+    <div class="warning" role="alert">{{ error }}</div>
+  {% endif %}
+
+  {% if comparacion %}
+    {% set c = comparacion %}
+    <section class="card" aria-labelledby="csat-comparar-cuales">
+      <h2 id="csat-comparar-cuales" class="csat-oculto-visual">Auditorías comparadas</h2>
+      <div class="csat-comparar__lados">
+        {% for clave, l in [("A", c.a), ("B", c.b)] %}
+          <div class="csat-comparar__lado">
+            <strong>{{ clave }} · {{ l.criterio }}</strong>
+            <span class="small">Creada el {{ l.creada or "—" }}</span>
+            {% if l.oficial %}<span class="hero-badge is-ready">Oficial</span>{% endif %}
+            <a class="csat-link" href="{{ url_for('auditoria_csat.auditoria_csat', period_id=l.id) }}">Abrir</a>
+          </div>
+        {% endfor %}
+      </div>
+    </section>
+
+    <div class="csat-kpis">
+      {% for k in c.kpis %}
+        <div class="metric csat-kpi{% if k.nombre == 'CSAT ajustado' %} csat-kpi--principal{% endif %}">
+          <div class="label">{{ k.nombre }}</div>
+          <div class="value">
+            <span>{{ k.a }}{{ k.sufijo }} → {{ k.b }}{{ k.sufijo }}</span>
+            <span class="csat-kpi__delta {{ k.clase }}">{% if k.delta > 0 %}▲ {{ k.delta }}{% elif k.delta < 0 %}▼ {{ k.delta|abs }}{% else %}= 0{% endif %}</span>
+          </div>
+        </div>
+      {% endfor %}
+    </div>
+
+    <section class="card" aria-labelledby="csat-comparar-cambios">
+      <div class="page-section-title">
+        <div>
+          <h2 id="csat-comparar-cambios">Qué cambió</h2>
+          <p class="small">{{ c.cambios_decision }} negativo(s) cambian de decisión y {{ c.cambios_motivo }} solo de motivo, de {{ c.total }}.</p>
+        </div>
+      </div>
+      {% if c.transiciones %}
+        <ul class="csat-comparar__transiciones">
+          {% for t in c.transiciones %}
+            <li><strong>{{ t.n }}</strong> pasan de «{{ t.de }}» a «{{ t.a }}»</li>
+          {% endfor %}
+        </ul>
+      {% endif %}
+      {% set con_cambios = c.filas|selectattr("cambia_decision")|list + c.filas|selectattr("cambia_motivo")|list %}
+      {% set sin_cambios = c.filas|rejectattr("cambia_decision")|rejectattr("cambia_motivo")|list %}
+      {% if con_cambios %}
+        {{ tabla(con_cambios, c) }}
+      {% else %}
+        <p class="small empty-state">Las dos auditorías decidieron todo igual.</p>
+      {% endif %}
+      {% if sin_cambios %}
+        <details class="seccion-desplegable top-space">
+          <summary class="titulo-desplegable"><span>Sin cambios</span><span class="small">{{ sin_cambios|length }} negativos</span></summary>
+          {{ tabla(sin_cambios, c) }}
+        </details>
+      {% endif %}
+    </section>
+  {% endif %}
+</div>
+{% endblock %}

@@ -489,7 +489,12 @@
                     </form>
                   {% endif %}
                 </td>
-                <td><a class="csat-link" href="{{ url_for('auditoria_csat.auditoria_csat', period_id=periodo.id) }}">Abrir</a></td>
+                <td>
+                  <a class="csat-link" href="{{ url_for('auditoria_csat.auditoria_csat', period_id=periodo.id) }}">Abrir</a>
+                  {% if periodo.comparar_con %}
+                    · <a class="csat-link" href="{{ url_for('auditoria_csat.comparar_csat', a=periodo.comparar_con, b=periodo.id) }}">Comparar con la oficial</a>
+                  {% endif %}
+                </td>
               </tr>
             {% endfor %}
           </tbody>

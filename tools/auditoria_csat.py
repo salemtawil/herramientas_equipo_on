@@ -23,6 +23,7 @@ from utils.auditoria_csat_chatwoot import (
 from utils.auditoria_csat_informe import bloque_desde_estado
 from utils.auditoria_csat_store import AuditoriaCsatConfigError
 from utils.auditoria_csat_vista import TEXTO_DECISION, construir_vista
+from utils.auditoria_csat_comparar import comparar_auditorias
 from utils.chatwoot_reportes import ChatwootClient, _obtener_timezone, _timezone, construir_rango_chatwoot_fechas
 from utils.csat_periodos import TIPOS_PERIODO, formatear_periodo, resolver_periodo
 from utils.archivos import _leer_csv_desde_bytes
@@ -1609,12 +1610,15 @@ def listar_guardadas():
     except Exception as exc:
         logger.exception("Error listando auditorías CSAT guardadas")
         return [], mensaje_error_publico(exc, "No se pudieron listar las auditorías guardadas")
+    oficiales = {(p["fecha_inicio"], p["fecha_fin"]): p["id"] for p in periodos if p.get("oficial")}
     return [
         dict(
             periodo,
             periodo_texto=formatear_periodo(
                 _fecha_de_periodo(periodo["fecha_inicio"]), _fecha_de_periodo(periodo["fecha_fin"])
             ),
+            # Otra auditoría del mismo período: se puede comparar con la oficial.
+            comparar_con="" if periodo.get("oficial") else oficiales.get((periodo["fecha_inicio"], periodo["fecha_fin"]), ""),
         )
         for periodo in periodos
     ], ""
@@ -1854,6 +1858,35 @@ def auditoria_csat():
         tipos_periodo=TIPOS_PERIODO,
         periodos_guardados=periodos_guardados,
         aviso_guardadas=aviso_guardadas,
+    )
+
+
+@auditoria_csat_bp.route("/auditoria-csat/comparar")
+def comparar_csat():
+    """Compara dos auditorías guardadas del mismo período (solo lee Supabase, no Chatwoot)."""
+    comparacion, periodo_texto, error = None, "", ""
+    try:
+        store = obtener_store_csat()
+        periodo_a = store.obtener_periodo(limpiar_texto(request.args.get("a")))
+        periodo_b = store.obtener_periodo(limpiar_texto(request.args.get("b")))
+        if not periodo_a or not periodo_b:
+            error = "No se encontró una de las auditorías: puede que haya vencido (se guardan 12 semanas)."
+        elif (periodo_a["fecha_inicio"], periodo_a["fecha_fin"]) != (periodo_b["fecha_inicio"], periodo_b["fecha_fin"]):
+            error = "Solo se pueden comparar auditorías del mismo período."
+        else:
+            periodo_texto = formatear_periodo(
+                _fecha_de_periodo(periodo_a["fecha_inicio"]), _fecha_de_periodo(periodo_a["fecha_fin"])
+            )
+            comparacion = comparar_auditorias(
+                periodo_a, store.negativos(periodo_a["id"]), periodo_b, store.negativos(periodo_b["id"])
+            )
+    except AuditoriaCsatConfigError as exc:
+        error = str(exc)
+    except Exception as exc:
+        logger.exception("Error comparando auditorías CSAT")
+        error = mensaje_error_publico(exc, "No se pudieron comparar las auditorías")
+    return render_template(
+        "auditoria_csat_comparar.html", comparacion=comparacion, periodo_texto=periodo_texto, error=error
     )
 
 

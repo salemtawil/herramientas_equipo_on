@@ -830,3 +830,32 @@ def test_marcar_oficial_desde_auditorias_guardadas(cliente, store, chatwoot):
     html = cliente.post("/auditoria-csat", data={"accion": "marcar_oficial", "period_id": nuevo}).get_data(as_text=True)
     assert "ahora es la oficial" in html
     assert store.obtener_periodo(nuevo)["oficial"] and not store.obtener_periodo(pid)["oficial"]
+
+
+def test_comparar_dos_auditorias_del_mismo_periodo(cliente, store, chatwoot):
+    aid, pid = _dos_negativos(cliente, chatwoot)
+    _decidir(cliente, aid, pid, "1", justificable="NO")
+    html = _traer(cliente, nueva="1").get_data(as_text=True)
+    nuevo = _hidden(html, "period_id")
+    _decidir(cliente, _hidden(html, "analysis_id"), nuevo, "1", justificable="SÍ")
+
+    lista = cliente.get("/auditoria-csat").get_data(as_text=True)
+    enlace = f"/auditoria-csat/comparar?a={pid}&amp;b={nuevo}"
+    assert enlace in lista and "Comparar con la oficial" in lista
+
+    pagina = cliente.get(f"/auditoria-csat/comparar?a={pid}&b={nuevo}").get_data(as_text=True)
+    assert "Comparar auditorías" in pagina
+    assert "1 negativo(s) cambian de decisión" in pagina
+    assert "Sí fue culpa del agente" in pagina and "No fue culpa del agente" in pagina
+    assert "/auditoria-csat/conversacion/" in pagina
+
+
+def test_comparar_rechaza_periodos_distintos_o_inexistentes(cliente, store, chatwoot):
+    from datetime import date as _date
+
+    a = store.guardar_periodo("semana_pasada", _date(2026, 11, 16), _date(2026, 11, 22), {})
+    b = store.guardar_periodo("semana_pasada", _date(2026, 11, 9), _date(2026, 11, 15), {})
+    pagina = cliente.get(f"/auditoria-csat/comparar?a={a['id']}&b={b['id']}").get_data(as_text=True)
+    assert "Solo se pueden comparar auditorías del mismo período" in pagina
+    pagina = cliente.get(f"/auditoria-csat/comparar?a={a['id']}&b=no-existe").get_data(as_text=True)
+    assert "No se encontró una de las auditorías" in pagina
