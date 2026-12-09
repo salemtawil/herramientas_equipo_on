@@ -280,12 +280,9 @@ p {
 .confirm-dialog__eyebrow,
 .dashboard-highlight-card__eyebrow {
   margin: 0;
-  font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
-  letter-spacing: 0.08em;
   line-height: 1.4;
-  text-transform: uppercase;
 }
 
 .eyebrow {
@@ -487,11 +484,8 @@ p {
 
 .app-brand__tag {
   color: var(--rail-accent);
-  font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: 12px;
   font-weight: 600;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
 }
 
 .sidebar-icon-toggle {
@@ -566,11 +560,8 @@ p {
   margin: 16px 0 4px;
   padding: 0 12px;
   color: var(--rail-muted);
-  font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: 12px;
   font-weight: 600;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
 }
 
 .sidebar-link {
@@ -1129,11 +1120,8 @@ p {
 
 .page-help__tag {
   color: var(--primary);
-  font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
 }
 
 .page-help__item dd {
@@ -1239,12 +1227,9 @@ p {
   border-radius: var(--radius-tag);
   background: var(--surface);
   color: var(--text);
-  font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
-  letter-spacing: 0.06em;
   line-height: 1.5;
-  text-transform: uppercase;
   white-space: nowrap;
 }
 
@@ -1655,11 +1640,8 @@ input[type="radio"] {
 
 .metric .label {
   color: var(--muted);
-  font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
-  letter-spacing: 0.07em;
-  text-transform: uppercase;
 }
 
 .metric .value {
@@ -1715,11 +1697,8 @@ th {
   border-bottom-color: var(--border-strong);
   background: var(--thead);
   color: var(--text);
-  font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
 }
 
 tbody tr:nth-child(even) {
@@ -1962,11 +1941,8 @@ th.desc::after {
   border: 1px solid var(--border);
   border-radius: var(--radius-tag);
   color: var(--muted);
-  font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
   white-space: nowrap;
 }
 
@@ -2066,11 +2042,8 @@ th.desc::after {
 .area-panel__head h3 {
   margin: 0;
   color: var(--title);
-  font-family: var(--font-mono);
   font-size: 12px;
   font-weight: 600;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
 }
 
 .area-panel__count {
@@ -3444,11 +3417,8 @@ html[data-theme="dark"] .reporte-agentes-page .segmented-control input:checked +
 
 .break-admin-page .break-stat-card strong {
   color: var(--muted);
-  font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
-  letter-spacing: 0.07em;
-  text-transform: uppercase;
 }
 
 @media (max-width: 900px) {
@@ -3727,10 +3697,8 @@ th {
 .users-active-page .platform-summary-panel__eyebrow,
 .users-active-page .platform-summary-panel__stats span {
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 800;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
 }
 
 .users-active-page .platform-summary-panel h2 {
@@ -3786,10 +3754,8 @@ th {
   display: inline-flex;
   margin-bottom: 2px;
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 800;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
 }
 
 .users-active-page .systems-section h2 {
@@ -3823,10 +3789,8 @@ th {
 .users-active-page .compinche-bonus-panel__eyebrow,
 .users-active-page .compinche-bonus-panel__stats span {
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 800;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
 }
 
 .users-active-page .compinche-bonus-panel h2 {
@@ -3848,11 +3812,9 @@ th {
   border-radius: var(--radius-tag);
   padding: 4px 7px;
   border: 1px solid var(--border);
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 900;
-  letter-spacing: 0.06em;
   line-height: 1;
-  text-transform: uppercase;
 }
 
 .users-active-page .compinche-bonus-panel__status.is-achieved,
@@ -4042,10 +4004,8 @@ th {
   border: 1px solid var(--ops-border);
   border-radius: var(--radius-tag);
   background: var(--ops-card-strong);
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 800;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
 }
 
 .users-active-page .system-card__status::before {
@@ -4097,15 +4057,12 @@ th {
 
 .users-active-page .stat-line span {
   color: var(--ops-muted);
-  letter-spacing: 0.06em;
   line-height: 1.2;
-  text-transform: uppercase;
   overflow: visible;
   text-overflow: clip;
   white-space: normal;
-  font-family: var(--font-mono);
   font-weight: 600;
-  font-size: 10.5px;
+  font-size: 12px;
 }
 
 .users-active-page .stat-line strong {
@@ -4257,11 +4214,9 @@ th {
 
 .users-active-page .platform-activity__title {
   color: var(--ops-muted);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 800;
-  letter-spacing: 0.04em;
   line-height: 1.2;
-  text-transform: uppercase;
 }
 
 .users-active-page .platform-activity__grid {
@@ -4753,11 +4708,8 @@ th {
 }
 
 .ac-grupo__nombre {
-  font-family: var(--font-mono);
   font-size: 0.8rem;
   font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
 }
 
 .ac-grupo__agentes {
@@ -5604,11 +5556,8 @@ th {
   padding: 1px 6px;
   border: 1px solid currentColor;
   border-radius: var(--radius-tag);
-  font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: 12px;
   font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
 }
 
 .auditoria-csat-page .csat-ficha__campos {
@@ -6268,10 +6217,8 @@ th {
 }
 
 .criterio-ia__etiqueta {
-  font-size: 0.72rem;
+  font-size: 12px;
   font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
 }
 
 .pa-criterio-form {
@@ -6905,8 +6852,6 @@ a.nps-resumen-sistemas__item:hover,
   color: var(--muted);
   font-size: 0.8rem;
   font-weight: 600;
-  letter-spacing: 0.03em;
-  text-transform: uppercase;
 }
 
 .nps-comentario__texto {
@@ -7006,30 +6951,6 @@ a.nps-resumen-sistemas__item:hover,
   border-color: transparent;
   border-left-color: var(--primary);
   background: var(--primary-soft);
-}
-
-/* Etiquetas en texto normal; el monoespaciado queda para números */
-.app-brand__tag,
-.sidebar-group,
-.page-help__tag,
-.chip,
-.hero-badge,
-.metric .label,
-th,
-.atencion-card__estado,
-.area-panel__head h3,
-.dashboard-highlight-card__eyebrow {
-  font-family: var(--font-sans);
-  letter-spacing: 0.01em;
-  text-transform: none;
-}
-
-.sidebar-group {
-  font-size: 12px;
-}
-
-th {
-  font-size: 12.5px;
 }
 
 .chip,
