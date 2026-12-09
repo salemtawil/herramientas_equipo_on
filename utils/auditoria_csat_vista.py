@@ -20,6 +20,11 @@ def _negativos(filas):
     return [f for f in filas if f.get("tipo_rating") == "Negativo"]
 
 
+def _confirmada(fila):
+    """Confirmada por una persona. Lo que decidió la IA ya cuenta en el CSAT, pero sigue «por confirmar»."""
+    return bool(fila.get("justificable")) and fila.get("origen_decision") != "ia_aceptada"
+
+
 def construir_kpis(metricas):
     real = metricas.get("csat_original", 0)
     ajustado = metricas.get("csat_actualizado", 0)
@@ -38,7 +43,7 @@ def construir_pasos(filas):
     neg = len(negativos)
     por_revisar = [f for f in negativos if f.get("origen_decision") != "humana"]
     con_propuesta = sum(1 for f in por_revisar if f.get("ia_justificable"))
-    confirmadas = sum(1 for f in negativos if f.get("justificable"))
+    confirmadas = sum(1 for f in negativos if _confirmada(f))
     hecho_ia = con_propuesta == len(por_revisar)
     hecho_confirmar = confirmadas == neg
     detalles = {
@@ -106,21 +111,21 @@ def _ficha(fila):
         "motivo": fila.get("motivo_inconformidad") or fila.get("ia_motivo", ""),
         "nota": fila.get("comentario_auditor", ""),
         "origen_texto": ORIGEN_TEXTO.get(fila.get("origen_decision"), ""),
-        "confirmada": bool(justificable),
+        "confirmada": _confirmada(fila),
     }
 
 
 def construir_fichas(filas):
     negativos = sorted(
         _negativos(filas),
-        key=lambda f: (bool(f.get("justificable")), f.get("fecha_iso") or ""),
+        key=lambda f: (_confirmada(f), f.get("fecha_iso") or ""),
     )
     return [_ficha(f) for f in negativos]
 
 
 def contar_pestanas(filas):
     negativos = _negativos(filas)
-    confirmados = sum(1 for f in negativos if f.get("justificable"))
+    confirmados = sum(1 for f in negativos if _confirmada(f))
     return {
         "por_confirmar": len(negativos) - confirmados,
         "confirmados": confirmados,
@@ -129,11 +134,14 @@ def contar_pestanas(filas):
 
 
 def construir_vista(filas, metricas):
+    pestanas = contar_pestanas(filas)
+    kpis = construir_kpis(metricas)
+    kpis["por_confirmar"] = pestanas["por_confirmar"]
     return {
-        "kpis": construir_kpis(metricas),
+        "kpis": kpis,
         "pasos": construir_pasos(filas),
         "fichas": construir_fichas(filas),
-        "pestanas": contar_pestanas(filas),
+        "pestanas": pestanas,
     }
 
 

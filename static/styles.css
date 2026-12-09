@@ -5489,6 +5489,19 @@ th {
   display: none;
 }
 
+/* «Confirmar» lo que decidió la IA, ficha por ficha; desaparece una vez confirmada. */
+.auditoria-csat-page .csat-ficha__confirmar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  margin-bottom: var(--space-3);
+}
+
+.auditoria-csat-page .csat-ficha[data-confirmada="1"] .csat-ficha__confirmar {
+  display: none;
+}
+
 .auditoria-csat-page .csat-insignia {
   display: inline-block;
   max-width: 100%;

@@ -126,7 +126,7 @@
       <div class="page-section-title">
         <div>
           <h2 id="csat-revision-titulo">Negativos para confirmar</h2>
-          <p class="small">Solo tus confirmaciones cambian el CSAT ajustado. Las propuestas de la IA no cuentan hasta que las aceptes.</p>
+          <p class="small">Lo que decidió la IA ya cuenta en el CSAT ajustado, pero queda por confirmar: revisa cada ficha y confírmala o cambia la decisión.</p>
         </div>
       </div>
 
@@ -218,6 +218,13 @@
 
               <details class="csat-ficha__cuerpo" data-csat-ficha-cuerpo {% if not f.confirmada %}open{% endif %}>
                 <summary class="csat-cambiar" data-csat-cambiar>Cambiar decisión</summary>
+
+                {% if f.justificable and not f.confirmada %}
+                  <div class="csat-ficha__confirmar">
+                    <button type="submit" name="decision" value="{{ f.row_id }}|{{ f.justificable }}" data-justificable="{{ f.justificable }}" class="btn csat-confirmar"><span aria-hidden="true">✓</span> Confirmar: {{ f.decision_texto }}</button>
+                    <span class="small">o elige otra decisión:</span>
+                  </div>
+                {% endif %}
 
                 <fieldset class="csat-decision">
                   <legend class="csat-oculto-visual">¿Fue culpa del agente?</legend>

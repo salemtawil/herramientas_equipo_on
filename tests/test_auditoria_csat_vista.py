@@ -57,7 +57,7 @@ def test_pasos_sin_negativos():
 
 def test_fichas_orden_y_textos():
     filas = [
-        _neg(1, justificable="SÍ", origen_decision="ia_aceptada", ia_justificable="SÍ", ia_motivo="Fuera de control", motivo_inconformidad="", fecha_iso="2026-01-01"),
+        _neg(1, justificable="SÍ", origen_decision="humana", ia_justificable="SÍ", ia_motivo="Fuera de control", motivo_inconformidad="", fecha_iso="2026-01-01"),
         _neg(2, ia_justificable="SÍ", ia_motivo="m", ia_confianza=0.9, ia_evidencia="e", fecha_iso="2026-01-05"),
         _pos(3),
     ]
@@ -66,7 +66,7 @@ def test_fichas_orden_y_textos():
     assert fichas[0]["ia"]["texto"] == "No fue culpa del agente"
     assert fichas[0]["confirmada"] is False
     assert fichas[0]["origen_texto"] == ""
-    assert fichas[1]["origen_texto"] == "decidido por la IA"
+    assert fichas[1]["origen_texto"] == "tú"
     assert fichas[1]["motivo"] == "Fuera de control"
     assert fichas[1]["decision_texto"] == "No fue culpa del agente"
     assert fichas[1]["confirmada"] is True
@@ -86,6 +86,21 @@ def test_kpis():
 def test_pestanas():
     filas = [_neg(1, justificable="SÍ"), _neg(2), _pos(3)]
     assert contar_pestanas(filas) == {"por_confirmar": 1, "confirmados": 1, "todos": 2}
+
+
+def test_lo_que_decidio_la_ia_queda_por_confirmar_hasta_que_lo_confirmes():
+    filas = [
+        _neg(1, justificable="SÍ", origen_decision="ia_aceptada", ia_justificable="SÍ"),
+        _neg(2, justificable="NO", origen_decision="humana", ia_justificable="NO"),
+        _neg(3),
+    ]
+    assert contar_pestanas(filas) == {"por_confirmar": 2, "confirmados": 1, "todos": 3}
+    por_id = {f["row_id"]: f for f in construir_fichas(filas)}
+    assert por_id[1]["confirmada"] is False and por_id[1]["decision_texto"] == "No fue culpa del agente"
+    assert por_id[2]["confirmada"] is True
+    # La tarjeta «Por confirmar» cuenta lo mismo que la pestaña.
+    vista = construir_vista(filas, {"csat_original": 1, "csat_actualizado": 1, "negativos_pendientes": 1})
+    assert vista["kpis"]["por_confirmar"] == 2
 
 
 def test_contexto_incluye_vista():

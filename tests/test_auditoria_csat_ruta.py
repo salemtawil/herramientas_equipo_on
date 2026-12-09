@@ -929,6 +929,29 @@ def test_auditoria_guardada_conserva_explicacion_reglas_y_rubrica_de_la_ia(clien
     assert "Rompió: primera respuesta de 9 min" in pagina and "Rúbrica 58%" in pagina
 
 
+def test_confirmar_una_a_una_lo_que_decidio_la_ia(cliente, store, chatwoot, monkeypatch):
+    chatwoot.encuestas = [enc(1, rating=1), enc(2, rating=1)]
+    monkeypatch.setenv("AUDITORIA_CHATS_AI_API_KEY", "clave-de-prueba")
+
+    def ia(filas, config, secciones=None):
+        return [{"row_id": f["row_id"], "justificable": "SÍ", "motivo_inconformidad": "CAPTCHA", "confianza": 0.9,
+                 "explicacion": "Falla del sistema.", "evidencia": "x"} for f in filas]
+
+    monkeypatch.setattr(herramienta, "auditar_lote_con_proveedor", ia)
+    html = _traer(cliente).get_data(as_text=True)
+    pid = _hidden(html, "period_id")
+    texto = cliente.post(
+        "/auditoria-csat", data={"accion": "auditar_con_ia", "analysis_id": _hidden(html, "analysis_id")}
+    ).get_data(as_text=True)
+    assert texto.count('data-confirmada="0"') == 2
+    assert 'value="1|SÍ" data-justificable="SÍ" class="btn csat-confirmar"' in texto
+
+    datos = _decidir(cliente, _hidden(texto, "analysis_id"), pid, "1", motivo="CAPTCHA").get_json()
+    assert datos["ficha"]["confirmada"] and datos["ficha"]["origen_texto"] == "tú"
+    assert datos["pestanas"] == {"por_confirmar": 1, "confirmados": 1, "todos": 2}
+    assert datos["kpis"]["por_confirmar"] == 1
+
+
 def test_ver_conversacion_desde_comparar_muestra_ambas_auditorias(cliente, store, chatwoot):
     aid, pid = _dos_negativos(cliente, chatwoot)
     _decidir(cliente, aid, pid, "1", justificable="NO")
