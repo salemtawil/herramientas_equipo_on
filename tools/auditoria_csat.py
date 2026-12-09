@@ -1913,7 +1913,7 @@ def _linea_conversacion(linea):
     return {"hora": hora, "autor": autor, "texto": texto, "tipo": tipo}
 
 
-@auditoria_csat_bp.route("/auditoria-csat/conversacion/<int:conversation_id>")
+@auditoria_csat_bp.route("/auditoria-csat/conversacion/<int:conversation_id>", methods=["GET", "POST"])
 def conversacion_csat(conversation_id):
     """Conversación traída en vivo de Chatwoot, anonimizada y sin guardar."""
     lineas = []
@@ -1947,7 +1947,8 @@ def _decisiones_de_conversacion(conversation_id):
         return str(fila.get("conversation_id") or "") == str(conversation_id)
 
     decisiones = []
-    estado = cargar_analisis(request.args.get("analysis_id"))
+    # POST: el token de una auditoría en curso es demasiado largo para ir en la URL.
+    estado = cargar_analisis(request.values.get("analysis_id"))
     if estado:
         for fila in estado.get("rows") or []:
             if fila.get("tipo_rating") == "Negativo" and es_esta(fila):

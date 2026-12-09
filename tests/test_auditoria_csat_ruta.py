@@ -900,6 +900,9 @@ def test_ver_conversacion_muestra_lo_que_decidio_la_ia_en_la_auditoria(cliente, 
 
     pagina = cliente.get(f"/auditoria-csat/conversacion/501?analysis_id={aid}").get_data(as_text=True)
     assert "Qué decidió la IA" in pagina
+    # El token puede ser enorme (URI_TOO_LONG en Vercel): también llega por POST, en el cuerpo.
+    por_post = cliente.post("/auditoria-csat/conversacion/501", data={"analysis_id": aid}).get_data(as_text=True)
+    assert "Tardó 9 minutos en responder la llegada urgente." in por_post
     assert "Sí fue culpa del agente" in pagina and "HE LLEGADO" in pagina
     assert "Rompió: primera respuesta de 9 min" in pagina and "Rúbrica 58%" in pagina
     assert "Tardó 9 minutos en responder la llegada urgente." in pagina

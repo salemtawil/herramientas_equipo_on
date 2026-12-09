@@ -448,9 +448,23 @@
       const enlace = evento.target.closest("a[data-csat-conversacion]");
       const campo = document.querySelector('input[name="analysis_id"]');
       if (!enlace || !campo || !campo.value) return;
-      const url = new URL(enlace.href, window.location.href);
-      url.searchParams.set("analysis_id", campo.value);
-      enlace.href = url.toString();
+      // Una auditoría guardada (?p=) ya trae lo que decidió la IA: el enlace basta.
+      if (new URL(enlace.href, window.location.href).searchParams.has("p")) return;
+      // Sin guardar (Modo prueba) el token va en el cuerpo: en la URL supera el límite de Vercel.
+      evento.preventDefault();
+      const formulario = document.createElement("form");
+      formulario.method = "post";
+      formulario.action = enlace.href;
+      formulario.target = enlace.target || "_self";
+      formulario.hidden = true;
+      const token = document.createElement("input");
+      token.type = "hidden";
+      token.name = "analysis_id";
+      token.value = campo.value;
+      formulario.appendChild(token);
+      document.body.appendChild(formulario);
+      formulario.submit();
+      formulario.remove();
     });
   }
 
