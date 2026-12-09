@@ -142,6 +142,7 @@
           {% if contexto.prueba %}<input type="hidden" name="prueba" value="1">{% endif %}
           <button type="submit" class="btn secondary" name="accion" value="auditar_con_ia" data-csat-ia {% if not contexto.ia_disponible %}disabled{% endif %}><span aria-hidden="true">🤖</span> Revisar con IA los que faltan</button>
           <button type="submit" name="accion" value="aceptar_propuestas_ia">Aceptar todo lo que propuso la IA</button>
+          <button type="submit" name="accion" value="volver_a_revisar_con_ia" data-confirm="¿Volver a revisar con la IA los negativos que decidió la IA? Se borran sus decisiones; las tuyas se mantienen.">Volver a revisar con IA</button>
         </form>
       </div>
 

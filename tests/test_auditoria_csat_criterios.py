@@ -130,3 +130,20 @@ def test_proveedor_envia_las_incidencias_del_dia(monkeypatch):
     monkeypatch.setattr(csat, "completar_json", lambda m, c, timeout=60: enviados.append(m) or {"resultados": []})
     csat.auditar_lote_con_proveedor([{"row_id": "0", "fecha_iso": f"{hoy}T11:00:00"}], {"model": "m", "api_key": "k"})
     assert '"He llegado"' in enviados[0][1]["content"].split("Casos:", 1)[1]
+
+
+def test_reglas_que_no_aplican_se_descartan():
+    reglas = csat.normalizar_reglas_ia([
+        "Primera respuesta de más de 300 segundos (no aplica aquí, pero hubo inactividad)",
+        "Cerró sin confirmar si el usuario seguía en línea",
+    ])
+    assert reglas == ["Cerró sin confirmar si el usuario seguía en línea"]
+
+
+def test_instrucciones_piden_solo_reglas_rotas_de_verdad():
+    assert "solo las reglas que el agente rompió" in criterios.construir_instrucciones()
+
+
+def test_verificacion_facial_al_llegar_es_he_llegado_no_captcha():
+    assert "verificación facial" in criterios.DEFINICIONES_MOTIVOS["HE LLEGADO"]
+    assert "no la verificación facial" in criterios.DEFINICIONES_MOTIVOS["CAPTCHA"]

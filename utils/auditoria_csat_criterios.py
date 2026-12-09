@@ -28,7 +28,7 @@ RUBRICA = [
 ]
 
 DEFINICIONES_MOTIVOS = {
-    "CAPTCHA": "El usuario no puede pasar el captcha o la verificación al entrar o capturar.",
+    "CAPTCHA": "El usuario no puede pasar el captcha al iniciar sesión o al capturar ofertas (no la verificación facial al llegar al bloque, que es HE LLEGADO).",
     "CORREO": "Problemas con el correo: no le llegan códigos o notificaciones, o quiere cambiar el correo de su cuenta.",
     "MENSAJE DE APAGADO": "Le apareció el aviso de que el sistema se apagó o se desconectó solo y se molesta por eso.",
     "BAJO RENDIMIENTO": "Captura pocas ofertas o bloques y lo atribuye al sistema.",
@@ -37,7 +37,7 @@ DEFINICIONES_MOTIVOS = {
     "NO PUEDE VINCULAR": "No logra vincular su cuenta de Amazon con la plataforma.",
     "SISTEMA NO VISUAL": "No visualiza o no se le refrescan los rechazados u ofertas.",
     "CHAT SIN SOLICITUD": "El usuario abrió el chat sin pedir nada concreto (saludo, mensaje vacío, error) o se fue sin plantear el problema.",
-    "HE LLEGADO": "Falla o retraso al procesar la llegada al bloque (proceso «He llegado»).",
+    "HE LLEGADO": "Falla o retraso al procesar la llegada al bloque (proceso «He llegado»): no pasa la verificación facial o la selfie al llegar, no le lee el bloque o pierde el bloque por no poder marcar la llegada.",
     "COLEGA": "La molestia es por la atención de otro agente que lo atendió antes, no del agente calificado.",
     "NO PUEDE INGRESAR": "No puede iniciar sesión en la plataforma (contraseña, bloqueo o acceso).",
     "CAMBIO DE FOTO Y ...": "Pide cambiar su foto u otros datos del perfil y se molesta por los requisitos o la demora.",
@@ -141,8 +141,8 @@ def construir_instrucciones(secciones=None):
         "a confirmar la falla al cliente: si lo hizo sin autorización, sigue contando como regla incumplida. Si el "
         "caso no tiene que ver con la incidencia, ignórala.\n\n"
         "Para cada caso devuelve: «justificable» (NO, TAL VEZ o SI), «motivo_inconformidad», «confianza» (0 a 1), "
-        "«puntaje» (0 a 100 según la rúbrica), «reglas_incumplidas» (lista corta de reglas fuertes que rompió el "
-        "agente, vacía si ninguna), «explicacion» y «evidencia» (cita breve de la conversación). "
+        "«puntaje» (0 a 100 según la rúbrica), «reglas_incumplidas» (solo las reglas que el agente rompió de verdad "
+        "en esta conversación, con su dato concreto; no incluyas reglas que no aplican o que cumplió; vacía si ninguna), «explicacion» y «evidencia» (cita breve de la conversación). "
         "Si no hay transcripción completa, dilo en la explicación y baja la confianza. "
         "Devuelve un resultado por cada row_id recibido."
     )

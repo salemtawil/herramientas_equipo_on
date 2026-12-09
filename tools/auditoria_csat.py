@@ -738,7 +738,8 @@ def normalizar_reglas_ia(valor, maximo=5, largo=160):
     if not isinstance(valor, list):
         return []
     reglas = [limpiar_texto(regla)[:largo] for regla in valor if isinstance(regla, str)]
-    return [regla for regla in reglas if regla][:maximo]
+    # La IA a veces lista una regla aclarando que «no aplica»: no es una regla rota.
+    return [regla for regla in reglas if regla and "no aplica" not in regla.lower()][:maximo]
 
 
 def aplicar_resultado_ia(fila, resultado, modelo):
@@ -967,6 +968,34 @@ def aceptar_propuestas_ia(estado):
         aplicar_propuesta_ia(fila)
         aceptadas += 1
     return aceptadas
+
+
+CAMPOS_IA = (
+    "ia_justificable", "ia_motivo", "ia_estado", "ia_confianza", "ia_explicacion", "ia_evidencia",
+    "ia_puntaje", "ia_reglas", "ia_modelo", "ia_fecha", "ia_fuente",
+)
+
+
+def reiniciar_revision_ia(estado):
+    """Deja para revisar de nuevo con IA los negativos que no decidió una persona (p. ej. tras cambiar el criterio).
+
+    Las decisiones humanas se respetan. Devuelve cuántos negativos vuelven a la IA.
+    """
+    reiniciados = 0
+    for fila in estado.get("rows", []):
+        if fila.get("tipo_rating") != "Negativo" or fila.get("origen_decision") == "humana":
+            continue
+        if not fila.get("ia_justificable") and not fila.get("justificable"):
+            continue
+        for campo in CAMPOS_IA:
+            fila[campo] = [] if campo == "ia_reglas" else ""
+        fila["justificable"] = ""
+        fila["motivo_inconformidad"] = ""
+        fila["origen_decision"] = ""
+        fila["estado_auditoria"] = "pendiente"
+        fila["csat_flag"] = calcular_flag_csat(fila.get("tipo_rating"), "")
+        reiniciados += 1
+    return reiniciados
 
 
 def aplicar_propuesta_ia(fila):
@@ -1747,6 +1776,17 @@ def auditoria_csat():
                             mensaje = f"Se aceptaron {aceptadas} propuesta(s) de la IA como decisión confirmada."
                         else:
                             advertencia = unir_advertencias(advertencia, "No hay propuestas de la IA pendientes de aceptar.")
+                        contexto_analisis = construir_contexto_analisis(estado)
+                    elif accion == "volver_a_revisar_con_ia":
+                        reiniciados = reiniciar_revision_ia(estado)
+                        advertencia = unir_advertencias(advertencia, persistir_estado(estado))
+                        if reiniciados:
+                            mensaje = (
+                                f"{reiniciados} negativo(s) vuelven a la IA con el criterio actual. "
+                                "Pulsa «Revisar con IA los que faltan». Tus decisiones a mano se mantienen."
+                            )
+                        else:
+                            advertencia = unir_advertencias(advertencia, "No hay negativos decididos por la IA para revisar de nuevo.")
                         contexto_analisis = construir_contexto_analisis(estado)
                     elif accion == "descargar_csv_auditado":
                         df_export = construir_dataframe_exportable(

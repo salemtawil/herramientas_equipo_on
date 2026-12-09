@@ -793,3 +793,33 @@ def test_ficha_muestra_rubrica_y_reglas_incumplidas(cliente, store, chatwoot, mo
     # La IA ya decidió: la ficha queda plegada, pero el porqué de la IA se ve sin abrirla.
     for ficha in _fichas(texto):
         assert ficha.index("La IA cree") < ficha.index("<details")
+
+
+def test_volver_a_revisar_con_ia_repite_lo_decidido_por_la_ia(cliente, store, chatwoot, monkeypatch):
+    aid, pid = _dos_negativos(cliente, chatwoot)
+    monkeypatch.setenv("AUDITORIA_CHATS_AI_API_KEY", "clave-de-prueba")
+    monkeypatch.setenv("CSAT_AI_MAX_CASES", "2")
+    vistos = []
+
+    def ia(filas, config, secciones=None):
+        vistos.append([f["row_id"] for f in filas])
+        return [{"row_id": f["row_id"], "justificable": "NO", "motivo_inconformidad": "OTRO",
+                 "confianza": 0.8, "puntaje": 50} for f in filas]
+
+    monkeypatch.setattr(herramienta, "auditar_lote_con_proveedor", ia)
+    aid = _decidir(cliente, aid, pid, "1").get_json()["analysis_id"]
+    html = cliente.post("/auditoria-csat", data={"accion": "auditar_con_ia", "analysis_id": aid, "period_id": pid}).get_data(as_text=True)
+    assert vistos == [["2"]]
+    assert {str(n["survey_id"]): n["decision_final"] for n in store.negativos(pid)} == {"1": "SÍ", "2": "NO"}
+
+    html = cliente.post(
+        "/auditoria-csat",
+        data={"accion": "volver_a_revisar_con_ia", "analysis_id": _hidden(html, "analysis_id"), "period_id": pid},
+    ).get_data(as_text=True)
+    assert "1 negativo(s) vuelven a la IA" in html
+    por_id = {str(n["survey_id"]): n for n in store.negativos(pid)}
+    assert por_id["1"]["decision_final"] == "SÍ" and por_id["1"]["origen_decision"] == "humana"
+    assert por_id["2"]["decision_final"] == "" and not por_id["2"].get("ia_justificable")
+
+    cliente.post("/auditoria-csat", data={"accion": "auditar_con_ia", "analysis_id": _hidden(html, "analysis_id"), "period_id": pid})
+    assert vistos == [["2"], ["2"]]

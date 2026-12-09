@@ -60,7 +60,9 @@
     const estado = document.querySelector("[data-csat-ia-estado]");
     if (!boton || !estado || !boton.form) return;
     const formulario = boton.form;
-    const aceptarTodo = formulario.querySelector('button[value="aceptar_propuestas_ia"]');
+    const otrasAcciones = formulario.querySelectorAll(
+      'button[value="aceptar_propuestas_ia"], button[value="volver_a_revisar_con_ia"]'
+    );
 
     // Recarga las fichas con el estado final. Se envía por POST porque el estado viaja firmado
     // en la página (no cabe en una URL) y así no depende de qué servidor atienda la petición.
@@ -95,7 +97,7 @@
       evento.preventDefault();
       boton.disabled = true;
       // Aceptar mientras la IA propone dejaría fuera las propuestas que aún no llegaron.
-      if (aceptarTodo) aceptarTodo.disabled = true;
+      otrasAcciones.forEach((b) => { b.disabled = true; });
       estado.hidden = false;
       estado.textContent = "La IA está revisando los negativos…";
       let fallos = 0;
@@ -146,7 +148,7 @@
         enSerie(() => verEstado());
       } else {
         boton.disabled = false;
-        if (aceptarTodo) aceptarTodo.disabled = false;
+        otrasAcciones.forEach((b) => { b.disabled = false; });
       }
     }
 
