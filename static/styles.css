@@ -6777,3 +6777,142 @@ a.nps-resumen-sistemas__item:hover,
 .nps-chip-sug {
   text-decoration: none;
 }
+
+/* NPS: pestañas principales (Resumen · Seguimiento · Voz del usuario · Informes) */
+.nps-secciones {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface-muted);
+}
+
+.nps-secciones__item {
+  flex: 1 1 160px;
+  padding: var(--space-2) var(--space-3);
+  border-radius: 9px;
+  color: var(--muted);
+  font-weight: 600;
+  text-align: center;
+  text-decoration: none;
+}
+
+.nps-secciones__item:hover {
+  color: var(--title);
+  background: var(--primary-soft);
+}
+
+.nps-secciones__item.activo {
+  background: var(--primary-solid);
+  color: var(--primary-contrast);
+}
+
+/* NPS: cambio frente al periodo anterior */
+.nps-var {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.nps-var--sube {
+  color: var(--success-text);
+}
+
+.nps-var--baja {
+  color: var(--danger-text);
+}
+
+.nps-var--igual,
+.nps-var--sin {
+  color: var(--muted);
+}
+
+/* NPS: barra de promotores / pasivos / detractores */
+.nps-reparto {
+  display: flex;
+  width: 100%;
+  min-width: 110px;
+  height: 10px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--surface-muted);
+}
+
+.nps-reparto__seg--promotor,
+.nps-punto--promotor {
+  background: #2f9e62;
+}
+
+.nps-reparto__seg--pasivo,
+.nps-punto--pasivo {
+  background: #d9a521;
+}
+
+.nps-reparto__seg--detractor,
+.nps-punto--detractor {
+  background: #d9485a;
+}
+
+.nps-leyenda-reparto {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px var(--space-3);
+}
+
+.nps-punto {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 4px;
+  border-radius: 50%;
+}
+
+.nps-tabla-sistemas td:nth-child(4) {
+  min-width: 140px;
+}
+
+.nps-wrap-completo {
+  max-height: none;
+}
+
+/* NPS: tarjetas con alerta y tarjetas que filtran */
+.pa-kpi--alerta {
+  border-color: var(--danger-border);
+  background: var(--danger-bg);
+}
+
+.nps-texto-alerta {
+  color: var(--danger-text);
+}
+
+.pa-kpi .btn-mini {
+  justify-self: start;
+  margin-top: 4px;
+}
+
+.nps-kpi-filtro {
+  color: inherit;
+  text-decoration: none;
+}
+
+.nps-kpi-filtro:hover,
+.nps-kpi-filtro.activo {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 1px var(--primary);
+}
+
+/* NPS: plazo de contacto de cada detractor */
+.nps-plazo {
+  display: block;
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 0.8rem;
+  white-space: nowrap;
+}
+
+.nps-plazo--vencido {
+  color: var(--danger-text);
+  font-weight: 600;
+}

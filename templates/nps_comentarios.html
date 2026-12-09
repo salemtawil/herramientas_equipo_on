@@ -1,28 +1,24 @@
 {% extends "base.html" %}
 
-{% block title %}Comentarios de NPS{% endblock %}
+{% block title %}Voz del usuario · NPS{% endblock %}
 {% block page_name %}NPS por sistema{% endblock %}
 
 {% block content %}
 {% from "_nps_periodo.html" import selector, ocultos with context %}
+{% from "_nps_secciones.html" import navegacion, mensajes with context %}
 <div class="page-stack nps-page">
   <section class="card page-hero">
     <div class="page-section-title">
       <div>
-        <h1>Comentarios de NPS</h1>
-        <p>Solo las respuestas que traen comentario, para leer qué dicen los usuarios de cada sistema.</p>
+        <h1>NPS por sistema</h1>
+        <p>Voz del usuario: lo que escriben al valorar el sistema. Lee qué se repite, revisa las sugerencias y escala a Gerencia o Dev las que piden un cambio en el sistema.</p>
       </div>
-      <a class="btn secondary" href="{{ url_for('nps_sistemas.index', **params_comentarios(tipo=None, q=None, semana=None, sug_estado=None)) }}">Volver a NPS</a>
     </div>
-
-    {% with mensajes = get_flashed_messages(with_categories=true) %}
-      {% for categoria, texto in mensajes %}
-        <div class="{% if categoria == 'success' %}success{% else %}warning{% endif %} top-space">{{ texto }}</div>
-      {% endfor %}
-    {% endwith %}
+    {{ navegacion("voz") }}
+    {{ mensajes() }}
     {% if filtros.prueba %}<div class="warning top-space">Modo prueba: la revisión de sugerencias no se guarda en Supabase y se pierde al reiniciar.</div>{% endif %}
 
-    {{ selector(filtros, url_for('nps_sistemas.comentarios'), ocultos={'tipo': filtros.tipo, 'q': filtros.q}, con_prueba=false) }}
+    {{ selector(filtros, url_for('nps_sistemas.comentarios'), ocultos={'tipo': filtros.tipo, 'q': filtros.q}) }}
 
     <form method="get" action="{{ url_for('nps_sistemas.comentarios') }}" class="ic-filtros top-space">
       {{ ocultos(filtros) }}

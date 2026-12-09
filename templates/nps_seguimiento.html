@@ -1,0 +1,145 @@
+{% extends "base.html" %}
+
+{% block title %}Seguimiento de detractores · NPS{% endblock %}
+{% block page_name %}NPS por sistema{% endblock %}
+
+{% block content %}
+{% from "_nps_periodo.html" import selector, ocultos with context %}
+{% from "_nps_secciones.html" import navegacion, mensajes with context %}
+<div class="page-stack nps-page">
+  <section class="card page-hero">
+    <div class="page-section-title">
+      <div>
+        <h1>NPS por sistema</h1>
+        <p>Seguimiento de detractores: contactar a cada usuario que puntuó de 0 a 6 en menos de {{ plazo_horas }} horas y cerrar el caso cuando el problema quede resuelto.</p>
+      </div>
+    </div>
+    {{ navegacion(seccion) }}
+    {{ mensajes() }}
+    {% if error_store %}<div class="warning top-space">{{ error_store }} Ejecuta también <code>supabase_nps_followups.sql</code> en Supabase. Mientras tanto puedes ver los detractores y usar el Modo prueba para el seguimiento.</div>{% endif %}
+    {% for aviso in avisos %}<div class="warning top-space">{{ aviso }}</div>{% endfor %}
+    {% for nombre, error in errores %}<div class="warning top-space">{{ nombre }}: no se pudo consultar ({{ error }}).</div>{% endfor %}
+    {% if filtros.prueba %}<div class="warning top-space">Modo prueba: el seguimiento que guardes no se escribe en Supabase y se pierde al reiniciar.</div>{% endif %}
+    {{ selector(filtros, url_for('nps_sistemas.detractores'), ocultos={'estado': filtros.estado}) }}
+  </section>
+
+  <section class="card" id="detractores" aria-labelledby="nps-det-titulo">
+    <div class="pa-kpis">
+      {% for clave, titulo, nota in [
+        ("pendiente", "Por contactar", "Aún nadie habló con ellos"),
+        ("fuera_plazo", "Fuera de plazo", "Pendientes con más de " ~ plazo_horas ~ " h"),
+        ("contactado", "Contactados", "Se habló, falta confirmar la solución"),
+        ("resuelto", "Resueltos", "El usuario confirmó que quedó resuelto"),
+      ] %}
+        <a class="pa-kpi nps-kpi-filtro{% if filtros.estado == clave %} activo{% endif %}{% if clave == 'fuera_plazo' and conteo_estados[clave] %} pa-kpi--alerta{% endif %}"
+           href="{{ url_for('nps_sistemas.detractores', **params_estado(clave)) }}">
+          <span class="pa-kpi__label">{{ titulo }}</span>
+          <strong class="pa-kpi__valor">{{ conteo_estados[clave] }}</strong>
+          <span class="pa-kpi__nota">{{ nota }}</span>
+        </a>
+      {% endfor %}
+    </div>
+
+    <div class="page-section-title top-space">
+      <div>
+        <h2 id="nps-det-titulo">{{ filtros_estado[filtros.estado] }} <span class="hero-badge hero-badge-soft">{{ detractores|length }}</span></h2>
+        <p class="small">Contactado = ya se habló con el usuario. Resuelto = el usuario confirmó que su problema quedó solucionado; no lo cierres solo por haberlo llamado.</p>
+      </div>
+    </div>
+
+    <form method="get" action="{{ url_for('nps_sistemas.detractores') }}" class="ic-filtros">
+      {{ ocultos(filtros) }}
+      {% if filtros.prueba %}<input type="hidden" name="prueba" value="1">{% endif %}
+      <label>
+        <span class="small">Semana</span>
+        <select name="semana">
+          <option value="">Todo el periodo</option>
+          {% for l in lunes|reverse %}<option value="{{ l.isoformat() }}"{% if l == filtros.semana %} selected{% endif %}>Semana del {{ semanas_etiquetas[lunes|length - loop.index] }}</option>{% endfor %}
+        </select>
+      </label>
+      <label>
+        <span class="small">Estado</span>
+        <select name="estado">
+          {% for valor, texto in filtros_estado.items() %}<option value="{{ valor }}"{% if valor == filtros.estado %} selected{% endif %}>{{ texto }}{% if valor in conteo_estados %} ({{ conteo_estados[valor] }}){% endif %}</option>{% endfor %}
+        </select>
+      </label>
+      <button type="submit" class="secondary btn">Filtrar</button>
+    </form>
+
+    {% if detractores %}
+      <form method="post" action="{{ url_for('nps_sistemas.detractores_a_sheets') }}" class="top-space nps-a-sheets">
+        {{ ocultos(filtros, "f_") }}
+        <input type="hidden" name="f_semana" value="{{ filtros.semana.isoformat() if filtros.semana else '' }}">
+        <input type="hidden" name="f_estado" value="{{ filtros.estado }}">
+        {% if filtros.prueba %}<input type="hidden" name="prueba" value="1">{% endif %}
+        <button type="submit" class="btn secondary">Crear lista en Google Sheets</button>
+        <span class="small">Lleva estos {{ detractores|length }} detractores a Usuarios a Sheets para repartirlos entre los agentes. El puntaje y el comentario van en la columna Nota.</span>
+      </form>
+
+      <div class="table-wrap top-space">
+        <table class="nps-det-tabla">
+          <thead>
+            <tr>
+              <th scope="col">Sistema</th>
+              <th scope="col">Usuario</th>
+              <th scope="col" class="nps-num">Puntaje</th>
+              <th scope="col">Comentario</th>
+              <th scope="col">Respondió</th>
+              <th scope="col">Seguimiento</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for d in detractores %}
+              <tr>
+                <td>{{ d.sistema_nombre }}</td>
+                <td class="nps-usuario">
+                  <strong>{{ d.nombre or "Sin nombre" }}</strong>
+                  <span class="small">{{ d.telefono }}</span>
+                </td>
+                <td class="nps-num"><span class="nps-puntaje">{{ d.puntaje|int }}/10</span></td>
+                <td class="nps-comentario">{% if d.comentario %}{{ d.comentario }}{% else %}<span class="small">Sin comentario</span>{% endif %}</td>
+                <td class="nps-fecha">
+                  {{ d.fecha }}
+                  {% if d.plazo %}<span class="nps-plazo{% if d.plazo.vencido %} nps-plazo--vencido{% endif %}">{{ d.plazo.texto }}</span>{% endif %}
+                </td>
+                <td>
+                  <form method="post" action="{{ url_for('nps_sistemas.guardar_seguimiento') }}" class="nps-seguimiento">
+                    <input type="hidden" name="sistema" value="{{ d.sistema }}">
+                    <input type="hidden" name="respuesta_id" value="{{ d.id }}">
+                    <input type="hidden" name="nombre" value="{{ d.nombre }}">
+                    <input type="hidden" name="telefono" value="{{ d.telefono }}">
+                    <input type="hidden" name="puntaje" value="{{ d.puntaje if d.puntaje is not none else '' }}">
+                    <input type="hidden" name="comentario" value="{{ d.comentario }}">
+                    <input type="hidden" name="respondido_ms" value="{{ d.creado_ms }}">
+                    {{ ocultos(filtros, "f_") }}
+                    <input type="hidden" name="f_semana" value="{{ filtros.semana.isoformat() if filtros.semana else '' }}">
+                    <input type="hidden" name="f_estado" value="{{ filtros.estado }}">
+                    {% if filtros.prueba %}<input type="hidden" name="prueba" value="1">{% endif %}
+                    <label class="nps-seguimiento__campo">
+                      <span class="small">Estado</span>
+                      <select name="estado">
+                        {% for valor, texto in estados.items() %}<option value="{{ valor }}"{% if valor == d.estado %} selected{% endif %}>{{ texto }}</option>{% endfor %}
+                      </select>
+                    </label>
+                    <label class="nps-seguimiento__campo">
+                      <span class="small">Responsable</span>
+                      <input type="text" name="atendido_por" maxlength="80" value="{{ d.atendido_por or atendido_por_defecto }}">
+                    </label>
+                    <label class="nps-seguimiento__campo nps-seguimiento__nota">
+                      <span class="small">Nota (qué pasó y qué se hizo)</span>
+                      <textarea name="nota" rows="2" maxlength="500">{{ d.nota }}</textarea>
+                    </label>
+                    <button type="submit" class="btn-mini">Guardar</button>
+                  </form>
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <p class="small top-space">No hay detractores {{ filtros_estado[filtros.estado]|lower if filtros.estado != "todos" else "" }} con estos filtros.</p>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

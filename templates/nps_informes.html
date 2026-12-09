@@ -1,0 +1,96 @@
+{% extends "base.html" %}
+
+{% block title %}Informes · NPS{% endblock %}
+{% block page_name %}NPS por sistema{% endblock %}
+
+{% block content %}
+{% from "_nps_secciones.html" import navegacion, mensajes with context %}
+<div class="page-stack nps-page">
+  <section class="card page-hero">
+    <div class="page-section-title">
+      <div>
+        <h1>NPS por sistema</h1>
+        <p>Informe ejecutivo para dirección: tendencias y riesgos por sistema, temas de los detractores y sugerencias de los usuarios. La app calcula los números y la IA de las auditorías redacta la lectura con el criterio de NPS.</p>
+      </div>
+      <a class="btn secondary" href="{{ url_for('nps_sistemas.criterio', **({'prueba': '1'} if filtros.prueba else {})) }}">Editar criterio</a>
+    </div>
+    {{ navegacion(seccion) }}
+    {{ mensajes() }}
+    {% if not ia_activa %}<div class="warning top-space">Configura <code>AUDITORIA_CHATS_AI_API_KEY</code> (la misma IA de las auditorías) para generar informes.</div>{% endif %}
+    {% if error_store_informes %}<div class="warning top-space">{{ error_store_informes }} Ejecuta <code>supabase_nps_ai.sql</code> en Supabase o usa el Modo prueba.</div>{% endif %}
+    {% if filtros.prueba %}<div class="warning top-space">Modo prueba: el informe no se guarda en Supabase.</div>{% endif %}
+  </section>
+
+  <section class="card" aria-labelledby="nps-gen-titulo">
+    <h2 id="nps-gen-titulo">Generar informe</h2>
+    <form method="post" action="{{ url_for('nps_sistemas.generar_informe') }}" class="ic-filtros top-space nps-generar">
+      {% if filtros.prueba %}<input type="hidden" name="prueba" value="1">{% endif %}
+      <fieldset class="nps-generar__tipo">
+        <legend class="small">Tipo</legend>
+        {% for valor, texto in tipos_informe.items() %}
+          <label class="ac-agente"><input type="radio" name="tipo" value="{{ valor }}"{% if loop.first %} checked{% endif %}><span>{{ texto }}</span></label>
+        {% endfor %}
+      </fieldset>
+      <label>
+        <span class="small">Semana (si es semanal)</span>
+        <select name="periodo_semanal">
+          {% for p in periodos_informe.semanal %}<option value="{{ p.inicio.isoformat() }}">{{ p.etiqueta }}</option>{% endfor %}
+        </select>
+      </label>
+      <label>
+        <span class="small">Mes (si es mensual)</span>
+        <select name="periodo_mensual">
+          {% for p in periodos_informe.mensual %}<option value="{{ p.inicio.isoformat() }}">{{ p.etiqueta }}</option>{% endfor %}
+        </select>
+      </label>
+      <label>
+        <span class="small">Desde (si es personalizado)</span>
+        <input type="date" name="inf_desde" value="{{ filtros.desde.isoformat() }}" max="{{ hoy_iso }}">
+      </label>
+      <label>
+        <span class="small">Hasta (si es personalizado)</span>
+        <input type="date" name="inf_hasta" value="{{ filtros.hasta.isoformat() }}" max="{{ hoy_iso }}">
+      </label>
+      <fieldset class="nps-periodo__sistemas nps-generar__sistemas">
+        <legend class="small">Sistemas del informe <span class="nps-periodo__ayuda">(sin marcar ninguno = los 8)</span></legend>
+        {% for clave, nombre in sistemas %}
+          <label class="ac-agente">
+            <input type="checkbox" name="inf_sistemas" value="{{ clave }}"{% if not filtros.todos and clave in filtros.sistemas %} checked{% endif %}>
+            <span>{{ nombre }}</span>
+          </label>
+        {% endfor %}
+      </fieldset>
+      <label>
+        <span class="small">Generado por</span>
+        <input type="text" name="creado_por" maxlength="80" value="{{ atendido_por_defecto }}">
+      </label>
+      <button type="submit"{% if not ia_activa or error_store_informes %} disabled{% endif %}>Generar informe</button>
+    </form>
+    <p class="small top-space">Tarda hasta un minuto. Se compara con el periodo anterior de la misma duración (el personalizado, máximo {{ max_dias }} días). A la IA se envían los números y hasta 400 comentarios sin nombres ni teléfonos. Cada informe queda guardado tal como se generó.</p>
+  </section>
+
+  <section class="card" aria-labelledby="nps-inf-titulo">
+    <h2 id="nps-inf-titulo">Informes generados</h2>
+    {% if informes %}
+      <div class="table-wrap top-space">
+        <table>
+          <thead><tr><th scope="col">Informe</th><th scope="col">Tipo</th><th scope="col">Criterio</th><th scope="col">Generado</th><th scope="col">Por</th></tr></thead>
+          <tbody>
+            {% for i in informes %}
+              <tr>
+                <td><a href="{{ url_for('nps_sistemas.ver_informe', informe_id=i.id, **({'prueba': '1'} if filtros.prueba else {})) }}">{{ i.etiqueta }}</a></td>
+                <td>{{ tipos_informe.get(i.tipo, i.tipo) }}</td>
+                <td>{{ ("v" ~ i.criterio_version) if i.criterio_version else "Base" }}</td>
+                <td class="nps-fecha">{{ fecha_generado(i.created_at) }}</td>
+                <td>{{ i.creado_por or "—" }}</td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% elif not error_store_informes %}
+      <p class="small top-space">Todavía no hay informes generados.</p>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

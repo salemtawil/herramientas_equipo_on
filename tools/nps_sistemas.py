@@ -16,7 +16,19 @@ from utils.panel_auditorias_graficos import grafico_lineas
 nps_sistemas_bp = Blueprint("nps_sistemas", __name__)
 logger = logging.getLogger(__name__)
 
-FILTROS_ESTADO = {"pendiente": "Pendientes", "contactado": "Contactados", "resuelto": "Resueltos", "todos": "Todos"}
+FILTROS_ESTADO = {
+    "pendiente": "Pendientes", "fuera_plazo": "Pendientes fuera de plazo", "contactado": "Contactados",
+    "resuelto": "Resueltos", "todos": "Todos",
+}
+# Plazo para contactar a un detractor desde que respondió (buena práctica: 24–48 h).
+PLAZO_HORAS = 48
+# Pestañas de la herramienta: Resumen → Seguimiento (ciclo interno) → Voz del usuario (ciclo externo) → Informes.
+SECCIONES = {
+    "resumen": ("Resumen", "nps_sistemas.index"),
+    "seguimiento": ("Seguimiento de detractores", "nps_sistemas.detractores"),
+    "voz": ("Voz del usuario", "nps_sistemas.comentarios"),
+    "informes": ("Informes", "nps_sistemas.informes"),
+}
 MAX_NOTA = 500
 MAX_POR = 80
 COOKIE_POR = "nps_por"
@@ -97,7 +109,16 @@ def _params_vista(filtros, **cambios):
 
 
 def _url_vista(filtros, ancla=""):
-    return url_for("nps_sistemas.index", **_params_vista(filtros)) + (f"#{ancla}" if ancla else "")
+    """Pestaña de Seguimiento con los mismos filtros (adonde vuelven los formularios de detractores)."""
+    return url_for("nps_sistemas.detractores", **_params_vista(filtros)) + (f"#{ancla}" if ancla else "")
+
+
+def _url_seccion(filtros, seccion):
+    """Enlace a otra pestaña conservando el periodo, los sistemas y el Modo prueba."""
+    params = nps_periodo.params(filtros)
+    if filtros.get("prueba"):
+        params["prueba"] = "1"
+    return url_for(SECCIONES[seccion][1], **params)
 
 
 def _grafico_semanas(tabla, etiquetas):
@@ -132,6 +153,8 @@ def _contexto_periodo(filtros):
         "etiqueta_periodo": nps_periodo.etiqueta(filtros["desde"], filtros["hasta"]),
         "etiqueta_sistemas": nps_periodo.etiqueta_sistemas(filtros),
         "sistemas": multiadmin_nps.SISTEMAS,
+        "secciones": SECCIONES,
+        "url_seccion": lambda seccion: _url_seccion(filtros, seccion),
     }
 
 
@@ -172,63 +195,186 @@ def _detractores_con_seguimiento(por_sistema, lunes, filtros):
         except NpsError as exc:
             logger.warning("No se pudo leer el seguimiento de NPS: %s", exc)
             avisos.append(str(exc))
+    ahora_ms = _ahora_ms()
     for d in detractores:
         guardado = seguimientos.get((d["sistema"], d["id"])) or {}
         d["estado"] = guardado.get("estado") or "pendiente"
         d["nota"] = guardado.get("nota") or ""
         d["atendido_por"] = guardado.get("atendido_por") or ""
         d["fecha"] = _fecha(d["creado_ms"])
+        d["plazo"] = _plazo(d["creado_ms"], ahora_ms) if d["estado"] == "pendiente" else None
     conteo_estados = {e: sum(1 for d in detractores if d["estado"] == e) for e in ESTADOS}
-    if filtros["estado"] != "todos":
+    conteo_estados["fuera_plazo"] = sum(1 for d in detractores if d["plazo"] and d["plazo"]["vencido"])
+    if filtros["estado"] == "fuera_plazo":
+        detractores = [d for d in detractores if d["plazo"] and d["plazo"]["vencido"]]
+    elif filtros["estado"] != "todos":
         detractores = [d for d in detractores if d["estado"] == filtros["estado"]]
     return detractores, conteo_estados, avisos, error_store
 
 
+def _ahora_ms():
+    return int(datetime.now(nps_calculo.ZONA).timestamp() * 1000)
+
+
+def _plazo(creado_ms, ahora_ms):
+    """Cuánto falta (o cuánto se pasó) del plazo de PLAZO_HORAS para contactar al detractor."""
+    horas = (ahora_ms - creado_ms) / 3_600_000
+    restante = PLAZO_HORAS - horas
+    if restante > 0:
+        return {"vencido": False, "texto": f"Vence en {max(1, int(restante))} h"}
+    pasado = -restante
+    texto = f"hace {int(pasado)} h" if pasado < 48 else f"hace {int(pasado // 24)} días"
+    return {"vencido": True, "texto": f"Fuera de plazo · {texto}"}
+
+
+def _recortar(por_sistema, desde_ms, hasta_ms):
+    """Mismo `por_sistema`, con solo las respuestas dentro del rango."""
+    return {
+        clave: dict(datos, respuestas=[
+            r for r in datos.get("respuestas") or []
+            if r.get("creado_ms") is not None and desde_ms <= r["creado_ms"] <= hasta_ms
+        ])
+        for clave, datos in por_sistema.items()
+    }
+
+
+def _pct(parte, total):
+    return round(parte / total * 100, 1) if total else 0
+
+
+def _variacion(actual, anterior):
+    """Cambio en puntos; None si en alguno de los dos periodos hay muy pocas respuestas para comparar."""
+    if actual["nps_decimal"] is None or anterior["nps_decimal"] is None:
+        return None
+    if not (actual["confiable"] and anterior["confiable"]):
+        return None
+    return round(actual["nps_decimal"] - anterior["nps_decimal"], 2)
+
+
+def _fila_resumen(clave, nombre, actual, anterior, error=""):
+    total = actual["con_puntaje"]
+    return {
+        "clave": clave,
+        "nombre": nombre,
+        "error": error,
+        "actual": actual,
+        "anterior": anterior,
+        "variacion": _variacion(actual, anterior),
+        "pct": {
+            "promotores": _pct(actual["promotores"], total),
+            "pasivos": _pct(actual["pasivos"], total),
+            "detractores": _pct(actual["detractores"], total),
+        },
+    }
+
+
 @nps_sistemas_bp.route("/nps-sistemas/", methods=["GET"])
 def index():
+    """Resumen: NPS del periodo frente al anterior, reparto por sistema y tendencia semanal."""
     filtros = _filtros(request.args)
+    desde_ant, hasta_ant = nps_periodo.periodo_anterior(filtros["desde"], filtros["hasta"])
+    rango_actual = nps_periodo.rango_ms(filtros["desde"], filtros["hasta"])
+    rango_anterior = nps_periodo.rango_ms(desde_ant, hasta_ant)
+    # Una sola consulta por sistema que cubre los dos periodos; luego se separan aquí.
+    completo = multiadmin_nps.listar_todos(rango_anterior[0], rango_actual[1], claves=filtros["sistemas"])
+    por_sistema = _recortar(completo, *rango_actual)
+    previo = _recortar(completo, *rango_anterior)
+
     lunes = nps_periodo.lunes_del_rango(filtros["desde"], filtros["hasta"])
-    por_sistema = multiadmin_nps.listar_todos(
-        *nps_periodo.rango_ms(filtros["desde"], filtros["hasta"]), claves=filtros["sistemas"]
-    )
     tabla = nps_calculo.tabla(por_sistema, lunes, multiadmin_nps.NOMBRES)
     grafico = _grafico_semanas(tabla, [nps_calculo.etiqueta_semana(l) for l in lunes])
 
-    detractores, conteo_estados, avisos, error_store = _detractores_con_seguimiento(por_sistema, lunes, filtros)
+    filas = [
+        _fila_resumen(f["clave"], f["nombre"], f["rango"], nps_calculo.resumen(previo[f["clave"]]["respuestas"]), f["error"])
+        for f in tabla["filas"]
+    ]
+    todas_previas = [r for datos in previo.values() for r in datos["respuestas"]]
+    total = _fila_resumen("total", "Total", tabla["total"]["rango"], nps_calculo.resumen(todas_previas))
 
-    store_inf, error_store_informes = _store_informes(filtros["prueba"])
-    informes = []
-    if store_inf:
-        try:
-            informes = store_inf.listar_informes()
-        except NpsInformeError as exc:
-            error_store_informes = str(exc)
+    # Para el aviso de Seguimiento: todos los detractores del periodo, sin filtro de semana ni de estado.
+    detractores_todos, conteo_estados, avisos, error_store = _detractores_con_seguimiento(
+        por_sistema, lunes, dict(filtros, semana=None, estado="todos")
+    )
+    pendientes_por_sistema = {}
+    for d in detractores_todos:
+        if d["estado"] == "pendiente":
+            pendientes_por_sistema[d["sistema"]] = pendientes_por_sistema.get(d["sistema"], 0) + 1
 
     return render_template(
         "nps_sistemas.html",
-        informes=informes,
-        error_store_informes=error_store_informes,
-        periodos_informe={t: nps_informe.periodos_disponibles(t) for t in nps_informe.TIPOS_FIJOS},
-        tipos_informe=nps_informe.TIPOS,
-        ia_activa=nps_ia.config()["activa"],
-        fecha_generado=_fecha_generado,
+        seccion="resumen",
         filtros=filtros,
         lunes=lunes,
         semanas_etiquetas=[nps_calculo.etiqueta_semana(l) for l in lunes],
         grafico=grafico,
         semana_parcial=[nps_periodo.es_semana_parcial(l, filtros["desde"], filtros["hasta"]) for l in lunes],
-        params_vista=_params_vista,
         **_contexto_periodo(filtros),
+        etiqueta_anterior=nps_periodo.etiqueta(desde_ant, hasta_ant),
         tabla=tabla,
+        filas=filas,
+        total=total,
+        pendientes_por_sistema=pendientes_por_sistema,
+        conteo_estados=conteo_estados,
+        error_store=error_store,
+        avisos=avisos,
+        plazo_horas=PLAZO_HORAS,
+        minimo_confiable=nps_calculo.MINIMO_CONFIABLE,
+    )
+
+
+@nps_sistemas_bp.route("/nps-sistemas/detractores", methods=["GET"])
+def detractores():
+    """Seguimiento (ciclo interno): contactar a cada detractor dentro del plazo y cerrar el caso."""
+    filtros = _filtros(request.args)
+    lunes = nps_periodo.lunes_del_rango(filtros["desde"], filtros["hasta"])
+    por_sistema = multiadmin_nps.listar_todos(
+        *nps_periodo.rango_ms(filtros["desde"], filtros["hasta"]), claves=filtros["sistemas"]
+    )
+    detractores, conteo_estados, avisos, error_store = _detractores_con_seguimiento(por_sistema, lunes, filtros)
+    errores = [(multiadmin_nps.NOMBRES[c], d["error"]) for c, d in por_sistema.items() if d.get("error")]
+    return render_template(
+        "nps_seguimiento.html",
+        seccion="seguimiento",
+        filtros=filtros,
+        lunes=lunes,
+        semanas_etiquetas=[nps_calculo.etiqueta_semana(l) for l in lunes],
+        **_contexto_periodo(filtros),
         detractores=detractores,
         conteo_estados=conteo_estados,
         estados=ESTADOS,
         filtros_estado=FILTROS_ESTADO,
+        errores=errores,
         error_store=error_store,
         avisos=avisos,
+        plazo_horas=PLAZO_HORAS,
         atendido_por_defecto=request.cookies.get(COOKIE_POR, "")[:MAX_POR],
-        url_vista=_url_vista,
-        minimo_confiable=nps_calculo.MINIMO_CONFIABLE,
+        params_estado=lambda estado: _params_vista(filtros, estado=estado),
+    )
+
+
+@nps_sistemas_bp.route("/nps-sistemas/informes", methods=["GET"])
+def informes():
+    """Informes: el informe ejecutivo con IA para dirección y su criterio."""
+    filtros = _filtros(request.args)
+    store_inf, error_store_informes = _store_informes(filtros["prueba"])
+    lista = []
+    if store_inf:
+        try:
+            lista = store_inf.listar_informes()
+        except NpsInformeError as exc:
+            error_store_informes = str(exc)
+    return render_template(
+        "nps_informes.html",
+        seccion="informes",
+        filtros=filtros,
+        **_contexto_periodo(filtros),
+        informes=lista,
+        error_store_informes=error_store_informes,
+        periodos_informe={t: nps_informe.periodos_disponibles(t) for t in nps_informe.TIPOS_FIJOS},
+        tipos_informe=nps_informe.TIPOS,
+        ia_activa=nps_ia.config()["activa"],
+        fecha_generado=_fecha_generado,
+        atendido_por_defecto=request.cookies.get(COOKIE_POR, "")[:MAX_POR],
     )
 
 
@@ -386,7 +532,7 @@ def activar_criterio(version):
 
 def _volver_informes(prueba, mensaje):
     flash(mensaje, "warning")
-    return redirect(url_for("nps_sistemas.index", **_con_prueba(prueba)) + "#informes")
+    return redirect(url_for("nps_sistemas.informes", **_con_prueba(prueba)))
 
 
 @nps_sistemas_bp.route("/nps-sistemas/informes", methods=["POST"])

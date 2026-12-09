@@ -1,0 +1,41 @@
+{# Piezas compartidas por las pestañas de NPS: navegación, mensajes, variación y reparto. #}
+
+{% macro navegacion(actual) %}
+<nav class="nps-secciones top-space" aria-label="Secciones de NPS">
+  {% for clave, par in secciones.items() %}
+    <a class="nps-secciones__item{% if clave == actual %} activo{% endif %}" href="{{ url_seccion(clave) }}"{% if clave == actual %} aria-current="page"{% endif %}>{{ par[0] }}</a>
+  {% endfor %}
+</nav>
+{% endmacro %}
+
+{% macro mensajes() %}
+{% with mensajes = get_flashed_messages(with_categories=true) %}
+  {% for categoria, texto in mensajes %}
+    <div class="{% if categoria == 'success' %}success{% else %}warning{% endif %} top-space">{{ texto }}</div>
+  {% endfor %}
+{% endwith %}
+{% endmacro %}
+
+{# Cambio del NPS frente al periodo anterior, en puntos. #}
+{% macro variacion(v) %}
+  {% if v is none %}
+    <span class="nps-var nps-var--sin">—</span>
+  {% else %}
+    <span class="nps-var nps-var--{{ 'sube' if v > 0 else ('baja' if v < 0 else 'igual') }}">{{ "▲" if v > 0 else ("▼" if v < 0 else "=") }} {{ "%+.2f"|format(v) }}</span>
+  {% endif %}
+{% endmacro %}
+
+{# Barra de promotores / pasivos / detractores. #}
+{% macro reparto(fila) %}
+  {% set r = fila.actual %}
+  {% if r.con_puntaje %}
+    <span class="nps-reparto" role="img" aria-label="{{ fila.pct.promotores }}% promotores, {{ fila.pct.pasivos }}% pasivos, {{ fila.pct.detractores }}% detractores"
+          title="{{ r.promotores }} promotores ({{ fila.pct.promotores }}%) · {{ r.pasivos }} pasivos ({{ fila.pct.pasivos }}%) · {{ r.detractores }} detractores ({{ fila.pct.detractores }}%)">
+      <span class="nps-reparto__seg nps-reparto__seg--promotor" style="width: {{ fila.pct.promotores }}%"></span>
+      <span class="nps-reparto__seg nps-reparto__seg--pasivo" style="width: {{ fila.pct.pasivos }}%"></span>
+      <span class="nps-reparto__seg nps-reparto__seg--detractor" style="width: {{ fila.pct.detractores }}%"></span>
+    </span>
+  {% else %}
+    <span class="small">Sin respuestas</span>
+  {% endif %}
+{% endmacro %}

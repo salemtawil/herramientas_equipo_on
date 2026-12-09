@@ -114,6 +114,12 @@ def es_semana_parcial(lunes, desde, hasta, hoy=None):
     return lunes < desde or domingo > hasta or domingo >= hoy
 
 
+def periodo_anterior(desde, hasta):
+    """Rango de la misma duración que termina el día antes de `desde` (para comparar el NPS)."""
+    hasta_anterior = desde - timedelta(days=1)
+    return hasta_anterior - (hasta - desde), hasta_anterior
+
+
 def rango_ms(desde, hasta):
     inicio = datetime.combine(desde, datetime.min.time(), nps_calculo.ZONA)
     fin = datetime.combine(hasta + timedelta(days=1), datetime.min.time(), nps_calculo.ZONA)

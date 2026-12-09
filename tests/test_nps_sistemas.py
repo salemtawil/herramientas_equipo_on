@@ -216,8 +216,11 @@ def test_vista_muestra_nps_error_por_sistema_y_detractor_pendiente(cliente):
     assert "NPS por sistema" in html
     assert ">0.00<" in html  # NPS general con 2 decimales (1 promotor y 1 detractor)
     assert "No se pudo consultar: Multiadmin respondió 500" in html
+    assert "Seguimiento de detractores" in html and "Voz del usuario" in html  # pestañas
+    html = client.get("/nps-sistemas/detractores").get_data(as_text=True)
     assert "Erick" in html and "tardó" in html
     assert "Promotor" not in html  # solo detractores en la lista
+    assert "Vence en" in html  # respondió hace menos de 48 h
 
 
 def test_guardar_seguimiento_y_filtrar_por_estado(cliente):
@@ -230,8 +233,9 @@ def test_guardar_seguimiento_y_filtrar_por_estado(cliente):
     assert r.status_code == 302
     fila = store.seguimientos([("compinche", "d1")])[("compinche", "d1")]
     assert (fila["estado"], fila["nota"], fila["atendido_por"]) == ("contactado", "Le escribí", "Salem")
-    assert "tardó" not in client.get("/nps-sistemas/?estado=pendiente").get_data(as_text=True)
-    assert "Le escribí" in client.get("/nps-sistemas/?estado=contactado").get_data(as_text=True)
+    assert r.headers["Location"].startswith("/nps-sistemas/detractores")
+    assert "tardó" not in client.get("/nps-sistemas/detractores?estado=pendiente").get_data(as_text=True)
+    assert "Le escribí" in client.get("/nps-sistemas/detractores?estado=contactado").get_data(as_text=True)
 
 
 def test_estado_o_sistema_invalido_no_se_guarda(cliente):
@@ -251,7 +255,8 @@ def test_sin_supabase_muestra_aviso_y_no_guarda(monkeypatch):
 
     monkeypatch.setattr(nps_sistemas, "obtener_store", sin_config)
     client = app_module.app.test_client()
-    html = client.get("/nps-sistemas/").get_data(as_text=True)
+    assert "supabase_nps_followups.sql" in client.get("/nps-sistemas/").get_data(as_text=True)
+    html = client.get("/nps-sistemas/detractores").get_data(as_text=True)
     assert "supabase_nps_followups.sql" in html and "Erick" in html
     r = client.post("/nps-sistemas/seguimiento", data={"sistema": "compinche", "respuesta_id": "d1", "estado": "resuelto"},
                     follow_redirects=True)
@@ -367,7 +372,8 @@ def test_vista_con_rango_y_sistemas_solo_consulta_los_elegidos(monkeypatch):
         "/nps-sistemas/?desde=2026-11-03&hasta=2026-11-20&sistemas=paripe&sistemas=chispita"
     ).get_data(as_text=True)
     assert pedidos["claves"] == ["paripe", "chispita"]
-    assert pedidos["desde"] == _ms(2026, 11, 3, 0)
+    # Una sola consulta que también cubre el periodo anterior (16 oct – 2 nov) para comparar.
+    assert pedidos["desde"] == _ms(2026, 10, 16, 0)
     assert "Paripe, Chispita" in html and "3 nov – 20 nov 2026" in html
     assert "<th scope=\"row\">Compinche</th>" not in html
     assert "parcial" in html  # la semana del 2 nov queda cortada por el 3
@@ -407,3 +413,61 @@ def test_vista_muestra_grafico_y_nps_con_decimales(cliente, monkeypatch):
     html = client.get("/nps-sistemas/").get_data(as_text=True)
     assert "42.86" in html  # (5 - 2) / 7
     assert "nps-grafico__svg" in html
+
+
+# ---------------------------------------------------------------------------
+# Pestañas: Resumen con cambio frente al periodo anterior, plazo de detractores e Informes
+# ---------------------------------------------------------------------------
+
+
+def test_periodo_anterior_misma_duracion():
+    from utils import nps_periodo
+
+    assert nps_periodo.periodo_anterior(date(2026, 11, 3), date(2026, 11, 20)) == (date(2026, 10, 16), date(2026, 11, 2))
+    assert nps_periodo.periodo_anterior(date(2026, 12, 1), date(2026, 12, 1)) == (date(2026, 11, 30), date(2026, 11, 30))
+
+
+def test_resumen_compara_con_el_periodo_anterior(monkeypatch):
+    import app as app_module
+
+    actual, anterior = _ms(2026, 11, 10, 12), _ms(2026, 10, 25, 12)
+    todos = {c: {"respuestas": [], "error": ""} for c, _ in multiadmin_nps.SISTEMAS}
+    # Periodo: 6 promotores y 2 detractores → 50.00. Anterior: 3 promotores y 3 detractores → 0.00.
+    todos["compinche"]["respuestas"] = (
+        [{"id": f"a{i}", "puntaje": 10.0 if i < 6 else 2.0, "creado_ms": actual} for i in range(8)]
+        + [{"id": f"b{i}", "puntaje": 10.0 if i < 3 else 1.0, "creado_ms": anterior} for i in range(6)]
+    )
+    todos["paripe"]["respuestas"] = [{"id": "p", "puntaje": 10.0, "creado_ms": actual}]  # 1 respuesta: sin cambio
+    monkeypatch.setattr(multiadmin_nps, "listar_todos", lambda d, h, claves=None: todos)
+    monkeypatch.setattr(nps_sistemas, "obtener_store", lambda: MemoriaNpsStore())
+    html = app_module.app.test_client().get("/nps-sistemas/?desde=2026-11-03&hasta=2026-11-20").get_data(as_text=True)
+    assert ">50.00<" in html
+    assert "▲ +50.00" in html and "0.00 del 16 oct – 2 nov 2026" in html
+    assert "77.8% promotores" in html  # 7 de 9 en el total
+
+
+def test_plazo_de_contacto():
+    hora = 3_600_000
+    assert nps_sistemas._plazo(0, 10 * hora) == {"vencido": False, "texto": "Vence en 38 h"}
+    assert nps_sistemas._plazo(0, 60 * hora) == {"vencido": True, "texto": "Fuera de plazo · hace 12 h"}
+    assert nps_sistemas._plazo(0, 148 * hora)["texto"] == "Fuera de plazo · hace 4 días"
+
+
+def test_filtro_fuera_de_plazo(cliente, monkeypatch):
+    client, _ = cliente
+    viejo = int(datetime.now(NY).timestamp() * 1000) - 72 * 3_600_000
+    todos = _respuestas_falsas()
+    todos["compinche"]["respuestas"].append(
+        {"id": "d2", "telefono": "+1999", "nombre": "Olvidado", "puntaje": 3.0, "comentario": "", "creado_ms": viejo}
+    )
+    monkeypatch.setattr(multiadmin_nps, "listar_todos", lambda d, h, claves=None: todos)
+    html = client.get("/nps-sistemas/detractores?estado=fuera_plazo").get_data(as_text=True)
+    assert "Olvidado" in html and "Erick" not in html
+    assert "Fuera de plazo · hace 24 h" in html
+
+
+def test_pestana_informes(cliente):
+    client, _ = cliente
+    html = client.get("/nps-sistemas/informes?prueba=1").get_data(as_text=True)
+    assert "Generar informe" in html and "Informes generados" in html
+    assert 'aria-current="page"' in html and "Editar criterio" in html

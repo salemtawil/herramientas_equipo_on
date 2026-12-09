@@ -372,6 +372,13 @@ Cómo funciona:
 
 `/nps-sistemas/` muestra el NPS semanal de los 8 sistemas del multiadmin (Compinche, Paripe, Ready4Drive, Complice, Camarada, Secuaz, Chispita y OffersFlow) y la lista de detractores (puntaje de 0 a 6) para darles seguimiento.
 
+La herramienta se organiza en cuatro pestañas, siguiendo el ciclo de gestión del NPS:
+
+- **Resumen** (`/nps-sistemas/`): NPS general con el cambio en puntos frente al periodo anterior de la misma duración, reparto de promotores, pasivos y detractores, tabla por sistema y tendencia semanal. El cambio solo se muestra cuando ambos periodos tienen al menos 5 respuestas.
+- **Seguimiento de detractores** (`/nps-sistemas/detractores`): el ciclo interno. Cada detractor pendiente muestra cuánto falta para el plazo de 48 h desde que respondió o desde cuándo está fuera de plazo; hay filtro «Pendientes fuera de plazo». Resuelto significa que el usuario confirmó que su problema quedó solucionado.
+- **Voz del usuario** (`/nps-sistemas/comentarios`): el ciclo externo. Comentarios por puntaje y sugerencias para revisar y escalar a Gerencia o Dev.
+- **Informes** (`/nps-sistemas/informes`): el informe ejecutivo con IA y su criterio.
+
 Puesta en marcha:
 
 1. Ejecuta `supabase_nps_followups.sql` una sola vez en el editor SQL de Supabase.
@@ -379,7 +386,7 @@ Puesta en marcha:
 
 Cómo funciona:
 
-- **Periodo y sistemas**: NPS por sistema, Comentarios y el informe usan el mismo selector: fechas Desde/Hasta (máximo 180 días), atajos (últimas 4/8/12 semanas, este mes, mes anterior) y casillas de sistemas (sin marcar = los 8). Solo se consultan los sistemas elegidos. El informe admite además el tipo «Personalizado», que se compara con el periodo anterior de la misma duración; si `nps_ai_reports` ya existía, vuelve a ejecutar `supabase_nps_ai.sql` para que acepte ese tipo.
+- **Periodo y sistemas**: las pestañas comparten el mismo selector, que se conserva al cambiar de pestaña: fechas Desde/Hasta (máximo 180 días), atajos (últimas 4/8/12 semanas, este mes, mes anterior) y casillas de sistemas (sin marcar = los 8). Solo se consultan los sistemas elegidos. El informe admite además el tipo «Personalizado», que se compara con el periodo anterior de la misma duración; si `nps_ai_reports` ya existía, vuelve a ejecutar `supabase_nps_ai.sql` para que acepte ese tipo.
 - **Lectura en vivo**: cada carga consulta en paralelo `GET /projects/<clave>/nps` de cada sistema, con un timeout de 20 s por sistema. Si un sistema falla, se muestra un aviso en su fila y el resto se ve normal. Complice (`veho`) no acepta fechas, así que se filtra del lado de la app.
 - **Cálculo**: usa las mismas escalas que el multiadmin. Promotor es 9–10, pasivo 7–8 y detractor 0–6. NPS = % promotores − % detractores. Las semanas van de lunes a domingo en hora de Nueva York. Las celdas con menos de 5 respuestas se ven en gris.
 - **Seguimiento**: en Supabase (`nps_followups`) solo se guardan el estado (pendiente, contactado o resuelto), la nota, quién lo atendió y una copia del detractor.

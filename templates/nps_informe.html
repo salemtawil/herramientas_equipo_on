@@ -15,7 +15,7 @@
 {% set total = datos.total %}
 
 <nav class="informe-barra" aria-label="Acciones del informe">
-  <a href="{{ url_for('nps_sistemas.index', **({'prueba': '1'} if prueba else {})) }}#informes">← Volver a NPS</a>
+  <a href="{{ url_for('nps_sistemas.informes', **({'prueba': '1'} if prueba else {})) }}">← Volver a Informes</a>
   <button type="button" data-ac-imprimir>Descargar PDF</button>
   <span>En la ventana de impresión elige «Guardar como PDF».{% if prueba %} Modo prueba: este informe no está guardado en Supabase.{% endif %}</span>
 </nav>
