@@ -106,7 +106,7 @@ def forma_mensajes(mensajes):
 
 def tiene_mensajes_de_agente(mensajes):
     """Solo cuentan las respuestas escritas del agente: un chat atendido solo con audios no es auditable."""
-    return any(m.get("message_type") == MENSAJE_SALIENTE and _texto(m) for m in mensajes_utiles(mensajes))
+    return any(m.get("message_type") == MENSAJE_SALIENTE and _texto(m) and not es_bot(m) for m in mensajes_utiles(mensajes))
 
 
 def construir_transcripcion(mensajes, tz_name, max_chars=6000):
@@ -140,7 +140,7 @@ _RE_ASIGNACION = re.compile(r"(?:assigned to|asignad[oa] a)\s+(.+?)(?:\s+(?:by|p
 _RE_ASIGNACION_EQUIPO = re.compile(
     r"(?:assigned to\s+.+?\s+team\b|asignad[oa] al equipo\b|asignad[oa] a(?:l)? equipo\b)", re.IGNORECASE
 )
-_RE_AUTOASIGNACION = re.compile(r"^(.+?)\s+(?:self-assigned|se auto-?asign)", re.IGNORECASE)
+_RE_AUTOASIGNACION = re.compile(r"^(.+?)\s+(?:self-assigned|se auto-?asign|auto-?asignad[oa])", re.IGNORECASE)
 _RE_RESOLUCION = re.compile(r"resolved|resuelt", re.IGNORECASE)
 _RE_RESUELTO_POR = re.compile(r"(?:by|por)\s+(.+?)\.?$", re.IGNORECASE)
 _RE_AUTOMATICO = re.compile(r"automatic|automátic", re.IGNORECASE)
@@ -163,8 +163,18 @@ def _remitente(mensaje):
     return sender if isinstance(sender, dict) else {}
 
 
+TIPOS_BOT = ("agent_bot", "agentbot", "captain_assistant")
+
+
+def es_bot(mensaje):
+    """Mensaje de un bot de Chatwoot (p. ej. «Alejandro», que no es el agente humano del mismo nombre)."""
+    return str(_remitente(mensaje).get("type") or "").lower() in TIPOS_BOT
+
+
 def _es_respuesta_agente(mensaje, agente_id=None):
     if mensaje.get("message_type") != MENSAJE_SALIENTE or mensaje.get("private") or not _texto(mensaje):
+        return False
+    if es_bot(mensaje):
         return False
     return agente_id is None or _remitente(mensaje).get("id") == agente_id
 
@@ -195,6 +205,8 @@ def _autor_v2(mensaje):
     if tipo == MENSAJE_ENTRANTE:
         return "Cliente"
     nombre = _remitente(mensaje).get("name") or "sin nombre"
+    if es_bot(mensaje):
+        return f"Nota del bot ({nombre})" if mensaje.get("private") else f"Bot ({nombre})"
     return f"Nota interna ({nombre})" if mensaje.get("private") else f"Agente ({nombre})"
 
 
@@ -216,7 +228,8 @@ def _asignado_a(mensaje):
     texto = _texto(mensaje)
     if _RE_ASIGNACION_EQUIPO.search(texto):
         return None
-    coincidencia = _RE_ASIGNACION.search(texto) or _RE_AUTOASIGNACION.search(texto)
+    # «Jose auto-asignado a esta conversación» no es una asignación a «esta conversación».
+    coincidencia = _RE_AUTOASIGNACION.search(texto) or _RE_ASIGNACION.search(texto)
     return coincidencia.group(1).strip().rstrip(".") if coincidencia else None
 
 
@@ -351,6 +364,28 @@ def _inactividad(ordenados, agente_nombre):
     return resultado
 
 
+def hay_interaccion(mensajes, periodo):
+    """Hubo atención humana con el cliente: en el período del agente hay un mensaje del cliente (o uno que
+    esperaba respuesta al empezar el período) y una respuesta escrita de una persona, no del bot.
+
+    Un chat que solo atendió el bot, una encuesta sin respuesta o un cliente que solo habló con el bot antes del
+    traspaso no son auditables. Sin período inferido se mira todo el chat.
+    """
+    ordenados = _ordenados(mensajes)
+    tramo = _tramo(ordenados, periodo) if (periodo or {}).get("desde") else ordenados
+    if not any(_es_respuesta_agente(m) for m in tramo):
+        return False
+    if any(_es_cliente(m) for m in tramo):
+        return True
+    # Cliente que esperaba al empezar el período: escribió después de la última respuesta (del bot o de alguien).
+    for mensaje in reversed(ordenados[: ordenados.index(tramo[0])] if tramo else []):
+        if mensaje.get("message_type") == MENSAJE_SALIENTE and not mensaje.get("private") and _texto(mensaje):
+            return False
+        if _es_cliente(mensaje):
+            return True
+    return False
+
+
 def metricas_tiempos(mensajes, periodo, agente_id, agente_nombre=""):
     """Tiempos del chat en segundos, con los ids de los mensajes que los originan.
 
@@ -361,7 +396,7 @@ def metricas_tiempos(mensajes, periodo, agente_id, agente_nombre=""):
     tramo = _tramo(ordenados, periodo)
     if not agente_nombre:
         agente_nombre = next(
-            (_remitente(m).get("name") for m in ordenados if _remitente(m).get("id") == agente_id), ""
+            (_remitente(m).get("name") for m in ordenados if _remitente(m).get("id") == agente_id and not es_bot(m)), ""
         )
     return {
         "primera_respuesta": _primera_respuesta(ordenados),

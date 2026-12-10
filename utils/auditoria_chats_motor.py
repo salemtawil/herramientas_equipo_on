@@ -38,6 +38,7 @@ from utils.auditoria_chats_transcripcion import (
     construir_transcripcion_v2,
     es_llamada,
     forma_mensajes,
+    hay_interaccion,
     ids_mensajes,
     metricas_tiempos,
     periodo_agente,
@@ -429,19 +430,23 @@ def _leer_chat(store, lote_id, chatwoot):
         return _respuesta(store, lote_id, "error", f"No se pudo leer el chat #{chat['conversation_id']}: {exc}")
 
     detalle = dict(chat.get("detalle") or {}, forma=forma_mensajes(mensajes))
+    es_qa = es_lote_qa(store.obtener_lote(lote_id))
+    periodo = periodo_agente(mensajes, chat.get("agente_id"), chat.get("agente_nombre")) if es_qa else None
     motivo = None
     if es_llamada(mensajes):
         motivo, texto = "llamada", "es una llamada"
     elif not tiene_mensajes_de_agente(mensajes):
         motivo, texto = "sin_respuesta_escrita", "sin respuesta escrita del agente"
+    elif es_qa and not hay_interaccion(mensajes, periodo):
+        # Lo atendió solo el bot, el cliente no volvió a escribir tras el traspaso o no hubo cliente.
+        motivo, texto = "sin_interaccion", "no tuvo interacción entre el agente y el cliente"
     if motivo:
         detalle["motivo_descarte"] = motivo
         store.actualizar_chat(chat["id"], {"estado": "descartado", "transcripcion_tmp": None, "detalle": detalle})
         _reponer_desde_reserva(store, lote_id, chat)
         return _respuesta(store, lote_id, "lectura", f"Chat #{chat['conversation_id']} {texto}; se reemplaza.")
 
-    if es_lote_qa(store.obtener_lote(lote_id)):
-        periodo = periodo_agente(mensajes, chat.get("agente_id"), chat.get("agente_nombre"))
+    if es_qa:
         detalle.update(
             periodo=periodo,
             metricas=metricas_tiempos(mensajes, periodo, chat.get("agente_id"), chat.get("agente_nombre") or ""),

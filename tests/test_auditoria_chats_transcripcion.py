@@ -281,3 +281,84 @@ def test_asignacion_a_un_equipo_no_corta_el_periodo():
     periodo = periodo_agente(mensajes, 7, "Ana Pérez")
     assert periodo == {"desde": "m2", "hasta": None, "inferido": True}
     assert metricas_tiempos(mensajes, periodo, 7)["primera_respuesta_agente"]["segundos"] == 55
+
+
+# --- Chats que atiende primero el bot (Alejandro, agent_bot) ---
+
+from utils.auditoria_chats_transcripcion import hay_interaccion  # noqa: E402
+
+BOT = {"id": 2, "name": "Alejandro", "type": "agent_bot"}
+ALEJANDRO = {"id": 14, "name": "Alejandro", "type": "user"}
+FABIO_BOT = {"id": 7, "name": "Fabio", "type": "agent_bot"}  # mismo id que Ana, pero es un bot
+JOSE = {"id": 30, "name": "Jose Urbina", "type": "user"}
+
+
+def _chat_con_bot(despues):
+    return [
+        _m(1, 0, 0, "Quiero una llamada", CLIENTE),
+        _m(2, 9, 1, "Hola, dejo registrado que quieres que te llamemos", BOT),
+        _m(3, 10, 1, "[BOT] Reason: El cliente solicita una llamada", BOT, private=True),
+        _m(4, 11, 1, "[Superagent · estado del caso] REQUIERE HUMANO", BOT, private=True),
+        _m(5, 12, 2, "La conversación fue reabierta por Alejandro"),
+        _m(6, 13, 2, "Asignado a Jose Urbina por Alejandro"),
+    ] + despues
+
+
+def test_transcripcion_distingue_al_bot_del_agente_alejandro():
+    mensajes = _chat_con_bot([_m(7, 60, 1, "Hola, soy Alejandro", ALEJANDRO)])
+    lineas = construir_transcripcion_v2(mensajes, "America/Caracas").splitlines()
+    assert "Bot (Alejandro): Hola, dejo registrado que quieres que te llamemos" in lineas[1]
+    assert "Nota del bot (Alejandro): [BOT] Reason" in lineas[2]
+    assert "Agente (Alejandro): Hola, soy Alejandro" in lineas[-1]
+
+
+def test_con_bot_el_periodo_empieza_cuando_lo_toma_el_humano_y_los_tiempos_no_cuentan_al_bot():
+    mensajes = _chat_con_bot([_m(7, 73, 1, "Hola, ¿me das tu teléfono?", JOSE), _m(8, 90, 0, "Sí", CLIENTE)])
+    periodo = periodo_agente(mensajes, 30, "Jose Urbina")
+    assert periodo["desde"] == "m6"
+    metricas = metricas_tiempos(mensajes, periodo, 30)
+    assert metricas["primera_respuesta"] == {"segundos": 73, "desde": "m1", "hasta": "m7"}
+    assert hay_interaccion(mensajes, periodo)
+
+
+def test_bot_con_el_mismo_id_que_el_agente_no_cuenta_como_el_agente():
+    mensajes = [_m(1, 0, 0, "Hola", CLIENTE), _m(2, 5, 1, "Soy el bot", FABIO_BOT), _m(3, 300, 1, "Hola, soy Ana", ANA)]
+    periodo = periodo_agente(mensajes, 7, "Ana Pérez")
+    assert periodo["desde"] == "m3"
+    assert metricas_tiempos(mensajes, periodo, 7)["primera_respuesta"]["hasta"] == "m3"
+
+
+def test_autoasignacion_en_espanol_no_corta_el_periodo():
+    mensajes = [
+        _m(1, 0, 0, "Hola", CLIENTE),
+        _m(2, 5, 2, "Jose Urbina auto-asignado a esta conversación"),
+        _m(3, 30, 1, "Hola, ¿en qué te ayudo?", JOSE),
+        _m(4, 60, 0, "Pausa", CLIENTE),
+    ]
+    assert periodo_agente(mensajes, 30, "Jose Urbina") == {"desde": "m2", "hasta": None, "inferido": True}
+
+
+def test_sin_interaccion_si_el_cliente_solo_hablo_con_el_bot():
+    mensajes = _chat_con_bot([_m(7, 73, 1, "Hola, ¿me das tu teléfono?", JOSE), _m(8, 400, 1, "¿Sigues en línea?", JOSE)])
+    assert not hay_interaccion(mensajes, periodo_agente(mensajes, 30, "Jose Urbina"))
+
+
+def test_sin_interaccion_si_el_agente_solo_envio_un_mensaje_sin_cliente():
+    mensajes = [_m(1, 0, 1, "Hola, queremos conocer tu experiencia", JOSE), _m(2, 1, 2, "Jose Urbina auto-asignado a esta conversación")]
+    assert not hay_interaccion(mensajes, periodo_agente(mensajes, 30, "Jose Urbina"))
+
+
+def test_sin_interaccion_si_solo_respondio_el_bot_aunque_el_agente_se_llame_igual():
+    mensajes = [_m(1, 0, 0, "Hola", CLIENTE), _m(2, 5, 1, "Hola, te ayudo", BOT), _m(3, 30, 0, "Gracias", CLIENTE)]
+    assert not hay_interaccion(mensajes, periodo_agente(mensajes, 14, "Alejandro"))
+
+
+def test_hay_interaccion_si_el_agente_responde_al_cliente_que_esperaba():
+    mensajes = [_m(1, 0, 0, "Necesito ayuda", CLIENTE), _m(2, 600, 2, "Assigned to Ana Pérez by Admin"), _m(3, 650, 1, "Hola, te ayudo", ANA)]
+    assert hay_interaccion(mensajes, periodo_agente(mensajes, 7, "Ana Pérez"))
+
+
+def test_sin_periodo_inferido_mira_todo_el_chat():
+    mensajes = [_m(1, 0, 0, "Hola"), _m(2, 30, 1, "Buenos días")]
+    assert hay_interaccion(mensajes, {"desde": None, "hasta": None, "inferido": False})
+    assert not hay_interaccion([_m(1, 0, 0, "Hola"), _m(2, 30, 1, "Hola", BOT)], {"desde": None, "hasta": None, "inferido": False})

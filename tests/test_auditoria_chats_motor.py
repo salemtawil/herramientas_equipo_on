@@ -1251,3 +1251,31 @@ def test_lote_especifico_audita_solo_los_chats_pedidos(monkeypatch):
     assert lote["since"] == BASE_TS + 101 and lote["until"] == BASE_TS + 102
     omitidos = {o["id"]: o["motivo"] for o in lote["alcance_detalle"]["omitidos"]}
     assert omitidos == {200: "sin agente asignado", 300: "ya se auditó en otro lote", 404: "no se pudo leer en Chatwoot"}
+
+
+def test_lote_qa_descarta_chats_sin_interaccion_con_el_agente_y_repone(monkeypatch):
+    monkeypatch.delenv("AUDITORIA_CHATS_MANUAL_VERSION", raising=False)
+    store = _store_qa()
+    ia = IAFalsaQA()
+    monkeypatch.setattr(motor, "completar_json", ia)
+    bot = {"id": 2, "name": "Alejandro", "type": "agent_bot"}
+
+    class ChatwootConBot(ChatwootFalso):
+        def mensajes_de_conversacion(self, conversation_id, max_paginas=5):
+            self.lecturas.append(conversation_id)
+            if conversation_id == 101:  # el cliente solo habló con el bot; la agente escribe y nadie responde
+                ana = {"id": 1, "name": "Ana Pérez", "type": "user"}
+                return [
+                    {"id": 1, "message_type": 0, "content": "Hola", "created_at": BASE_TS},
+                    {"id": 2, "message_type": 1, "content": "Hola, te ayudo", "created_at": BASE_TS + 5, "sender": bot},
+                    {"id": 3, "message_type": 1, "content": "Hola, ¿sigues?", "created_at": BASE_TS + 90, "sender": ana},
+                ]
+            return _mensajes()
+
+    lote = _crear(store, chats_por_agente=1, agentes=AGENTES[:1], pauta_version=PAUTA_VERSION_QA)
+    paso = _correr_contando(store, lote["id"], ChatwootConBot({1: [101, 102]}), ia)
+    assert paso["accion"] == "fin"
+    chats = {c["conversation_id"]: c for c in store.listar_chats(lote["id"])}
+    assert chats[101]["estado"] == "descartado"
+    assert chats[101]["detalle"]["motivo_descarte"] == "sin_interaccion"
+    assert chats[102]["estado"] == "auditado"
