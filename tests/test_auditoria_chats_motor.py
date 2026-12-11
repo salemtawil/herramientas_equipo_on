@@ -103,8 +103,8 @@ def test_resolver_agentes_por_turno_y_aviso_sin_cruce():
 
 def test_crear_lote_limita_chats_y_guarda_datos():
     store = MemoriaAuditoriaStore()
-    lote = _crear(store, chats_por_agente=50)
-    assert lote["chats_por_agente"] == 20
+    lote = _crear(store, chats_por_agente=5000)
+    assert lote["chats_por_agente"] == motor.TOPE_TODOS_LOS_CHATS
     assert lote["estado"] == "muestreando"
     assert lote["modelo"] == "modelo-prueba"
     assert lote["pauta_version"] == "1"
@@ -1364,3 +1364,40 @@ def test_contar_chats_por_tramos_de_paginas():
     segundo = motor.contar_chats_de_agente(store, chatwoot, 1, desde, hasta, desde_pagina=3, paginas=2)
     assert segundo["chats"] == 10 and segundo["siguiente_pagina"] is None
     assert sorted(primero["ids"] + segundo["ids"]) == list(range(100, 160))
+
+
+def test_cantidad_mayor_a_la_muestra_rapida_lista_todo_el_periodo(monkeypatch):
+    _ia_ok(monkeypatch)
+    monkeypatch.setattr(motor, "PAGINAS_POR_CONTEO", 2)
+    store = MemoriaAuditoriaStore()
+    lote = _crear(store, chats_por_agente=40, agentes=AGENTES[:1])
+    assert lote["chats_por_agente"] == 40
+    assert lote["alcance_detalle"]["periodo_completo"] is True
+    assert "todos los chats" not in lote["etiqueta"]
+
+    ids = list(range(1000, 1000 + 25 * 12))
+    chatwoot = ChatwootFalso({1: ids})
+    while store.obtener_lote(lote["id"])["estado"] == "muestreando":
+        motor.ejecutar_paso(store, lote["id"], chatwoot, CONFIG_IA, rng=random.Random(0))
+    elegidos = [c["conversation_id"] for c in store.listar_chats(lote["id"])]
+    reserva = [r["id"] for r in store.obtener_lote(lote["id"])["reservas"]["1"]]
+    assert len(elegidos) == 40 and len(reserva) == 260
+    assert sorted(elegidos + reserva) == ids
+    assert max(elegidos) > 1000 + 25 * 6  # al azar en todo el período, no solo los primeros listados
+
+
+def test_cantidad_especifica_repone_descartados_hasta_completarla(monkeypatch):
+    _ia_ok(monkeypatch)
+    store = MemoriaAuditoriaStore()
+    lote = _crear(store, chats_por_agente=25, agentes=AGENTES[:1])
+    ids = list(range(1000, 1060))
+    chatwoot = ChatwootFalso({1: ids}, sin_agente=set(ids[::2]))  # la mitad no cuenta
+    _correr(store, lote["id"], chatwoot, maximo=1000)
+    auditados = [c for c in store.listar_chats(lote["id"]) if c["estado"] == "auditado"]
+    assert len(auditados) == 25
+
+
+def test_muestra_rapida_sigue_igual():
+    store = MemoriaAuditoriaStore()
+    lote = _crear(store, chats_por_agente=20)
+    assert "periodo_completo" not in lote["alcance_detalle"]

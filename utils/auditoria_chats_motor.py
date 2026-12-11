@@ -175,7 +175,10 @@ def crear_lote(
             chats_por_agente = int(chats_por_agente)
         except (TypeError, ValueError):
             chats_por_agente = CHATS_POR_AGENTE_DEFAULT
-        chats_por_agente = max(1, min(CHATS_POR_AGENTE_MAX, chats_por_agente))
+        chats_por_agente = max(1, min(TOPE_TODOS_LOS_CHATS, chats_por_agente))
+        if chats_por_agente > CHATS_POR_AGENTE_MAX:
+            # Más que la muestra rápida: se lista todo el período para elegir al azar entre todos sus chats.
+            detalle["periodo_completo"] = True
 
     descripcion = {"todos": "Todos los agentes", "turno": f"Turno {detalle.get('turno', '')}".strip()}.get(
         alcance, f"{len(agentes)} agentes"
@@ -358,50 +361,59 @@ def _marcar_muestreado(store, lote, agente, encontrados, elegidos, cambios=None)
     store.actualizar_lote(lote["id"], cambios)
 
 
-def _listar_todos_los_chats(store, lote, agente, chatwoot, since, until, bandejas):
-    """Lote «todos los chats»: agrega por tramos de páginas todos los chats del agente que aún no se auditaron.
+def _listar_todos_los_chats(store, lote, agente, chatwoot, since, until, bandejas, rng):
+    """Lista por tramos de páginas todos los chats sin auditar del agente en el período.
 
-    Las llamadas y los chats sin interacción se descartan después, al leerlos, con las reglas de siempre.
+    «Todos los chats»: se agregan todos (hasta el tope). Cantidad específica: al terminar de listar se eligen
+    al azar entre todo el período y el resto queda de reserva para reponer los que se descarten al leerlos
+    (llamadas, sin respuesta escrita o sin interacción), así se auditan los que se pidieron.
     """
     actual = store.obtener_lote(lote["id"]) or lote
     detalle = dict(actual.get("alcance_detalle") or {})
+    todos = bool(detalle.get("todos_los_chats"))
     listado = dict(detalle.get("listado") or {})
-    avance = dict(listado.get(str(agente["id"])) or {"pagina": 1, "encontrados": 0, "agregados": 0})
+    avance = dict(listado.get(str(agente["id"])) or {"pagina": 1, "encontrados": 0, "candidatos": []})
+    candidatos = list(avance.get("candidatos") or [])
 
     conversaciones, siguiente = _conversaciones_de_agente(
         chatwoot, agente["id"], since, until, bandejas, PAGINAS_POR_CONTEO, int(avance["pagina"])
     )
     por_id = {int(c["id"]): c for c in conversaciones if c.get("id") is not None}
     ya_auditadas = store.conversaciones_auditadas(list(por_id))
-    nuevas = [por_id[cid] for cid in sorted(por_id) if cid not in ya_auditadas]
-    cupo = max(0, int(actual.get("chats_por_agente") or TOPE_TODOS_LOS_CHATS) - int(avance["agregados"]))
-    nuevas = nuevas[:cupo]
-    store.insertar_chats([_fila_chat(lote, agente, c) for c in nuevas])
+    vistos = {int(c["id"]) for c in candidatos}
+    candidatos.extend(
+        {"id": cid, "created_at": por_id[cid].get("created_at"), "inbox_id": por_id[cid].get("inbox_id")}
+        for cid in sorted(por_id)
+        if cid not in ya_auditadas and cid not in vistos
+    )
+    encontrados = int(avance["encontrados"]) + len(por_id)
+    tope = int(actual.get("chats_por_agente") or TOPE_TODOS_LOS_CHATS)
 
-    avance = {
-        "pagina": siguiente,
-        "encontrados": int(avance["encontrados"]) + len(por_id),
-        "agregados": int(avance["agregados"]) + len(nuevas),
-    }
-    if siguiente and len(nuevas) < cupo:
-        listado[str(agente["id"])] = avance
+    if siguiente and not (todos and len(candidatos) >= tope):
+        listado[str(agente["id"])] = {"pagina": siguiente, "encontrados": encontrados, "candidatos": candidatos}
         store.actualizar_lote(lote["id"], {"alcance_detalle": dict(detalle, listado=listado)})
-        return f"{agente.get('nombre')}: {avance['agregados']} chats agregados; se sigue listando."
+        return f"{agente.get('nombre')}: {len(candidatos)} chats sin auditar listados; se sigue listando."
 
+    if not todos:
+        rng.shuffle(candidatos)
+    elegidos, reserva = candidatos[:tope], ([] if todos else candidatos[tope:])
+    store.insertar_chats([_fila_chat(lote, agente, c) for c in elegidos])
+    reservas = dict(actual.get("reservas") or {})
+    reservas[str(agente["id"])] = reserva
     listado.pop(str(agente["id"]), None)
     _marcar_muestreado(
-        store, lote, agente, avance["encontrados"], avance["agregados"],
-        {"alcance_detalle": dict(detalle, listado=listado)},
+        store, lote, agente, len(candidatos), len(elegidos),
+        {"alcance_detalle": dict(detalle, listado=listado), "reservas": reservas},
     )
-    return f"{agente.get('nombre')}: {avance['agregados']} chats por auditar de {avance['encontrados']} en el período."
+    return f"{agente.get('nombre')}: {len(elegidos)} chats elegidos de {len(candidatos)} sin auditar en el período."
 
 
 def _muestrear_agente(store, lote, agente, chatwoot, rng):
     since, until = int(lote["since"]), int(lote["until"])
     detalle = lote.get("alcance_detalle") or {}
     bandejas = [int(b) for b in detalle.get("bandejas") or []]
-    if detalle.get("todos_los_chats"):
-        return _listar_todos_los_chats(store, lote, agente, chatwoot, since, until, bandejas)
+    if detalle.get("todos_los_chats") or detalle.get("periodo_completo"):
+        return _listar_todos_los_chats(store, lote, agente, chatwoot, since, until, bandejas, rng)
     conversaciones, _ = _conversaciones_de_agente(chatwoot, agente["id"], since, until, bandejas, MAX_PAGINAS_MUESTREO)
 
     # Otra pestaña pudo muestrear este agente mientras se listaban sus chats.

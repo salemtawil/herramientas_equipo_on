@@ -49,7 +49,12 @@
       if (!marcados) {
         texto = "Marca los agentes o turnos completos que quieres auditar.";
       } else {
-        texto = marcados + (marcados === 1 ? " agente" : " agentes") + " · " + total + " chats";
+        texto = marcados + (marcados === 1 ? " agente" : " agentes") + " · " + total + " chats a auditar (" + total * 2 + " llamadas a la IA)";
+        const rapida = parseInt(campoChats && campoChats.getAttribute("data-ac-rapida"), 10) || 0;
+        const maxAgentes = parseInt(todosChats && todosChats.getAttribute("data-ac-max-agentes"), 10) || 0;
+        if (rapida && porAgente > rapida && maxAgentes && marcados > maxAgentes) {
+          texto += " · ⚠ con más de " + rapida + " chats por agente marca hasta " + maxAgentes + " agentes";
+        }
         if (cupo > 0 && total > cupo) {
           const dias = Math.ceil(total / cupo);
           texto += " · ⚠ supera el cupo diario de la IA (~" + cupo + "/día): el lote tardará unos " + dias + " días";
@@ -58,7 +63,7 @@
         }
       }
       resumen.textContent = texto;
-      resumen.classList.toggle("is-warning", cupo > 0 && total > cupo);
+      resumen.classList.toggle("is-warning", cupo > 0 && total > cupo || texto.includes("marca hasta"));
     }
 
     function refrescar() {
@@ -176,7 +181,7 @@
       const cuerpo = tabla.createTBody();
       const nota = document.createElement("p");
       nota.className = "small";
-      nota.textContent = "Se leen todos los chats del agente y se aplican las reglas de los lotes: no cuentan los ya auditados, las llamadas, los chats sin respuesta escrita del agente ni los que no tuvieron interacción real agente-cliente (por ejemplo, atendidos solo por el bot). No se guarda nada.";
+      nota.textContent = "Se leen todos los chats del agente y se aplican las reglas de los lotes: no cuentan los ya auditados, las llamadas, los chats sin respuesta escrita del agente ni los que no tuvieron interacción real agente-cliente (por ejemplo, atendidos solo por el bot). No se guarda nada. Con ese número decide cuántos auditar en «Chats por agente a auditar» o marca «Todos los chats auditables».";
       salida.hidden = false;
       salida.replaceChildren(tabla, nota);
 

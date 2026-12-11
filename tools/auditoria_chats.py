@@ -266,6 +266,7 @@ def index():
         fecha_fin=fin.isoformat(),
         chats_por_agente=motor.CHATS_POR_AGENTE_DEFAULT,
         chats_por_agente_max=motor.CHATS_POR_AGENTE_MAX,
+        chats_por_agente_tope=motor.TOPE_TODOS_LOS_CHATS,
         error_store=error_store,
         error_chatwoot=error_chatwoot,
         ia_activa=config_ia["activa"],
@@ -316,10 +317,12 @@ def crear():
         return redirect(url_for("auditoria_chats.index"))
 
     todos_los_chats = request.form.get("todos_los_chats") == "1"
-    if todos_los_chats and len(agentes) > motor.MAX_AGENTES_TODOS_LOS_CHATS:
+    cantidad = request.form.get("chats_por_agente", "")
+    grande = todos_los_chats or (cantidad.isdigit() and int(cantidad) > motor.CHATS_POR_AGENTE_MAX)
+    if grande and len(agentes) > motor.MAX_AGENTES_TODOS_LOS_CHATS:
         flash(
-            f"«Todos los chats del período» admite hasta {motor.MAX_AGENTES_TODOS_LOS_CHATS} agentes por lote. "
-            "Marca menos agentes o usa una muestra.",
+            f"Para más de {motor.CHATS_POR_AGENTE_MAX} chats por agente o todos sus chats, marca hasta "
+            f"{motor.MAX_AGENTES_TODOS_LOS_CHATS} agentes por lote.",
             "warning",
         )
         return redirect(url_for("auditoria_chats.index"))

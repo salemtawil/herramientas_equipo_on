@@ -81,13 +81,14 @@
 
       <div class="row-2 top-space">
         <div>
-          <label class="small" for="ac-chats">Chats por agente (máx. {{ chats_por_agente_max }})</label>
-          <input type="number" id="ac-chats" name="chats_por_agente" min="1" max="{{ chats_por_agente_max }}" value="{{ chats_por_agente }}" required data-ac-chats>
+          <label class="small" for="ac-chats">Chats por agente a auditar</label>
+          <input type="number" id="ac-chats" name="chats_por_agente" min="1" max="{{ chats_por_agente_tope }}" value="{{ chats_por_agente }}" required data-ac-chats data-ac-rapida="{{ chats_por_agente_max }}">
         </div>
       </div>
+      <p class="small">Hasta {{ chats_por_agente_max }} por agente es una muestra rápida para cualquier cantidad de agentes. Para más (hasta {{ chats_por_agente_tope }}), marca hasta {{ max_agentes_todos_los_chats }} agentes: se lista todo el período y se eligen al azar entre todos sus chats; los que no cuentan se reemplazan. Cada chat auditado usa 2 llamadas a la IA.</p>
       <div class="top-space">
         <label class="ac-casilla"><input type="checkbox" name="todos_los_chats" value="1" data-ac-todos-chats data-ac-max-agentes="{{ max_agentes_todos_los_chats }}"> Todos los chats auditables del período</label>
-        <p class="small">Para la nota real del agente en el período: se auditan todos sus chats que cumplan las reglas (con interacción real agente-cliente, sin llamadas ni chats ya auditados). Admite hasta {{ max_agentes_todos_los_chats }} agentes por lote; usa «Contar chats auditables» para ver cuántos son antes de crearlo.</p>
+        <p class="small">En vez de una cantidad, audita todos sus chats que cumplan las reglas (con interacción real agente-cliente, sin llamadas ni chats ya auditados). Usa primero «Contar chats auditables» para ver cuántos son y decidir.</p>
         <div class="actions ac-solo-js-flex">
           <button type="button" class="btn secondary" data-ac-contar data-url="{{ url_for('auditoria_chats.contar_chats') }}" data-url-analizar="{{ url_for('auditoria_chats.analizar_auditables') }}" data-ac-tanda="{{ max_chats_por_analisis }}">Contar chats auditables de los agentes marcados</button>
         </div>

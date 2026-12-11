@@ -979,3 +979,14 @@ def test_analizar_auditables_limita_la_tanda(entorno, cliente, monkeypatch):
     monkeypatch.setattr(herramienta.motor, "MAX_CHATS_POR_ANALISIS", 1)
     respuesta = cliente.post("/auditoria-chats/conteo/analizar", data={"agente_id": "1", "ids": ["10", "11"]})
     assert respuesta.status_code == 400
+
+
+def test_crear_lote_cantidad_grande_limita_agentes(entorno, cliente, monkeypatch):
+    monkeypatch.setattr(herramienta.motor, "MAX_AGENTES_TODOS_LOS_CHATS", 1)
+    _crear_lote(cliente, alcance="todos", chats_por_agente="150")
+    assert entorno.listar_lotes() == []
+
+
+def test_crear_lote_cantidad_grande_con_pocos_agentes(entorno, cliente):
+    _crear_lote(cliente, alcance="turno", turno="Mañana", chats_por_agente="150")
+    assert entorno.listar_lotes()[0]["chats_por_agente"] == 150
