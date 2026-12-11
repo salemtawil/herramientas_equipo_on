@@ -3,6 +3,7 @@
 import random
 import re
 import unicodedata
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, time, timedelta, timezone
 
 from utils.auditoria_chats_pauta import (
@@ -49,6 +50,14 @@ from utils.ia_chat import IAConfigError, IARateLimitError, IARespuestaError, IAT
 
 CHATS_POR_AGENTE_DEFAULT = 10
 CHATS_POR_AGENTE_MAX = 20
+# «Todos los chats del período»: tope de seguridad de chats por agente (antes de descartar llamadas y chats sin
+# interacción) y máximo de agentes por lote. El listado avanza de a PAGINAS_POR_CONTEO páginas por paso.
+TOPE_TODOS_LOS_CHATS = 1500
+MAX_AGENTES_TODOS_LOS_CHATS = 5
+# Análisis previo de auditables: páginas de Chatwoot por pedido y lecturas de chats en paralelo.
+PAGINAS_POR_CONTEO = 15
+MAX_CHATS_POR_ANALISIS = 30
+HILOS_ANALISIS = 6
 MAX_PAGINAS_MUESTREO = 10
 # Lotes de chats específicos: tope de chats por lote y cuántos se consultan en Chatwoot por paso.
 MAX_CHATS_ESPECIFICOS = 50
@@ -157,15 +166,22 @@ def crear_lote(
 ):
     tz = _obtener_timezone(_timezone())
     detalle = _detalle_pauta(store, detalle, pauta_version)
-    try:
-        chats_por_agente = int(chats_por_agente)
-    except (TypeError, ValueError):
-        chats_por_agente = CHATS_POR_AGENTE_DEFAULT
-    chats_por_agente = max(1, min(CHATS_POR_AGENTE_MAX, chats_por_agente))
+    todos_los_chats = chats_por_agente == "todos"
+    if todos_los_chats:
+        detalle["todos_los_chats"] = True
+        chats_por_agente = TOPE_TODOS_LOS_CHATS
+    else:
+        try:
+            chats_por_agente = int(chats_por_agente)
+        except (TypeError, ValueError):
+            chats_por_agente = CHATS_POR_AGENTE_DEFAULT
+        chats_por_agente = max(1, min(CHATS_POR_AGENTE_MAX, chats_por_agente))
 
     descripcion = {"todos": "Todos los agentes", "turno": f"Turno {detalle.get('turno', '')}".strip()}.get(
         alcance, f"{len(agentes)} agentes"
     )
+    if todos_los_chats:
+        descripcion += " · todos los chats"
     return store.crear_lote(
         {
             "etiqueta": f"{since:%d/%m} – {until:%d/%m/%Y} · {descripcion}",
@@ -249,9 +265,11 @@ def _agente_ya_muestreado(store, lote_id, agente_id):
     return any(int(c.get("agente_id") or 0) == int(agente_id) for c in store.listar_chats(lote_id))
 
 
-def _muestrear_agente(store, lote, agente, chatwoot, rng):
-    since, until = int(lote["since"]), int(lote["until"])
-    bandejas = [int(b) for b in (lote.get("alcance_detalle") or {}).get("bandejas") or []]
+def _conversaciones_de_agente(chatwoot, agente_id, since, until, bandejas, max_paginas, desde_pagina=1):
+    """Conversaciones asignadas al agente en el rango exacto y las bandejas.
+
+    Devuelve también la siguiente página por leer, o None si ya no quedan.
+    """
     extra = {"inbox_ids": bandejas} if bandejas else {}
 
     def en_alcance(conversacion):
@@ -260,12 +278,131 @@ def _muestrear_agente(store, lote, agente, chatwoot, rng):
         bandeja = conversacion.get("inbox_id")
         return not bandejas or bandeja is None or int(bandeja) in bandejas
 
-    conversaciones = []
-    for pagina in range(1, MAX_PAGINAS_MUESTREO + 1):
-        resultado = chatwoot.conversaciones_de_agente(agente["id"], since, until, page=pagina, **extra)
+    conversaciones, siguiente = [], None
+    for pagina in range(desde_pagina, desde_pagina + max_paginas):
+        resultado = chatwoot.conversaciones_de_agente(agente_id, since, until, page=pagina, **extra)
         if not resultado:
             break
         conversaciones.extend(c for c in resultado if en_alcance(c))
+        siguiente = pagina + 1 if pagina == desde_pagina + max_paginas - 1 else None
+    return conversaciones, siguiente
+
+
+def rango_epochs(since, until):
+    """Fechas del formulario (date) a epochs del día completo en la zona horaria del equipo."""
+    tz = _obtener_timezone(_timezone())
+    return _epoch(since, time(0, 0, 0), tz), _epoch(until, time(23, 59, 59), tz)
+
+
+def contar_chats_de_agente(store, chatwoot, agente_id, since, until, bandejas=None, desde_pagina=1,
+                           paginas=PAGINAS_POR_CONTEO):
+    """Análisis previo, por tramos de páginas: chats del agente en el período y cuáles faltan por auditar."""
+    conversaciones, siguiente = _conversaciones_de_agente(
+        chatwoot, agente_id, int(since), int(until), [int(b) for b in bandejas or []], paginas, desde_pagina
+    )
+    ids = sorted({int(c["id"]) for c in conversaciones if c.get("id") is not None})
+    ya_auditados = store.conversaciones_auditadas(ids) if ids else set()
+    por_auditar = [i for i in ids if i not in ya_auditados]
+    return {
+        "chats": len(ids),
+        "ya_auditados": len(ids) - len(por_auditar),
+        "por_auditar": len(por_auditar),
+        "ids": por_auditar,
+        "siguiente_pagina": siguiente,
+        "incompleto": siguiente is not None,
+    }
+
+
+def motivo_descarte(mensajes, agente_id, agente_nombre, es_qa=True):
+    """Regla de los lotes para dejar fuera un chat ya leído: (motivo, texto, periodo del agente)."""
+    periodo = periodo_agente(mensajes, agente_id, agente_nombre) if es_qa else None
+    if es_llamada(mensajes):
+        return "llamada", "es una llamada", periodo
+    if not tiene_mensajes_de_agente(mensajes):
+        return "sin_respuesta_escrita", "sin respuesta escrita del agente", periodo
+    if es_qa and not hay_interaccion(mensajes, periodo):
+        # Lo atendió solo el bot, el cliente no volvió a escribir tras el traspaso o no hubo cliente.
+        return "sin_interaccion", "no tuvo interacción entre el agente y el cliente", periodo
+    return None, "", periodo
+
+
+def analizar_auditables(chatwoot, agente, ids, hilos=HILOS_ANALISIS):
+    """Lee cada chat y aplica las reglas de descarte de los lotes; no guarda nada."""
+    def revisar(conversation_id):
+        try:
+            mensajes = chatwoot.mensajes_de_conversacion(conversation_id)
+        except Exception:
+            return conversation_id, "no_leido"
+        motivo, _, _ = motivo_descarte(mensajes, agente["id"], agente.get("nombre") or "")
+        return conversation_id, motivo
+
+    auditables, no_leidos, motivos = [], [], {}
+    with ThreadPoolExecutor(max_workers=max(1, hilos)) as ejecutor:
+        for conversation_id, motivo in ejecutor.map(revisar, ids):
+            if motivo is None:
+                auditables.append(conversation_id)
+            elif motivo == "no_leido":
+                no_leidos.append(conversation_id)
+            else:
+                motivos[motivo] = motivos.get(motivo, 0) + 1
+    return {"auditables": auditables, "motivos": motivos, "no_leidos": no_leidos}
+
+
+def _marcar_muestreado(store, lote, agente, encontrados, elegidos, cambios=None):
+    actual = store.obtener_lote(lote["id"]) or lote
+    muestreados = [m for m in actual.get("agentes_muestreados") or [] if int(m["id"]) != int(agente["id"])]
+    muestreados.append({"id": agente["id"], "encontrados": encontrados, "elegidos": elegidos})
+    cambios = dict(cambios or {}, agentes_muestreados=muestreados)
+    if len(muestreados) >= len(lote.get("agentes") or []):
+        cambios["estado"] = "auditando"
+    store.actualizar_lote(lote["id"], cambios)
+
+
+def _listar_todos_los_chats(store, lote, agente, chatwoot, since, until, bandejas):
+    """Lote «todos los chats»: agrega por tramos de páginas todos los chats del agente que aún no se auditaron.
+
+    Las llamadas y los chats sin interacción se descartan después, al leerlos, con las reglas de siempre.
+    """
+    actual = store.obtener_lote(lote["id"]) or lote
+    detalle = dict(actual.get("alcance_detalle") or {})
+    listado = dict(detalle.get("listado") or {})
+    avance = dict(listado.get(str(agente["id"])) or {"pagina": 1, "encontrados": 0, "agregados": 0})
+
+    conversaciones, siguiente = _conversaciones_de_agente(
+        chatwoot, agente["id"], since, until, bandejas, PAGINAS_POR_CONTEO, int(avance["pagina"])
+    )
+    por_id = {int(c["id"]): c for c in conversaciones if c.get("id") is not None}
+    ya_auditadas = store.conversaciones_auditadas(list(por_id))
+    nuevas = [por_id[cid] for cid in sorted(por_id) if cid not in ya_auditadas]
+    cupo = max(0, int(actual.get("chats_por_agente") or TOPE_TODOS_LOS_CHATS) - int(avance["agregados"]))
+    nuevas = nuevas[:cupo]
+    store.insertar_chats([_fila_chat(lote, agente, c) for c in nuevas])
+
+    avance = {
+        "pagina": siguiente,
+        "encontrados": int(avance["encontrados"]) + len(por_id),
+        "agregados": int(avance["agregados"]) + len(nuevas),
+    }
+    if siguiente and len(nuevas) < cupo:
+        listado[str(agente["id"])] = avance
+        store.actualizar_lote(lote["id"], {"alcance_detalle": dict(detalle, listado=listado)})
+        return f"{agente.get('nombre')}: {avance['agregados']} chats agregados; se sigue listando."
+
+    listado.pop(str(agente["id"]), None)
+    _marcar_muestreado(
+        store, lote, agente, avance["encontrados"], avance["agregados"],
+        {"alcance_detalle": dict(detalle, listado=listado)},
+    )
+    return f"{agente.get('nombre')}: {avance['agregados']} chats por auditar de {avance['encontrados']} en el período."
+
+
+def _muestrear_agente(store, lote, agente, chatwoot, rng):
+    since, until = int(lote["since"]), int(lote["until"])
+    detalle = lote.get("alcance_detalle") or {}
+    bandejas = [int(b) for b in detalle.get("bandejas") or []]
+    if detalle.get("todos_los_chats"):
+        return _listar_todos_los_chats(store, lote, agente, chatwoot, since, until, bandejas)
+    conversaciones, _ = _conversaciones_de_agente(chatwoot, agente["id"], since, until, bandejas, MAX_PAGINAS_MUESTREO)
 
     # Otra pestaña pudo muestrear este agente mientras se listaban sus chats.
     if _agente_ya_muestreado(store, lote["id"], agente["id"]):
@@ -431,15 +568,7 @@ def _leer_chat(store, lote_id, chatwoot):
 
     detalle = dict(chat.get("detalle") or {}, forma=forma_mensajes(mensajes))
     es_qa = es_lote_qa(store.obtener_lote(lote_id))
-    periodo = periodo_agente(mensajes, chat.get("agente_id"), chat.get("agente_nombre")) if es_qa else None
-    motivo = None
-    if es_llamada(mensajes):
-        motivo, texto = "llamada", "es una llamada"
-    elif not tiene_mensajes_de_agente(mensajes):
-        motivo, texto = "sin_respuesta_escrita", "sin respuesta escrita del agente"
-    elif es_qa and not hay_interaccion(mensajes, periodo):
-        # Lo atendió solo el bot, el cliente no volvió a escribir tras el traspaso o no hubo cliente.
-        motivo, texto = "sin_interaccion", "no tuvo interacción entre el agente y el cliente"
+    motivo, texto, periodo = motivo_descarte(mensajes, chat.get("agente_id"), chat.get("agente_nombre"), es_qa)
     if motivo:
         detalle["motivo_descarte"] = motivo
         store.actualizar_chat(chat["id"], {"estado": "descartado", "transcripcion_tmp": None, "detalle": detalle})

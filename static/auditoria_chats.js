@@ -16,6 +16,7 @@
     const buscador = selector.querySelector("[data-ac-buscar]");
     const resumen = selector.querySelector("[data-ac-resumen]");
     const campoChats = document.querySelector("[data-ac-chats]");
+    const todosChats = document.querySelector("[data-ac-todos-chats]");
     const cupo = parseInt(selector.getAttribute("data-ac-cupo"), 10) || 0;
     const grupos = Array.from(selector.querySelectorAll("[data-ac-grupo]"));
     const casillas = () => Array.from(selector.querySelectorAll('input[name="agentes"]'));
@@ -33,6 +34,15 @@
 
     function actualizarResumen() {
       const marcados = casillas().filter((c) => c.checked).length;
+      if (todosChats && todosChats.checked) {
+        const maxAgentes = parseInt(todosChats.getAttribute("data-ac-max-agentes"), 10) || 0;
+        resumen.textContent = marcados
+          ? marcados + (marcados === 1 ? " agente" : " agentes") + " · todos sus chats auditables del período. Usa «Contar chats auditables» para ver cuántos son." +
+            (maxAgentes && marcados > maxAgentes ? " ⚠ Marca hasta " + maxAgentes + " agentes." : "")
+          : "Marca los agentes que quieres auditar.";
+        resumen.classList.toggle("is-warning", Boolean(maxAgentes && marcados > maxAgentes));
+        return;
+      }
       const porAgente = Math.max(1, parseInt(campoChats && campoChats.value, 10) || 1);
       const total = marcados * porAgente;
       let texto;
@@ -93,7 +103,142 @@
     }
 
     if (campoChats) campoChats.addEventListener("input", actualizarResumen);
+    if (todosChats) {
+      todosChats.addEventListener("change", () => {
+        if (campoChats) campoChats.disabled = todosChats.checked;
+        actualizarResumen();
+      });
+    }
+    iniciarConteo();
     refrescar();
+  }
+
+  const MOTIVOS_DESCARTE = {
+    sin_interaccion: "sin interacción agente-cliente",
+    sin_respuesta_escrita: "sin respuesta escrita del agente",
+    llamada: "llamadas",
+  };
+
+  function iniciarConteo() {
+    const boton = document.querySelector("[data-ac-contar]");
+    const salida = document.querySelector("[data-ac-conteo]");
+    if (!boton || !salida) return;
+    const porTanda = parseInt(boton.getAttribute("data-ac-tanda"), 10) || 30;
+
+    function mostrarAviso(texto) {
+      salida.hidden = false;
+      salida.replaceChildren();
+      const p = document.createElement("p");
+      p.className = "small";
+      p.textContent = texto;
+      salida.appendChild(p);
+    }
+
+    async function pedir(url, datos) {
+      const respuesta = await fetch(url, { method: "POST", body: datos });
+      const json = await respuesta.json();
+      if (!respuesta.ok || json.error) throw new Error(json.error || "No se pudieron contar los chats.");
+      return json;
+    }
+
+    function pintar(fila, estado) {
+      const descartes = Object.entries(estado.motivos)
+        .map(([motivo, n]) => n + " " + (MOTIVOS_DESCARTE[motivo] || motivo))
+        .concat(estado.noLeidos ? [estado.noLeidos + " no se pudieron leer"] : []);
+      const valores = [
+        estado.nombre,
+        estado.chats + (estado.listando ? "…" : ""),
+        estado.yaAuditados,
+        estado.listando ? "listando chats…" : estado.analizados + " de " + estado.ids.length + (estado.analizados < estado.ids.length ? "…" : ""),
+        estado.auditables,
+        descartes.join(" · ") || "—",
+      ];
+      valores.forEach((valor, i) => {
+        fila.cells[i].textContent = valor;
+      });
+    }
+
+    boton.addEventListener("click", async () => {
+      const formulario = boton.closest("form");
+      const agentes = Array.from(formulario.querySelectorAll('input[name="agentes"]:checked'));
+      if (!agentes.length) {
+        mostrarAviso("Marca al menos un agente para contar sus chats.");
+        return;
+      }
+      boton.disabled = true;
+      const tabla = document.createElement("table");
+      const cabecera = tabla.createTHead().insertRow();
+      ["Agente", "Chats en el período", "Ya auditados", "Analizados", "Auditables", "No cuentan"].forEach((t) => {
+        const th = document.createElement("th");
+        th.textContent = t;
+        cabecera.appendChild(th);
+      });
+      const cuerpo = tabla.createTBody();
+      const nota = document.createElement("p");
+      nota.className = "small";
+      nota.textContent = "Se leen todos los chats del agente y se aplican las reglas de los lotes: no cuentan los ya auditados, las llamadas, los chats sin respuesta escrita del agente ni los que no tuvieron interacción real agente-cliente (por ejemplo, atendidos solo por el bot). No se guarda nada.";
+      salida.hidden = false;
+      salida.replaceChildren(tabla, nota);
+
+      try {
+        // Un agente y un tramo por pedido: cada pedido debe terminar antes del límite del servidor.
+        for (const casilla of agentes) {
+          const fila = cuerpo.insertRow();
+          for (let i = 0; i < 6; i += 1) fila.insertCell();
+          const estado = {
+            nombre: casilla.closest("[data-ac-agente]").textContent.trim(),
+            chats: 0, yaAuditados: 0, ids: [], analizados: 0, auditables: 0, motivos: {}, noLeidos: 0, listando: true,
+          };
+          pintar(fila, estado);
+
+          let pagina = 1;
+          const vistos = new Set();
+          while (pagina) {
+            const datos = new FormData(formulario);
+            datos.delete("agentes");
+            datos.append("agentes", casilla.value);
+            datos.append("pagina", pagina);
+            const json = await pedir(boton.getAttribute("data-url"), datos);
+            const tramo = json.agentes[0];
+            estado.nombre = tramo.nombre;
+            estado.yaAuditados += tramo.ya_auditados;
+            tramo.ids.forEach((id) => {
+              if (!vistos.has(id)) {
+                vistos.add(id);
+                estado.ids.push(id);
+              }
+            });
+            estado.chats = estado.ids.length + estado.yaAuditados;
+            pagina = tramo.siguiente_pagina;
+            pintar(fila, estado);
+          }
+          estado.listando = false;
+          pintar(fila, estado);
+
+          for (let i = 0; i < estado.ids.length; i += porTanda) {
+            const datos = new FormData();
+            datos.append("agente_id", casilla.value);
+            datos.append("agente_nombre", estado.nombre);
+            estado.ids.slice(i, i + porTanda).forEach((id) => datos.append("ids", id));
+            const json = await pedir(boton.getAttribute("data-url-analizar"), datos);
+            estado.auditables += json.auditables.length;
+            estado.noLeidos += json.no_leidos.length;
+            Object.entries(json.motivos).forEach(([motivo, n]) => {
+              estado.motivos[motivo] = (estado.motivos[motivo] || 0) + n;
+            });
+            estado.analizados = Math.min(estado.ids.length, i + porTanda);
+            pintar(fila, estado);
+          }
+        }
+      } catch (error) {
+        const aviso = document.createElement("p");
+        aviso.className = "small";
+        aviso.textContent = error.message || "No se pudieron contar los chats. Intenta de nuevo.";
+        salida.appendChild(aviso);
+      } finally {
+        boton.disabled = false;
+      }
+    });
   }
 
   function esperar(segundos, alTick) {

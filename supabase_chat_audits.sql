@@ -11,7 +11,7 @@ create table if not exists public.chat_audit_batches (
   until bigint not null,
   alcance text not null check (alcance in ('todos', 'turno', 'agentes', 'especificos')),
   alcance_detalle jsonb not null default '{}'::jsonb,
-  chats_por_agente integer not null default 10 check (chats_por_agente between 1 and 20),
+  chats_por_agente integer not null default 10 check (chats_por_agente between 1 and 1500),
   agentes jsonb not null default '[]'::jsonb,
   agentes_muestreados jsonb not null default '[]'::jsonb,
   reservas jsonb not null default '{}'::jsonb,
@@ -168,3 +168,8 @@ create index if not exists chat_audit_batches_cola_idx on public.chat_audit_batc
 alter table public.chat_audit_batches drop constraint if exists chat_audit_batches_alcance_check;
 alter table public.chat_audit_batches add constraint chat_audit_batches_alcance_check
   check (alcance in ('todos', 'turno', 'agentes', 'especificos'));
+
+-- «Todos los chats del período»: hasta 1500 chats por agente.
+alter table public.chat_audit_batches drop constraint if exists chat_audit_batches_chats_por_agente_check;
+alter table public.chat_audit_batches add constraint chat_audit_batches_chats_por_agente_check
+  check (chats_por_agente between 1 and 1500);

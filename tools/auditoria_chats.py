@@ -273,6 +273,8 @@ def index():
         ia_respaldo=config_ia["model_respaldo"],
         avisos=avisos,
         max_chats_especificos=motor.MAX_CHATS_ESPECIFICOS,
+        max_chats_por_analisis=motor.MAX_CHATS_POR_ANALISIS,
+        max_agentes_todos_los_chats=motor.MAX_AGENTES_TODOS_LOS_CHATS,
         puede_crear=bool(store and chatwoot and not error_chatwoot and manual_cargado
                          and (criterio or {}).get("valido", True)),
     )
@@ -313,6 +315,15 @@ def crear():
         flash("No hay agentes de Chatwoot para ese alcance. Elige un turno con agentes o marca al menos uno.", "warning")
         return redirect(url_for("auditoria_chats.index"))
 
+    todos_los_chats = request.form.get("todos_los_chats") == "1"
+    if todos_los_chats and len(agentes) > motor.MAX_AGENTES_TODOS_LOS_CHATS:
+        flash(
+            f"«Todos los chats del período» admite hasta {motor.MAX_AGENTES_TODOS_LOS_CHATS} agentes por lote. "
+            "Marca menos agentes o usa una muestra.",
+            "warning",
+        )
+        return redirect(url_for("auditoria_chats.index"))
+
     try:
         disponibles = {b["id"]: b["nombre"] for b in _listar_bandejas(chatwoot)}
     except Exception as exc:
@@ -333,7 +344,7 @@ def crear():
             until=until,
             alcance=alcance,
             detalle=detalle,
-            chats_por_agente=request.form.get("chats_por_agente"),
+            chats_por_agente="todos" if todos_los_chats else request.form.get("chats_por_agente"),
             agentes=agentes,
             config_ia=obtener_config_ia(),
             pauta_version=PAUTA_LOTES_NUEVOS,
@@ -358,6 +369,57 @@ def crear():
             "warning",
         )
     return redirect(url_for("auditoria_chats.ver_lote", lote_id=lote["id"]))
+
+
+@auditoria_chats_bp.route("/auditoria-chats/conteo", methods=["POST"])
+def contar_chats():
+    """Análisis previo: cuántos chats tiene cada agente marcado en el período y las bandejas elegidas."""
+    store, error_store = _store_o_error()
+    chatwoot, error_chatwoot = _chatwoot_o_error()
+    if not store or not chatwoot:
+        return jsonify({"error": error_store or error_chatwoot}), 503
+
+    since = _parsear_fecha(request.form.get("fecha_inicio"))
+    until = _parsear_fecha(request.form.get("fecha_fin"))
+    if not since or not until or since > until:
+        return jsonify({"error": "Revisa el rango de fechas."}), 400
+    ids = request.form.getlist("agentes")
+    if not ids:
+        return jsonify({"error": "Marca al menos un agente."}), 400
+    if len(ids) > motor.MAX_AGENTES_TODOS_LOS_CHATS:
+        return jsonify({"error": f"Marca hasta {motor.MAX_AGENTES_TODOS_LOS_CHATS} agentes para contar sus chats."}), 400
+
+    try:
+        agentes, _ = motor.resolver_agentes(
+            "agentes", {"agentes": ids}, chatwoot.listar_agentes(), obtener_turnos_configurados()
+        )
+        desde, hasta = motor.rango_epochs(since, until)
+        bandejas = [int(b) for b in request.form.getlist("bandejas") if str(b).isdigit()]
+        pagina = max(1, int(request.form.get("pagina") or 1)) if str(request.form.get("pagina") or "1").isdigit() else 1
+        filas = [
+            {"id": a["id"], "nombre": a["nombre"],
+             **motor.contar_chats_de_agente(store, chatwoot, a["id"], desde, hasta, bandejas, desde_pagina=pagina)}
+            for a in agentes
+        ]
+    except Exception as exc:
+        return jsonify({"error": mensaje_error_publico(exc, "No se pudieron contar los chats en Chatwoot")}), 502
+    return jsonify({"agentes": filas, "tope": motor.TOPE_TODOS_LOS_CHATS})
+
+
+@auditoria_chats_bp.route("/auditoria-chats/conteo/analizar", methods=["POST"])
+def analizar_auditables():
+    """Lee una tanda de chats de un agente y aplica las reglas de descarte de los lotes; no guarda nada."""
+    chatwoot, error_chatwoot = _chatwoot_o_error()
+    if not chatwoot:
+        return jsonify({"error": error_chatwoot}), 503
+    agente_id = request.form.get("agente_id", "")
+    ids = [int(i) for i in request.form.getlist("ids") if str(i).isdigit()]
+    if not agente_id.isdigit() or not ids:
+        return jsonify({"error": "Faltan el agente o los chats a analizar."}), 400
+    if len(ids) > motor.MAX_CHATS_POR_ANALISIS:
+        return jsonify({"error": f"Envía hasta {motor.MAX_CHATS_POR_ANALISIS} chats por tanda."}), 400
+    agente = {"id": int(agente_id), "nombre": request.form.get("agente_nombre", "")}
+    return jsonify(motor.analizar_auditables(chatwoot, agente, ids))
 
 
 @auditoria_chats_bp.route("/auditoria-chats/lotes/especificos", methods=["POST"])

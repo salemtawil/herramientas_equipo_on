@@ -1279,3 +1279,88 @@ def test_lote_qa_descarta_chats_sin_interaccion_con_el_agente_y_repone(monkeypat
     assert chats[101]["estado"] == "descartado"
     assert chats[101]["detalle"]["motivo_descarte"] == "sin_interaccion"
     assert chats[102]["estado"] == "auditado"
+
+
+def test_lote_todos_los_chats_audita_todo_lo_del_periodo(monkeypatch):
+    _ia_ok(monkeypatch)
+    monkeypatch.setattr(motor, "PAGINAS_POR_CONTEO", 2)
+    store = MemoriaAuditoriaStore()
+    lote = _crear(store, chats_por_agente="todos", agentes=AGENTES[:1])
+    assert lote["chats_por_agente"] == motor.TOPE_TODOS_LOS_CHATS
+    assert lote["alcance_detalle"]["todos_los_chats"] is True
+    assert "todos los chats" in lote["etiqueta"]
+
+    ids = list(range(1000, 1000 + 25 * 12))  # 12 páginas: se listan en varios pasos de 2 páginas
+    chatwoot = ChatwootFalso({1: ids})
+    pasos = 0
+    while store.obtener_lote(lote["id"])["estado"] == "muestreando":
+        motor.ejecutar_paso(store, lote["id"], chatwoot, CONFIG_IA, rng=random.Random(0))
+        pasos += 1
+    assert pasos == 7  # 6 tramos con chats y uno que confirma que no quedan páginas
+    assert sorted(c["conversation_id"] for c in store.listar_chats(lote["id"])) == ids
+    assert store.obtener_lote(lote["id"])["agentes_muestreados"][0]["elegidos"] == len(ids)
+
+
+def test_lote_todos_los_chats_respeta_el_tope(monkeypatch):
+    _ia_ok(monkeypatch)
+    monkeypatch.setattr(motor, "TOPE_TODOS_LOS_CHATS", 30)
+    store = MemoriaAuditoriaStore()
+    lote = _crear(store, chats_por_agente="todos", agentes=AGENTES[:1])
+    motor.ejecutar_paso(store, lote["id"], ChatwootFalso({1: list(range(1000, 1100))}), CONFIG_IA, rng=random.Random(0))
+    assert len(store.listar_chats(lote["id"])) == 30
+    assert store.obtener_lote(lote["id"])["estado"] == "auditando"
+
+
+def test_lote_todos_los_chats_salta_los_ya_auditados(monkeypatch):
+    _ia_ok(monkeypatch)
+    store = MemoriaAuditoriaStore()
+    previo = _crear(store, chats_por_agente=1, agentes=AGENTES[:1])
+    store.insertar_chats([{"batch_id": previo["id"], "conversation_id": 1000, "agente_id": 1, "estado": "auditado"}])
+    lote = _crear(store, chats_por_agente="todos", agentes=AGENTES[:1])
+    motor.ejecutar_paso(store, lote["id"], ChatwootFalso({1: [1000, 1001, 1002]}), CONFIG_IA, rng=random.Random(0))
+    assert sorted(c["conversation_id"] for c in store.listar_chats(lote["id"])) == [1001, 1002]
+
+
+class ChatwootAnalisis(ChatwootFalso):
+    """Chats con distintos casos para el análisis de auditables."""
+
+    def __init__(self):
+        super().__init__({1: [1, 2, 3, 4]})
+
+    def mensajes_de_conversacion(self, conversation_id, max_paginas=5):
+        cliente = {"id": 1, "message_type": 0, "content": "Hola", "created_at": BASE_TS, "sender": {"type": "contact"}}
+        humano = {"id": 2, "message_type": 1, "content": "Buenos días", "created_at": BASE_TS + 60,
+                  "sender": {"type": "user", "id": 1, "name": "Ana Pérez"}}
+        bot = {"id": 2, "message_type": 1, "content": "Soy el bot", "created_at": BASE_TS + 60,
+               "sender": {"type": "agent_bot", "id": 2, "name": "Alejandro"}}
+        if conversation_id == 4:
+            raise RuntimeError("Chatwoot caído")
+        return {1: [cliente, humano], 2: [cliente], 3: [cliente, bot]}[conversation_id]
+
+
+def test_motivo_descarte_aplica_las_reglas_del_lote():
+    cliente = {"id": 1, "message_type": 0, "content": "Hola", "created_at": BASE_TS, "sender": {"type": "contact"}}
+    humano = {"id": 2, "message_type": 1, "content": "Hola", "created_at": BASE_TS + 60,
+              "sender": {"type": "user", "id": 1, "name": "Ana Pérez"}}
+    assert motor.motivo_descarte([cliente, humano], 1, "Ana Pérez", es_qa=True)[0] is None
+    assert motor.motivo_descarte([cliente], 1, "Ana Pérez", es_qa=True)[0] == "sin_respuesta_escrita"
+    assert motor.motivo_descarte([humano], 1, "Ana Pérez", es_qa=True)[0] == "sin_interaccion"
+    assert motor.motivo_descarte([humano], 1, "Ana Pérez", es_qa=False)[0] is None
+
+
+def test_analizar_auditables_cuenta_por_motivo():
+    resultado = motor.analizar_auditables(ChatwootAnalisis(), {"id": 1, "nombre": "Ana Pérez"}, [1, 2, 3, 4])
+    assert resultado["auditables"] == [1]
+    assert resultado["motivos"] == {"sin_respuesta_escrita": 2}
+    assert resultado["no_leidos"] == [4]
+
+
+def test_contar_chats_por_tramos_de_paginas():
+    store = MemoriaAuditoriaStore()
+    chatwoot = ChatwootFalso({1: list(range(100, 160))})  # 3 páginas
+    desde, hasta = BASE_TS - 10, BASE_TS + 1000
+    primero = motor.contar_chats_de_agente(store, chatwoot, 1, desde, hasta, desde_pagina=1, paginas=2)
+    assert primero["chats"] == 50 and primero["siguiente_pagina"] == 3
+    segundo = motor.contar_chats_de_agente(store, chatwoot, 1, desde, hasta, desde_pagina=3, paginas=2)
+    assert segundo["chats"] == 10 and segundo["siguiente_pagina"] is None
+    assert sorted(primero["ids"] + segundo["ids"]) == list(range(100, 160))

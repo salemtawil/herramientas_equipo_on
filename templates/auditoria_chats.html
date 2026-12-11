@@ -86,6 +86,14 @@
         </div>
       </div>
       <div class="top-space">
+        <label class="ac-casilla"><input type="checkbox" name="todos_los_chats" value="1" data-ac-todos-chats data-ac-max-agentes="{{ max_agentes_todos_los_chats }}"> Todos los chats auditables del período</label>
+        <p class="small">Para la nota real del agente en el período: se auditan todos sus chats que cumplan las reglas (con interacción real agente-cliente, sin llamadas ni chats ya auditados). Admite hasta {{ max_agentes_todos_los_chats }} agentes por lote; usa «Contar chats auditables» para ver cuántos son antes de crearlo.</p>
+        <div class="actions ac-solo-js-flex">
+          <button type="button" class="btn secondary" data-ac-contar data-url="{{ url_for('auditoria_chats.contar_chats') }}" data-url-analizar="{{ url_for('auditoria_chats.analizar_auditables') }}" data-ac-tanda="{{ max_chats_por_analisis }}">Contar chats auditables de los agentes marcados</button>
+        </div>
+        <div class="table-wrap top-space" data-ac-conteo hidden></div>
+      </div>
+      <div class="top-space">
         <input type="hidden" name="incluir_llamadas" value="0">
         <label class="ac-casilla"><input type="checkbox" name="incluir_llamadas" value="1" checked> Incluir las llamadas de Multiadmin</label>
         <p class="small">Desmárcalo para auditar solo chats. Las llamadas se pueden traer después desde el lote.</p>
@@ -256,7 +264,7 @@
                 <td>{{ lote.etiqueta }}</td>
                 <td>{{ fecha_lote(lote.since) }} – {{ fecha_lote(lote.until) }}</td>
                 {% set nombres_lote = (lote.agentes or [])|map(attribute="nombre")|list %}
-                <td>{{ nombres_lote[:4]|join(", ") }}{% if nombres_lote|length > 4 %} y {{ nombres_lote|length - 4 }} más{% endif %} <span class="small">· {{ lote.chats_por_agente }} chats c/u</span></td>
+                <td>{{ nombres_lote[:4]|join(", ") }}{% if nombres_lote|length > 4 %} y {{ nombres_lote|length - 4 }} más{% endif %} <span class="small">· {% if (lote.alcance_detalle or {}).todos_los_chats %}todos los chats{% else %}{{ lote.chats_por_agente }} chats c/u{% endif %}</span></td>
                 <td>{{ estados_lote.get(lote.estado, lote.estado) }}{% if lote.en_cola %} · en cola{% endif %}</td>
                 <td><a href="{{ url_for('auditoria_chats.ver_lote', lote_id=lote.id) }}">Abrir</a></td>
               </tr>

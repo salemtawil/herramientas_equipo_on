@@ -18,7 +18,7 @@
             <p class="small">No se auditan: {% for o in pedidos.omitidos %}{% if url_ticket %}<a href="{{ url_ticket(o.id) }}" target="_blank" rel="noopener noreferrer">#{{ o.id }}</a>{% else %}#{{ o.id }}{% endif %} ({{ o.motivo }}){% if not loop.last %}, {% endif %}{% endfor %}.</p>
           {% endif %}
         {% else %}
-          <p>{{ fecha_lote(lote.since) }} – {{ fecha_lote(lote.until) }} · {{ (lote.agentes or [])|length }} agentes × {{ lote.chats_por_agente }} chats · {{ lote.modelo }}</p>
+          <p>{{ fecha_lote(lote.since) }} – {{ fecha_lote(lote.until) }} · {{ (lote.agentes or [])|length }} agentes × {% if (lote.alcance_detalle or {}).todos_los_chats %}todos sus chats auditables{% else %}{{ lote.chats_por_agente }} chats{% endif %} · {{ lote.modelo }}</p>
         {% endif %}
         {{ criterio_ia(criterio, "Criterio de este lote") }}
       </div>

@@ -930,3 +930,52 @@ def test_crear_lote_de_chats_especificos_y_procesarlo(entorno, cliente):
 def test_crear_lote_de_chats_especificos_sin_chats_no_crea(entorno, cliente):
     cliente.post("/auditoria-chats/lotes/especificos", data={"chats": "  nada "})
     assert entorno.listar_lotes() == []
+
+
+def test_crear_lote_todos_los_chats(entorno, cliente):
+    _crear_lote(cliente, alcance="turno", turno="Mañana", todos_los_chats="1")
+    lote = entorno.listar_lotes()[0]
+    assert lote["alcance_detalle"]["todos_los_chats"] is True
+
+
+def test_crear_lote_todos_los_chats_limita_agentes(entorno, cliente, monkeypatch):
+    monkeypatch.setattr(herramienta.motor, "MAX_AGENTES_TODOS_LOS_CHATS", 1)
+    _crear_lote(cliente, alcance="todos", todos_los_chats="1")
+    assert entorno.listar_lotes() == []
+
+
+def test_index_ofrece_todos_los_chats(entorno, cliente):
+    html = cliente.get("/auditoria-chats/").get_data(as_text=True)
+    assert 'name="todos_los_chats"' in html
+
+
+def test_contar_chats_de_los_agentes_marcados(entorno, cliente):
+    respuesta = cliente.post(
+        "/auditoria-chats/conteo",
+        data={"fecha_inicio": "2025-11-09", "fecha_fin": "2025-11-15", "agentes": ["1"]},
+    )
+    datos = respuesta.get_json()
+    assert respuesta.status_code == 200
+    assert datos["agentes"][0]["nombre"] == "Ana Pérez"
+    assert datos["agentes"][0]["chats"] == datos["agentes"][0]["por_auditar"] > 0
+    assert datos["agentes"][0]["ya_auditados"] == 0
+
+
+def test_contar_chats_sin_agentes_avisa(entorno, cliente):
+    respuesta = cliente.post("/auditoria-chats/conteo", data={"fecha_inicio": "2025-11-09", "fecha_fin": "2025-11-15"})
+    assert respuesta.status_code == 400
+
+
+def test_analizar_auditables_de_una_tanda(entorno, cliente):
+    respuesta = cliente.post(
+        "/auditoria-chats/conteo/analizar", data={"agente_id": "1", "agente_nombre": "Ana Pérez", "ids": ["10", "11"]}
+    )
+    datos = respuesta.get_json()
+    assert respuesta.status_code == 200
+    assert len(datos["auditables"]) + len(datos["no_leidos"]) + sum(datos["motivos"].values()) == 2
+
+
+def test_analizar_auditables_limita_la_tanda(entorno, cliente, monkeypatch):
+    monkeypatch.setattr(herramienta.motor, "MAX_CHATS_POR_ANALISIS", 1)
+    respuesta = cliente.post("/auditoria-chats/conteo/analizar", data={"agente_id": "1", "ids": ["10", "11"]})
+    assert respuesta.status_code == 400
