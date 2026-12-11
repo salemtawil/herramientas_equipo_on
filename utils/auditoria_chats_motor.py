@@ -53,7 +53,7 @@ CHATS_POR_AGENTE_MAX = 20
 # «Todos los chats del período»: tope de seguridad de chats por agente (antes de descartar llamadas y chats sin
 # interacción) y máximo de agentes por lote. El listado avanza de a PAGINAS_POR_CONTEO páginas por paso.
 TOPE_TODOS_LOS_CHATS = 1500
-MAX_AGENTES_TODOS_LOS_CHATS = 5
+MAX_AGENTES_TODOS_LOS_CHATS = 15
 # Análisis previo de auditables: páginas de Chatwoot por pedido y lecturas de chats en paralelo.
 PAGINAS_POR_CONTEO = 15
 MAX_CHATS_POR_ANALISIS = 30

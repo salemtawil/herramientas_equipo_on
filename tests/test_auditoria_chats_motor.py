@@ -1465,3 +1465,8 @@ def test_lote_qa_guarda_tokens_por_llamada_y_los_resume(monkeypatch):
 
 def test_consumo_ia_sin_datos(monkeypatch):
     assert motor.consumo_ia([{"estado": "auditado", "ia_resultado": {}}]) is None
+
+
+def test_un_turno_completo_cabe_en_un_lote_grande():
+    # Los turnos más grandes tienen 12 agentes: deben poder contarse y auditarse con más de 20 chats cada uno.
+    assert motor.MAX_AGENTES_TODOS_LOS_CHATS >= 12
