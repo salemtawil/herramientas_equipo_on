@@ -278,7 +278,7 @@
       <div class="table-wrap">
         <table>
           <thead>
-            <tr><th>Chat</th><th>Agente</th><th>Estado</th><th>QA</th><th>Motivo</th><th>Satisfacción</th><th>Resumen</th><th></th></tr>
+            <tr><th></th><th>Chat</th><th>Agente</th><th>Estado</th><th>QA</th><th>Motivo</th><th>Satisfacción</th><th>Resumen</th></tr>
           </thead>
           <tbody>
             {% for chat in todos %}
@@ -286,6 +286,7 @@
               {% set q = qa_efectivo(chat) %}
               {% set pct = (chat.ia_resultado or {}).get("pct_verificable") %}
               <tr>
+                <td><a href="{{ url_for('auditoria_chats.ver_chat', chat_id=chat.id) }}">Ver</a></td>
                 <td>#{{ chat.conversation_id }}</td>
                 <td>{{ chat.agente_nombre }}</td>
                 <td>{% if e %}<span class="ac-valoracion ac-valoracion--{{ pauta.clase(e) }}">{{ estados_qa.get(e, e) }}</span>{% elif chat.estado == "error" %}Error de IA{% else %}Pendiente{% endif %}{% if chat.estado == "revisado" %} <span class="small">(revisado)</span>{% endif %}</td>
@@ -293,7 +294,6 @@
                 <td>{{ ((chat.detalle or {}).get("clasificacion") or {}).get("motivo_principal", "") }}</td>
                 <td>{{ (chat.satisfaccion_final or chat.ia_satisfaccion or "—")|replace("_", " ") }}</td>
                 <td>{{ (chat.ia_resultado or {}).get("resumen", chat.ia_error or "") }}</td>
-                <td><a href="{{ url_for('auditoria_chats.ver_chat', chat_id=chat.id) }}">Ver</a></td>
               </tr>
             {% endfor %}
           </tbody>
@@ -303,19 +303,19 @@
       <div class="table-wrap">
         <table>
           <thead>
-            <tr><th>Chat</th><th>Agente</th><th>Valoración</th><th>Nota</th><th>Satisfacción</th><th>Resumen</th><th></th></tr>
+            <tr><th></th><th>Chat</th><th>Agente</th><th>Valoración</th><th>Nota</th><th>Satisfacción</th><th>Resumen</th></tr>
           </thead>
           <tbody>
             {% for chat in todos %}
               {% set v = valoracion(chat) if chat.estado in ("auditado", "revisado") else None %}
               <tr>
+                <td><a href="{{ url_for('auditoria_chats.ver_chat', chat_id=chat.id) }}">Ver</a></td>
                 <td>#{{ chat.conversation_id }}</td>
                 <td>{{ chat.agente_nombre }}</td>
                 <td>{% if v %}<span class="ac-valoracion ac-valoracion--{{ v }}">{{ valoraciones[v] }}</span>{% elif chat.estado == "error" %}Error de IA{% else %}Pendiente{% endif %}</td>
                 <td>{{ chat.nota_final if chat.nota_final is not none else (chat.ia_nota or "—") }}{% if chat.estado == "revisado" %} <span class="small">(revisado)</span>{% endif %}</td>
                 <td>{{ (chat.satisfaccion_final or chat.ia_satisfaccion or "—")|replace("_", " ") }}</td>
                 <td>{{ (chat.ia_resultado or {}).get("resumen", chat.ia_error or "") }}</td>
-                <td><a href="{{ url_for('auditoria_chats.ver_chat', chat_id=chat.id) }}">Ver</a></td>
               </tr>
             {% endfor %}
           </tbody>
@@ -338,18 +338,18 @@
       <div class="table-wrap">
         <table>
           <thead>
-            <tr><th>Chat</th><th>Agente</th><th>Motivo</th><th>{% if es_qa %}Estado IA{% else %}Nota IA{% endif %}</th><th>Satisfacción IA</th><th>Resumen</th><th></th></tr>
+            <tr><th></th><th>Chat</th><th>Agente</th><th>Motivo</th><th>{% if es_qa %}Estado IA{% else %}Nota IA{% endif %}</th><th>Satisfacción IA</th><th>Resumen</th></tr>
           </thead>
           <tbody>
             {% for chat in cola %}
               <tr>
+                <td><a href="{{ url_for('auditoria_chats.ver_chat', chat_id=chat.id) }}">Revisar</a></td>
                 <td>#{{ chat.conversation_id }}</td>
                 <td>{{ chat.agente_nombre }}</td>
                 <td>{{ "Control" if chat.motivo_revision == "control" else ("Error de IA" if chat.estado == "error" else "Marcado") }}</td>
                 <td>{% if es_qa %}{% if chat.ia_estado %}<span class="ac-valoracion ac-valoracion--{{ pauta.clase(chat.ia_estado) }}">{{ estados_qa.get(chat.ia_estado, chat.ia_estado) }}</span>{% if chat.ia_qa is not none %} {{ chat.ia_qa|decimal_es }}{% endif %}{% else %}—{% endif %}{% else %}{{ chat.ia_nota or "—" }}{% endif %}</td>
                 <td>{{ (chat.ia_satisfaccion or "—")|replace("_", " ") }}</td>
                 <td>{{ (chat.ia_resultado or {}).get("resumen", chat.ia_error or "") }}</td>
-                <td><a href="{{ url_for('auditoria_chats.ver_chat', chat_id=chat.id) }}">Revisar</a></td>
               </tr>
             {% endfor %}
           </tbody>
