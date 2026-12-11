@@ -176,7 +176,7 @@ def crear_lote(
         except (TypeError, ValueError):
             chats_por_agente = CHATS_POR_AGENTE_DEFAULT
         chats_por_agente = max(1, min(TOPE_TODOS_LOS_CHATS, chats_por_agente))
-        if chats_por_agente > CHATS_POR_AGENTE_MAX:
+        if max([chats_por_agente] + [int(a.get("chats") or 0) for a in agentes]) > CHATS_POR_AGENTE_MAX:
             # Más que la muestra rápida: se lista todo el período para elegir al azar entre todos sus chats.
             detalle["periodo_completo"] = True
 
@@ -361,6 +361,11 @@ def _marcar_muestreado(store, lote, agente, encontrados, elegidos, cambios=None)
     store.actualizar_lote(lote["id"], cambios)
 
 
+def chats_de_agente(lote, agente):
+    """Chats a auditar de un agente: su cantidad propia si se eligió una, si no la del lote."""
+    return int(agente.get("chats") or lote.get("chats_por_agente") or TOPE_TODOS_LOS_CHATS)
+
+
 def _listar_todos_los_chats(store, lote, agente, chatwoot, since, until, bandejas, rng):
     """Lista por tramos de páginas todos los chats sin auditar del agente en el período.
 
@@ -387,7 +392,7 @@ def _listar_todos_los_chats(store, lote, agente, chatwoot, since, until, bandeja
         if cid not in ya_auditadas and cid not in vistos
     )
     encontrados = int(avance["encontrados"]) + len(por_id)
-    tope = int(actual.get("chats_por_agente") or TOPE_TODOS_LOS_CHATS)
+    tope = int(actual.get("chats_por_agente") or TOPE_TODOS_LOS_CHATS) if todos else chats_de_agente(actual, agente)
 
     if siguiente and not (todos and len(candidatos) >= tope):
         listado[str(agente["id"])] = {"pagina": siguiente, "encontrados": encontrados, "candidatos": candidatos}
@@ -425,7 +430,7 @@ def _muestrear_agente(store, lote, agente, chatwoot, rng):
     disponibles = [por_id[cid] for cid in sorted(por_id) if cid not in ya_auditadas]
     rng.shuffle(disponibles)
 
-    n = int(lote["chats_por_agente"])
+    n = chats_de_agente(lote, agente)
     elegidas, reserva = disponibles[:n], disponibles[n:]
     store.insertar_chats([_fila_chat(lote, agente, c) for c in elegidas])
 

@@ -1311,6 +1311,26 @@ def test_lote_todos_los_chats_respeta_el_tope(monkeypatch):
     assert store.obtener_lote(lote["id"])["estado"] == "auditando"
 
 
+def test_lote_con_cantidad_propia_por_agente(monkeypatch):
+    _ia_ok(monkeypatch)
+    store = MemoriaAuditoriaStore()
+    agentes = [dict(AGENTES[0], chats=1), dict(AGENTES[1], chats=3)]
+    lote = _crear(store, chats_por_agente=2, agentes=agentes)
+    chatwoot = ChatwootFalso({1: list(range(1000, 1010)), 2: list(range(2000, 2010))})
+    for _ in range(2):
+        motor.ejecutar_paso(store, lote["id"], chatwoot, CONFIG_IA, rng=random.Random(0))
+    por_agente = {}
+    for c in store.listar_chats(lote["id"]):
+        por_agente[c["agente_id"]] = por_agente.get(c["agente_id"], 0) + 1
+    assert por_agente == {1: 1, 2: 3}
+
+
+def test_lote_con_cantidad_grande_de_un_agente_lista_todo_el_periodo():
+    store = MemoriaAuditoriaStore()
+    lote = _crear(store, chats_por_agente=2, agentes=[dict(AGENTES[0], chats=motor.CHATS_POR_AGENTE_MAX + 1)])
+    assert lote["alcance_detalle"]["periodo_completo"] is True
+
+
 def test_lote_todos_los_chats_salta_los_ya_auditados(monkeypatch):
     _ia_ok(monkeypatch)
     store = MemoriaAuditoriaStore()

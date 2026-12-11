@@ -992,6 +992,18 @@ def test_crear_lote_cantidad_grande_con_pocos_agentes(entorno, cliente):
     assert entorno.listar_lotes()[0]["chats_por_agente"] == 150
 
 
+def test_crear_lote_con_cantidad_por_agente(entorno, cliente):
+    _crear_lote(cliente, alcance="agentes", agentes=["1", "2"], chats_agente_1="1", chats_agente_2="3")
+    agentes = {a["id"]: a.get("chats") for a in entorno.listar_lotes()[0]["agentes"]}
+    assert agentes == {1: 1, 2: 3}
+
+
+def test_crear_lote_cantidad_grande_de_un_agente_limita_agentes(entorno, cliente, monkeypatch):
+    monkeypatch.setattr(herramienta.motor, "MAX_AGENTES_TODOS_LOS_CHATS", 1)
+    _crear_lote(cliente, alcance="agentes", agentes=["1", "2"], chats_agente_2="150")
+    assert entorno.listar_lotes() == []
+
+
 def test_lote_muestra_consumo_de_tokens(entorno, cliente, monkeypatch):
     def ia_con_tokens(mensajes, config, **k):
         if k.get("uso") is not None:

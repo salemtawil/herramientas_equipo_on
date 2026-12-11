@@ -325,7 +325,15 @@ def crear():
 
     todos_los_chats = request.form.get("todos_los_chats") == "1"
     cantidad = request.form.get("chats_por_agente", "")
-    grande = todos_los_chats or (cantidad.isdigit() and int(cantidad) > motor.CHATS_POR_AGENTE_MAX)
+    if not todos_los_chats:
+        # Cantidad propia por agente (botones del conteo); los demás usan «Chats por agente a auditar».
+        for agente in agentes:
+            propia = str(request.form.get(f"chats_agente_{agente['id']}") or "").strip()
+            if propia.isdigit() and int(propia) > 0:
+                agente["chats"] = min(int(propia), motor.TOPE_TODOS_LOS_CHATS)
+    grande = todos_los_chats or (cantidad.isdigit() and int(cantidad) > motor.CHATS_POR_AGENTE_MAX) or any(
+        int(a.get("chats") or 0) > motor.CHATS_POR_AGENTE_MAX for a in agentes
+    )
     if grande and len(agentes) > motor.MAX_AGENTES_TODOS_LOS_CHATS:
         flash(
             f"Para más de {motor.CHATS_POR_AGENTE_MAX} chats por agente o todos sus chats, marca hasta "

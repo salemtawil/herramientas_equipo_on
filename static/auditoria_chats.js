@@ -44,15 +44,26 @@
         return;
       }
       const porAgente = Math.max(1, parseInt(campoChats && campoChats.value, 10) || 1);
-      const total = marcados * porAgente;
+      // Cantidades propias elegidas con los botones del conteo; el resto de agentes usa la cantidad general.
+      const propias = {};
+      document.querySelectorAll("[data-ac-chats-agente]").forEach((campo) => {
+        propias[campo.getAttribute("data-ac-chats-agente")] = parseInt(campo.value, 10) || 0;
+      });
+      const elegidos = casillas().filter((c) => c.checked);
+      const cantidades = elegidos.map((c) => propias[c.value] || porAgente);
+      const total = cantidades.reduce((suma, n) => suma + n, 0);
+      const detalle = elegidos
+        .filter((c) => propias[c.value])
+        .map((c) => c.closest("[data-ac-agente]").textContent.trim() + ": " + propias[c.value]);
       let texto;
       if (!marcados) {
         texto = "Marca los agentes o turnos completos que quieres auditar.";
       } else {
         texto = marcados + (marcados === 1 ? " agente" : " agentes") + " · " + total + " chats a auditar (" + total * 2 + " llamadas a la IA)";
+        if (detalle.length) texto += " · " + detalle.join(", ");
         const rapida = parseInt(campoChats && campoChats.getAttribute("data-ac-rapida"), 10) || 0;
         const maxAgentes = parseInt(todosChats && todosChats.getAttribute("data-ac-max-agentes"), 10) || 0;
-        if (rapida && porAgente > rapida && maxAgentes && marcados > maxAgentes) {
+        if (rapida && Math.max(...cantidades) > rapida && maxAgentes && marcados > maxAgentes) {
           texto += " · ⚠ con más de " + rapida + " chats por agente marca hasta " + maxAgentes + " agentes";
         }
         if (cupo > 0 && total > cupo) {
@@ -163,25 +174,44 @@
       });
     }
 
-    // Deja el formulario listo para auditar los auditables de un agente; el lote se crea con «Crear lote».
-    function prepararLote(formulario, agenteId, cantidad) {
-      const campoChats = formulario.querySelector("[data-ac-chats]");
+    // Guarda la cantidad elegida para un agente y lo marca; se pueden combinar varios agentes del conteo.
+    // El lote se crea con «Crear lote».
+    function prepararLote(formulario, agenteId, cantidad, boton) {
       const todosChats = formulario.querySelector("[data-ac-todos-chats]");
-      const tope = parseInt(campoChats.getAttribute("max"), 10) || cantidad;
-      formulario.querySelectorAll('input[name="agentes"]').forEach((c) => {
-        c.checked = c.value === agenteId;
-      });
+      const tope = parseInt(formulario.querySelector("[data-ac-chats]").getAttribute("max"), 10) || cantidad;
+      let caja = formulario.querySelector("[data-ac-cantidades]");
+      if (!caja) {
+        caja = document.createElement("div");
+        caja.setAttribute("data-ac-cantidades", "");
+        formulario.appendChild(caja);
+      }
+      if (!caja.children.length) {
+        // Primer botón tras el conteo: el lote parte solo con este agente.
+        formulario.querySelectorAll('input[name="agentes"]').forEach((c) => {
+          c.checked = false;
+        });
+      }
+      let campo = caja.querySelector('[data-ac-chats-agente="' + agenteId + '"]');
+      if (!campo) {
+        campo = document.createElement("input");
+        campo.type = "hidden";
+        campo.name = "chats_agente_" + agenteId;
+        campo.setAttribute("data-ac-chats-agente", agenteId);
+        caja.appendChild(campo);
+      }
+      campo.value = Math.min(cantidad, tope);
       if (todosChats && todosChats.checked) {
         todosChats.checked = false;
         todosChats.dispatchEvent(new Event("change", { bubbles: true }));
       }
-      campoChats.value = Math.min(cantidad, tope);
-      campoChats.dispatchEvent(new Event("input", { bubbles: true }));
-      const marcado = formulario.querySelector('input[name="agentes"]:checked');
-      if (marcado) marcado.dispatchEvent(new Event("change", { bubbles: true }));
-      const resumen = formulario.querySelector("[data-ac-resumen]");
-      (resumen || campoChats).scrollIntoView({ behavior: "smooth", block: "center" });
-      campoChats.focus({ preventScroll: true });
+      const casilla = Array.from(formulario.querySelectorAll('input[name="agentes"]')).find((c) => c.value === agenteId);
+      if (casilla) {
+        casilla.checked = true;
+        casilla.dispatchEvent(new Event("change", { bubbles: true }));
+      }
+      boton.closest(".actions").querySelectorAll("button").forEach((b) => {
+        b.setAttribute("aria-pressed", String(b === boton));
+      });
     }
 
     // Muestra al azar que da una nota media con un margen de unos ±10 puntos (95 % de confianza),
@@ -201,7 +231,8 @@
         boton.className = "btn secondary";
         boton.textContent = texto;
         boton.title = titulo + " El lote se crea al pulsar «Crear lote».";
-        boton.addEventListener("click", () => prepararLote(formulario, agenteId, n));
+        boton.setAttribute("aria-pressed", "false");
+        boton.addEventListener("click", () => prepararLote(formulario, agenteId, n, boton));
         acciones.appendChild(boton);
       };
       const muestra = muestraRecomendada(cantidad);
@@ -222,6 +253,11 @@
         return;
       }
       boton.disabled = true;
+      const cantidades = formulario.querySelector("[data-ac-cantidades]");
+      if (cantidades && cantidades.children.length) {
+        cantidades.replaceChildren();
+        formulario.querySelector("[data-ac-chats]").dispatchEvent(new Event("input", { bubbles: true }));
+      }
       const tabla = document.createElement("table");
       tabla.className = "ac-conteo";
       const cabecera = tabla.createTHead().insertRow();
@@ -233,7 +269,7 @@
       const cuerpo = tabla.createTBody();
       const nota = document.createElement("p");
       nota.className = "small";
-      nota.textContent = "Se leen todos los chats del agente y se aplican las reglas de los lotes: no cuentan los ya auditados, las llamadas, los chats sin respuesta escrita del agente ni los que no tuvieron interacción real agente-cliente (por ejemplo, atendidos solo por el bot). No se guarda nada. Con ese número decide cuántos auditar en «Chats por agente a auditar» o usa los botones de cada fila para dejar el formulario listo: «Muestra» audita al azar los chats suficientes para una nota media fiable (unos ±10 puntos) y gasta mucha menos IA; «Auditar estos N» los audita todos; el lote solo se crea (y gasta IA) al pulsar «Crear lote».";
+      nota.textContent = "Se leen todos los chats del agente y se aplican las reglas de los lotes: no cuentan los ya auditados, las llamadas, los chats sin respuesta escrita del agente ni los que no tuvieron interacción real agente-cliente (por ejemplo, atendidos solo por el bot). No se guarda nada. Con ese número decide cuántos auditar en «Chats por agente a auditar» o usa los botones de cada fila para dejar el formulario listo (puedes elegir uno en cada agente; cada uno se audita con su cantidad): «Muestra» audita al azar los chats suficientes para una nota media fiable (unos ±10 puntos) y gasta mucha menos IA; «Auditar estos N» los audita todos; el lote solo se crea (y gasta IA) al pulsar «Crear lote».";
       salida.hidden = false;
       salida.replaceChildren(tabla, nota);
 

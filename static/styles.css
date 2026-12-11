@@ -4646,6 +4646,12 @@ th {
   gap: 6px;
 }
 
+.ac-conteo .actions .btn[aria-pressed="true"] {
+  border-color: var(--primary-solid);
+  background: var(--primary-solid);
+  color: #fff;
+}
+
 .ac-conteo th,
 .ac-conteo td:nth-child(n+2):nth-child(-n+5) {
   white-space: normal;
