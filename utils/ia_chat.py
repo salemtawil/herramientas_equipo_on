@@ -46,15 +46,25 @@ def _limpiar_modelo(valor):
     return modelo
 
 
-def obtener_config_ia():
+def obtener_config_ia(razonamiento_defecto=""):
+    """Configuración de la IA. razonamiento_defecto se usa si AUDITORIA_CHATS_AI_RAZONAMIENTO está vacía;
+    «auto» en la variable no envía nada y deja decidir al proveedor."""
     api_key = _env("AUDITORIA_CHATS_AI_API_KEY")
+    razonamiento = _env("AUDITORIA_CHATS_AI_RAZONAMIENTO").lower()
+    por_defecto = not razonamiento and bool(razonamiento_defecto)
+    if por_defecto:
+        razonamiento = razonamiento_defecto
+    if razonamiento == "auto":
+        razonamiento = ""
     return {
         "base_url": (_env("AUDITORIA_CHATS_AI_BASE_URL") or BASE_URL_DEFAULT).rstrip("/"),
         "model": _limpiar_modelo(_env("AUDITORIA_CHATS_AI_MODEL")) or MODEL_DEFAULT,
         # Se usa cuando el principal está saturado, tarda demasiado o agotó su cupo (cada modelo tiene el suyo).
         "model_respaldo": _limpiar_modelo(_env("AUDITORIA_CHATS_AI_MODEL_RESPALDO")),
         # Esfuerzo de razonamiento ("low", "medium"...); vacío = no se envía y decide el proveedor.
-        "razonamiento": _env("AUDITORIA_CHATS_AI_RAZONAMIENTO").lower(),
+        "razonamiento": razonamiento,
+        # Si el modelo no acepta el valor por defecto, se reintenta sin razonamiento en vez de fallar.
+        "razonamiento_por_defecto": por_defecto,
         "api_key": api_key,
         "activa": bool(api_key),
     }
@@ -85,7 +95,31 @@ def _parsear_contenido(contenido):
     return data
 
 
-def completar_json(mensajes, config, timeout=60):
+def _uso_tokens(data):
+    """Tokens de la respuesta (formato OpenAI); vacío si el proveedor no los informa."""
+    uso = data.get("usage") if isinstance(data, dict) else None
+    if not isinstance(uso, dict):
+        return {}
+
+    def entero(valor):
+        try:
+            return int(valor or 0)
+        except (TypeError, ValueError):
+            return 0
+
+    entrada = entero(uso.get("prompt_tokens"))
+    salida = entero(uso.get("completion_tokens"))
+    return {
+        "entrada": entrada,
+        "salida": salida,
+        "razonamiento": entero((uso.get("completion_tokens_details") or {}).get("reasoning_tokens")),
+        "cache": entero((uso.get("prompt_tokens_details") or {}).get("cached_tokens")),
+        "total": entero(uso.get("total_tokens")) or entrada + salida,
+    }
+
+
+def completar_json(mensajes, config, timeout=60, uso=None):
+    """Pide un JSON al modelo. Si se pasa el dict uso, se llena con los tokens consumidos."""
     if not config.get("api_key"):
         raise IAConfigError("Configura AUDITORIA_CHATS_AI_API_KEY para usar la auditoría con IA.")
 
@@ -140,6 +174,9 @@ def completar_json(mensajes, config, timeout=60):
                 "por ejemplo gemini-3.8-flash, sin espacios ni comillas."
             )
         if "reasoning" in detalle or "thinking" in detalle:
+            if config.get("razonamiento_por_defecto"):
+                sin_razonamiento = dict(config, razonamiento="", razonamiento_por_defecto=False)
+                return completar_json(mensajes, sin_razonamiento, timeout=timeout, uso=uso)
             raise IAConfigError(
                 f"El modelo «{config['model']}» no acepta el razonamiento «{config.get('razonamiento')}». "
                 "Borra AUDITORIA_CHATS_AI_RAZONAMIENTO o prueba otro valor."
@@ -153,4 +190,6 @@ def completar_json(mensajes, config, timeout=60):
     except (ValueError, KeyError, IndexError, TypeError) as exc:
         raise IARespuestaError("La respuesta del proveedor de IA no tiene el formato esperado.") from exc
 
+    if uso is not None:
+        uso.update(_uso_tokens(data))
     return _parsear_contenido(contenido)

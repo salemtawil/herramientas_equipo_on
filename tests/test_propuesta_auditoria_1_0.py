@@ -294,7 +294,7 @@ def _lote_con_chat(store, dia):
 
 
 def _ia_falsa(pauta, capturados):
-    def llamar(mensajes, config):
+    def llamar(mensajes, config, uso=None):
         capturados.append(mensajes)
         return {"verificaciones": {i["codigo"]: {"resultado": "cumple"} for i in pauta.items}, "confianza": "alta"}, "demo"
     return llamar

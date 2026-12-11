@@ -235,3 +235,57 @@ def test_400_por_razonamiento_es_error_de_configuracion(monkeypatch):
     with pytest.raises(IAConfigError) as error:
         completar_json([], _config(razonamiento="low"))
     assert "AUDITORIA_CHATS_AI_RAZONAMIENTO" in str(error.value)
+
+
+def test_razonamiento_por_defecto_solo_si_no_hay_variable(monkeypatch):
+    monkeypatch.delenv("AUDITORIA_CHATS_AI_RAZONAMIENTO", raising=False)
+    config = obtener_config_ia(razonamiento_defecto="low")
+    assert config["razonamiento"] == "low"
+    assert config["razonamiento_por_defecto"] is True
+
+    monkeypatch.setenv("AUDITORIA_CHATS_AI_RAZONAMIENTO", "medium")
+    config = obtener_config_ia(razonamiento_defecto="low")
+    assert config["razonamiento"] == "medium"
+    assert not config.get("razonamiento_por_defecto")
+
+
+def test_razonamiento_auto_no_se_envia(monkeypatch):
+    monkeypatch.setenv("AUDITORIA_CHATS_AI_RAZONAMIENTO", "auto")
+    config = obtener_config_ia(razonamiento_defecto="low")
+    assert config["razonamiento"] == ""
+
+
+def test_razonamiento_por_defecto_rechazado_reintenta_sin_el(monkeypatch):
+    enviados = []
+
+    def post_falso(url, headers=None, json=None, timeout=None):
+        enviados.append(dict(json))
+        if "reasoning_effort" in json:
+            return RespuestaFalsa(400, text="Invalid value for reasoning_effort")
+        return _respuesta_contenido('{"a": 1}')
+
+    monkeypatch.setattr(ia_chat.requests, "post", post_falso)
+    assert completar_json([], _config(razonamiento="low", razonamiento_por_defecto=True)) == {"a": 1}
+    assert len(enviados) == 2 and "reasoning_effort" not in enviados[1]
+
+
+def test_uso_de_tokens_se_devuelve(monkeypatch):
+    data = {
+        "choices": [{"message": {"content": '{"a": 1}'}}],
+        "usage": {
+            "prompt_tokens": 1200, "completion_tokens": 300, "total_tokens": 1500,
+            "prompt_tokens_details": {"cached_tokens": 800},
+            "completion_tokens_details": {"reasoning_tokens": 120},
+        },
+    }
+    monkeypatch.setattr(ia_chat.requests, "post", lambda *a, **k: RespuestaFalsa(data=data))
+    uso = {}
+    completar_json([], _config(), uso=uso)
+    assert uso == {"entrada": 1200, "salida": 300, "razonamiento": 120, "cache": 800, "total": 1500}
+
+
+def test_uso_sin_datos_del_proveedor_queda_vacio(monkeypatch):
+    monkeypatch.setattr(ia_chat.requests, "post", lambda *a, **k: _respuesta_contenido('{"a": 1}'))
+    uso = {}
+    completar_json([], _config(), uso=uso)
+    assert uso == {}

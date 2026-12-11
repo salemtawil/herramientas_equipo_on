@@ -35,6 +35,13 @@
       <progress max="{{ progreso.total or 1 }}" value="{{ progreso.auditados }}" aria-label="Chats auditados">{{ porcentaje }} %</progress>
       <p class="small" data-ac-progreso-texto>{{ progreso.auditados }} / {{ progreso.total }} auditados · {{ progreso.pendientes }} pendientes · {{ progreso.errores }} errores</p>
       <p class="small" data-ac-mensaje aria-live="polite"></p>
+      {% if consumo %}
+        {% macro miles(n) %}{{ "{:,}".format(n or 0)|replace(",", ".") }}{% endmacro %}
+        <p class="small" data-ac-consumo>Consumo de IA: {{ miles(consumo.total) }} tokens en {{ consumo.chats }} chats · ~{{ miles(consumo.por_chat) }} por chat
+          {%- for paso, nombre in [("clasificacion", "motivo"), ("evaluacion", "evaluación")] if consumo[paso] %}
+            · {{ nombre }}: {{ miles(consumo[paso].entrada) }} de entrada y {{ miles(consumo[paso].salida) }} de salida{% if consumo[paso].razonamiento %} ({{ miles(consumo[paso].razonamiento) }} razonando){% endif %}{% if consumo[paso].cache %}, {{ miles(consumo[paso].cache) }} en caché{% endif %}
+          {%- endfor %}.</p>
+      {% endif %}
     </div>
 
     {% if not terminado %}

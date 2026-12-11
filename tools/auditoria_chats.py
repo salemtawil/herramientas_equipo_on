@@ -34,7 +34,7 @@ from utils.auditoria_chats_transcripcion import _etiquetas_adjuntos, _mensajes_v
 from utils.chatwoot_reportes import ChatwootClient, _obtener_timezone, _timezone
 from utils.errores import mensaje_error_publico
 from utils.auditoria_incidencias import etiqueta as etiqueta_incidencia
-from utils.ia_chat import obtener_config_ia
+from utils import ia_chat
 from utils.panel_auditorias_graficos import chats_por_agente, resultados_por_agente
 from utils.turnos_trabajo_store import obtener_turnos_configurados
 
@@ -113,6 +113,13 @@ SIN_TURNO = "Sin turno asignado"
 PAUTA_LOTES_NUEVOS = pautas.PAUTA_MANUAL  # QA-1.1 solo para lotes anteriores o si se elige a mano
 LLAMADAS_IA_POR_CHAT = {PAUTA_VERSION_QA: 2, pautas.PAUTA_MANUAL: 2}
 CUPO_DIARIO_DEFAULT = 20
+# Sin AUDITORIA_CHATS_AI_RAZONAMIENTO la auditoría pide razonamiento bajo: el modelo gasta muchos menos tokens
+# «pensando». Con «auto» en la variable decide el proveedor.
+RAZONAMIENTO_DEFECTO = "low"
+
+
+def obtener_config_ia():
+    return ia_chat.obtener_config_ia(razonamiento_defecto=RAZONAMIENTO_DEFECTO)
 
 
 def _cupo_diario():
@@ -526,6 +533,7 @@ def ver_lote(lote_id):
         muestreados=lote.get("agentes_muestreados") or [],
         errores=[c for c in vigentes if c.get("estado") == "error"],
         ia_activa=obtener_config_ia()["activa"],
+        consumo=motor.consumo_ia(chats),
     )
 
 
@@ -1102,6 +1110,7 @@ def diagnostico(lote_id):
         fila["ia_criterios"] = resultado.get("criterios")
         fila["ia_confianza"] = resultado.get("confianza")
         fila["ia_modelo"] = resultado.get("modelo")
+        fila["ia_tokens"] = resultado.get("tokens")
         if resultado.get("pauta_version") in motor.PAUTAS_QA:
             # Solo resultados y códigos: los comentarios de la IA pueden citar al cliente.
             fila["ia_criterios"] = resultados_criterios(resultado)
@@ -1138,6 +1147,7 @@ def diagnostico(lote_id):
             "zona_horaria": _timezone(),
         },
         "progreso": motor._progreso(chats),
+        "consumo_ia": motor.consumo_ia(chats),
         "errores_por_mensaje": _contar_errores(chats),
         "descartes_por_motivo": _contar_descartes(chats),
         "bandejas": _bandejas_para_diagnostico(lote),

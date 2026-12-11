@@ -4632,6 +4632,25 @@ th {
   overflow-wrap: anywhere;
 }
 
+/* Conteo de chats auditables: los motivos se parten en líneas para que los botones queden a la vista. */
+.ac-conteo td:nth-child(6) {
+  white-space: normal;
+  min-width: 14rem;
+}
+
+.ac-conteo .actions {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  margin: 0;
+  gap: 6px;
+}
+
+.ac-conteo th,
+.ac-conteo td:nth-child(n+2):nth-child(-n+5) {
+  white-space: normal;
+}
+
 .ac-selector {
   display: grid;
   gap: var(--space-3);

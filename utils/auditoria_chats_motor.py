@@ -601,12 +601,13 @@ def _leer_chat(store, lote_id, chatwoot):
     return _respuesta(store, lote_id, "lectura", f"Chat #{chat['conversation_id']} leído.")
 
 
-def _llamar_ia(mensajes, config_ia):
+def _llamar_ia(mensajes, config_ia, uso=None):
     """Llama al modelo principal y, si está saturado o sin cupo, al de respaldo.
 
     Devuelve (datos, modelo usado). Si todos fallan, solo se informa límite diario cuando
     todos lo agotaron; si alguno falló por algo temporal, se espera y se reintenta.
     Los errores de configuración no pasan al respaldo: hay que corregirlos.
+    Si se pasa el dict uso, se llena con los tokens que consumió la llamada.
     """
     modelos = [config_ia["model"]]
     respaldo = config_ia.get("model_respaldo")
@@ -619,7 +620,8 @@ def _llamar_ia(mensajes, config_ia):
     errores = []
     for modelo in modelos:
         try:
-            return completar_json(mensajes, dict(config_ia, model=modelo), timeout=timeout), modelo
+            extra = {"uso": uso} if uso is not None else {}
+            return completar_json(mensajes, dict(config_ia, model=modelo), timeout=timeout, **extra), modelo
         except IARateLimitError as exc:
             errores.append((modelo, exc))
     temporales = [e for _, e in errores if not e.diario]
@@ -663,6 +665,27 @@ def _manejar_error_ia(store, lote_id, chat, exc, estado_previo):
 
 ERRORES_IA = (IARateLimitError, IAConfigError, ValueError, IARespuestaError)
 
+CAMPOS_TOKENS = ("entrada", "salida", "razonamiento", "cache", "total")
+
+
+def consumo_ia(chats):
+    """Tokens que gastó la IA en los chats auditados: total, promedio por chat y promedio por llamada.
+
+    None si ningún chat tiene datos (lotes anteriores o proveedor que no informa tokens).
+    """
+    con_tokens = [(c.get("ia_resultado") or {}).get("tokens") for c in chats]
+    con_tokens = [t for t in con_tokens if t]
+    if not con_tokens:
+        return None
+    resumen = {"chats": len(con_tokens), "total": 0}
+    for paso in ("clasificacion", "evaluacion"):
+        usos = [t[paso] for t in con_tokens if t.get(paso)]
+        if usos:
+            resumen[paso] = {campo: round(sum(int(u.get(campo) or 0) for u in usos) / len(usos)) for campo in CAMPOS_TOKENS}
+        resumen["total"] += sum(int(u.get("total") or 0) for u in usos)
+    resumen["por_chat"] = round(resumen["total"] / len(con_tokens))
+    return resumen
+
 
 def _clasificar_chat(store, lote, config_ia):
     chat = store.tomar_siguiente(lote["id"], ("leido",), "procesando")
@@ -677,9 +700,12 @@ def _clasificar_chat(store, lote, config_ia):
             mensajes = pautas.construir_mensajes_clasificacion(chat.get("transcripcion_tmp") or "", indice)
         else:
             mensajes = construir_mensajes_clasificacion(chat.get("transcripcion_tmp") or "", indice)
-        data, modelo = _llamar_ia(mensajes, config_ia)
+        uso = {}
+        data, modelo = _llamar_ia(mensajes, config_ia, uso)
         clasificacion = validar_clasificacion(data, {s["codigo"] for s in indice})
         clasificacion["modelo"] = modelo
+        if uso:
+            clasificacion["tokens"] = uso
     except ERRORES_IA as exc:
         return _manejar_error_ia(store, lote["id"], chat, exc, "leido")
 
@@ -703,7 +729,7 @@ def _evaluar_chat_qa(store, lote, config_ia):
             transcripcion=chat.get("transcripcion_tmp") or "",
             agente_nombre=chat.get("agente_nombre"),
             canal=canal,
-            clasificacion={k: v for k, v in clasificacion.items() if k != "modelo"},
+            clasificacion={k: v for k, v in clasificacion.items() if k not in ("modelo", "tokens")},
             metricas=detalle.get("metricas") or {},
             periodo=detalle.get("periodo") or {},
         )
@@ -723,7 +749,8 @@ def _evaluar_chat_qa(store, lote, config_ia):
                 clasificacion, store.secciones_manual(version, generales + procedimientos + extra)
             )
             mensajes = construir_mensajes_evaluacion(secciones=secciones, **datos)
-        data, modelo = _llamar_ia(mensajes, config_ia)
+        uso = {}
+        data, modelo = _llamar_ia(mensajes, config_ia, uso)
         if pauta.es_manual:
             resultado = pautas.validar_evaluacion(data, set(detalle.get("ids") or []), pauta, datos["metricas"])
         else:
@@ -738,6 +765,9 @@ def _evaluar_chat_qa(store, lote, config_ia):
         )
     )
     resultado.update(modelo=modelo, pauta_version=pauta.version, secciones=[s["codigo"] for s in secciones])
+    tokens = {k: v for k, v in (("clasificacion", clasificacion.get("tokens")), ("evaluacion", uso)) if v}
+    if tokens:
+        resultado["tokens"] = tokens
     if pauta.es_manual:
         resultado["incidencias_sistema"] = incidencias
     marcado = pauta.requiere_revision(resultado)
@@ -764,11 +794,14 @@ def _auditar_chat(store, lote_id, config_ia):
     if not chat:
         return None
     try:
+        uso = {}
         data, modelo = _llamar_ia(
-            construir_mensajes(chat.get("transcripcion_tmp") or "", chat.get("agente_nombre")), config_ia
+            construir_mensajes(chat.get("transcripcion_tmp") or "", chat.get("agente_nombre")), config_ia, uso
         )
         resultado = validar_resultado(data)
         resultado["modelo"] = modelo
+        if uso:
+            resultado["tokens"] = {"evaluacion": uso}
     except ERRORES_IA as exc:
         return _manejar_error_ia(store, lote_id, chat, exc, "leido")
 

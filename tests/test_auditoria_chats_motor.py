@@ -1401,3 +1401,47 @@ def test_muestra_rapida_sigue_igual():
     store = MemoriaAuditoriaStore()
     lote = _crear(store, chats_por_agente=20)
     assert "periodo_completo" not in lote["alcance_detalle"]
+
+
+class IAFalsaConTokens(IAFalsaQA):
+    def __init__(self):
+        super().__init__()
+        self.clasificaciones_enviadas = []
+
+    def __call__(self, mensajes, config, **kwargs):
+        es_evaluacion = "INSTRUCCIONES DE RESPUESTA" in mensajes[0]["content"]
+        if es_evaluacion:
+            self.clasificaciones_enviadas.append(mensajes[1]["content"])
+        if kwargs.get("uso") is not None:
+            kwargs["uso"].update(
+                {"entrada": 3000, "salida": 900, "razonamiento": 500, "cache": 0, "total": 3900}
+                if es_evaluacion else {"entrada": 1000, "salida": 200, "razonamiento": 100, "cache": 0, "total": 1200}
+            )
+        return super().__call__(mensajes, config, **kwargs)
+
+
+def test_lote_qa_guarda_tokens_por_llamada_y_los_resume(monkeypatch):
+    monkeypatch.delenv("AUDITORIA_CHATS_MANUAL_VERSION", raising=False)
+    store = _store_qa()
+    ia = IAFalsaConTokens()
+    monkeypatch.setattr(motor, "completar_json", ia)
+    lote = _crear(store, chats_por_agente=2, agentes=AGENTES[:1], pauta_version=PAUTA_VERSION_QA)
+    assert _correr_contando(store, lote["id"], ChatwootFalso({1: [101, 102]}), ia)["accion"] == "fin"
+
+    chats = store.listar_chats(lote["id"])
+    for chat in chats:
+        assert chat["ia_resultado"]["tokens"]["clasificacion"]["total"] == 1200
+        assert chat["ia_resultado"]["tokens"]["evaluacion"]["total"] == 3900
+    # Los tokens no se le reenvían a la IA dentro de la clasificación.
+    assert all("3900" not in texto and "tokens" not in texto for texto in ia.clasificaciones_enviadas)
+
+    consumo = motor.consumo_ia(chats)
+    assert consumo["chats"] == 2
+    assert consumo["total"] == 2 * 5100
+    assert consumo["por_chat"] == 5100
+    assert consumo["clasificacion"] == {"entrada": 1000, "salida": 200, "razonamiento": 100, "cache": 0, "total": 1200}
+    assert consumo["evaluacion"]["razonamiento"] == 500
+
+
+def test_consumo_ia_sin_datos(monkeypatch):
+    assert motor.consumo_ia([{"estado": "auditado", "ia_resultado": {}}]) is None

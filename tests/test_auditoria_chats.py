@@ -990,3 +990,31 @@ def test_crear_lote_cantidad_grande_limita_agentes(entorno, cliente, monkeypatch
 def test_crear_lote_cantidad_grande_con_pocos_agentes(entorno, cliente):
     _crear_lote(cliente, alcance="turno", turno="Mañana", chats_por_agente="150")
     assert entorno.listar_lotes()[0]["chats_por_agente"] == 150
+
+
+def test_lote_muestra_consumo_de_tokens(entorno, cliente, monkeypatch):
+    def ia_con_tokens(mensajes, config, **k):
+        if k.get("uso") is not None:
+            k["uso"].update({"entrada": 2500, "salida": 700, "razonamiento": 300, "cache": 0, "total": 3200})
+        return _resultado()
+
+    monkeypatch.setattr(herramienta.motor, "completar_json", ia_con_tokens)
+    lote_id, _ = _lote_procesado(cliente, entorno)
+    html = cliente.get(f"/auditoria-chats/lote/{lote_id}").get_data(as_text=True)
+    assert "Consumo de IA:" in html and "~3.200 por chat" in html and "300 razonando" in html
+    datos = cliente.get(f"/auditoria-chats/lote/{lote_id}/diagnostico").get_json()
+    assert datos["consumo_ia"]["por_chat"] == 3200
+    assert datos["chats"][0]["ia_tokens"]["evaluacion"]["total"] == 3200
+
+
+def test_lote_sin_datos_de_tokens_no_muestra_consumo(entorno, cliente):
+    lote_id, _ = _lote_procesado(cliente, entorno)
+    html = cliente.get(f"/auditoria-chats/lote/{lote_id}").get_data(as_text=True)
+    assert "Consumo de IA:" not in html
+
+
+def test_auditoria_pide_razonamiento_bajo_por_defecto(monkeypatch):
+    monkeypatch.delenv("AUDITORIA_CHATS_AI_RAZONAMIENTO", raising=False)
+    assert herramienta.obtener_config_ia()["razonamiento"] == "low"
+    monkeypatch.setenv("AUDITORIA_CHATS_AI_RAZONAMIENTO", "auto")
+    assert herramienta.obtener_config_ia()["razonamiento"] == ""
