@@ -53,7 +53,7 @@
     <div class="page-section-title">
       <div>
         <h2 id="ac-nuevo-titulo">Nuevo lote</h2>
-        <p class="small">Los planes gratuitos de IA tienen un cupo diario: audita por turno o por grupos de agentes.{% if llamadas_por_chat > 1 %} Cada chat usa {{ llamadas_por_chat }} llamadas a la IA (identificar el motivo y evaluar con la rúbrica del manual activo).{% endif %}</p>
+        <p class="small">Los planes gratuitos de IA tienen un cupo diario: audita por turno o por grupos de agentes.{% if llamadas_por_chat > 1 %} Cada chat usa una llamada a la IA para evaluarlo con la rúbrica del manual activo; el motivo se identifica de a {{ chats_por_clasificacion }} chats por llamada.{% endif %}</p>
       </div>
       <a class="btn secondary" href="{{ url_for('auditoria_chats.historial') }}">Historial semanal</a>
     </div>
@@ -85,7 +85,7 @@
           <input type="number" id="ac-chats" name="chats_por_agente" min="1" max="{{ chats_por_agente_tope }}" value="{{ chats_por_agente }}" required data-ac-chats data-ac-rapida="{{ chats_por_agente_max }}">
         </div>
       </div>
-      <p class="small">Hasta {{ chats_por_agente_max }} por agente es una muestra rápida para cualquier cantidad de agentes. Para más (hasta {{ chats_por_agente_tope }}), marca hasta {{ max_agentes_todos_los_chats }} agentes: se lista todo el período y se eligen al azar entre todos sus chats; los que no cuentan se reemplazan. Cada chat auditado usa 2 llamadas a la IA.</p>
+      <p class="small">Hasta {{ chats_por_agente_max }} por agente es una muestra rápida para cualquier cantidad de agentes. Para más (hasta {{ chats_por_agente_tope }}), marca hasta {{ max_agentes_todos_los_chats }} agentes: se lista todo el período y se eligen al azar entre todos sus chats; los que no cuentan se reemplazan. Cada chat auditado usa poco más de una llamada a la IA.</p>
       <div class="top-space">
         <label class="ac-casilla"><input type="checkbox" name="todos_los_chats" value="1" data-ac-todos-chats data-ac-max-agentes="{{ max_agentes_todos_los_chats }}"> Todos los chats auditables del período</label>
         <p class="small">En vez de una cantidad, audita todos sus chats que cumplan las reglas (con interacción real agente-cliente, sin llamadas ni chats ya auditados). Usa primero «Contar chats auditables» para ver cuántos son y decidir.</p>
@@ -117,7 +117,7 @@
       {% endif %}
 
       <input type="hidden" name="alcance" value="agentes">
-      <fieldset class="top-space ac-selector" data-ac-selector data-ac-cupo="{{ cupo_diario }}">
+      <fieldset class="top-space ac-selector" data-ac-selector data-ac-cupo="{{ cupo_diario }}" data-ac-llamadas="{{ llamadas_por_chat }}">
         <legend class="small">Agentes a auditar</legend>
 
         <div class="ac-selector__barra">

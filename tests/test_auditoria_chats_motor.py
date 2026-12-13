@@ -1,4 +1,5 @@
 import random
+import re
 from datetime import date, datetime, timedelta, timezone
 
 from utils import auditoria_chats_motor as motor
@@ -670,7 +671,14 @@ class IAFalsaQA:
         self.llamadas.append("evaluacion" if es_evaluacion else "clasificacion")
         if es_evaluacion:
             return self.evaluacion
-        return {"motivo_principal": "Pausa", "procedimientos": ["P03"], "secciones_extra": ["1.1.5"], "servicio": "Compinche"}
+        return _por_tanda(mensajes, {"motivo_principal": "Pausa", "procedimientos": ["P03"], "secciones_extra": ["1.1.5"],
+                                     "servicio": "Compinche"})
+
+
+def _por_tanda(mensajes, clasificacion):
+    """La misma clasificación para cada chat si el mensaje trae una tanda de chats."""
+    claves = re.findall(r'<chat id="(\d+)">', mensajes[1]["content"])
+    return {"chats": {c: clasificacion for c in claves}} if claves else clasificacion
 
 
 def _store_qa():
@@ -705,9 +713,7 @@ def test_lote_qa_completo_clasifica_y_evalua(monkeypatch):
     assert lote["alcance_detalle"]["manual_version"] == "3.0"
     paso = _correr_contando(store, lote["id"], ChatwootFalso({1: [101, 102]}), ia)
     assert paso["accion"] == "fin"
-    assert ia.llamadas == ["clasificacion", "evaluacion", "clasificacion", "evaluacion"] or sorted(ia.llamadas) == [
-        "clasificacion", "clasificacion", "evaluacion", "evaluacion"
-    ]
+    assert ia.llamadas == ["clasificacion", "evaluacion", "evaluacion"]  # los 2 chats se clasifican en una llamada
     chats = store.listar_chats(lote["id"])
     for chat in chats:
         assert chat["estado"] == "auditado"
@@ -1442,6 +1448,7 @@ class IAFalsaConTokens(IAFalsaQA):
 
 def test_lote_qa_guarda_tokens_por_llamada_y_los_resume(monkeypatch):
     monkeypatch.delenv("AUDITORIA_CHATS_MANUAL_VERSION", raising=False)
+    monkeypatch.setattr(motor, "CHATS_POR_CLASIFICACION", 1)  # una clasificación por chat: tokens sin repartir
     store = _store_qa()
     ia = IAFalsaConTokens()
     monkeypatch.setattr(motor, "completar_json", ia)
@@ -1470,3 +1477,111 @@ def test_consumo_ia_sin_datos(monkeypatch):
 def test_un_turno_completo_cabe_en_un_lote_grande():
     # Los turnos más grandes tienen 12 agentes: deben poder contarse y auditarse con más de 20 chats cada uno.
     assert motor.MAX_AGENTES_TODOS_LOS_CHATS >= 12
+
+
+class IAFalsaQAPorTandas(IAFalsaQA):
+    """Responde la clasificación de varios chats a la vez, como pide el mensaje por tandas."""
+
+    def __init__(self, omitir=()):
+        super().__init__()
+        self.omitir = set(omitir)
+        self.tandas = []
+
+    def __call__(self, mensajes, config, **kwargs):
+        if "INSTRUCCIONES DE RESPUESTA" in mensajes[0]["content"]:
+            return super().__call__(mensajes, config, **kwargs)
+        self.llamadas.append("clasificacion")
+        claves = re.findall(r'<chat id="(\d+)">', mensajes[1]["content"])
+        self.tandas.append(len(claves))
+        uno = {"motivo_principal": "Pausa", "procedimientos": ["P03"], "secciones_extra": ["1.1.5"], "servicio": "Compinche"}
+        if not claves:
+            return uno
+        return {"chats": {c: dict(uno, motivo_principal=f"Motivo {c}") for c in claves if c not in self.omitir}}
+
+
+def test_lote_qa_clasifica_varios_chats_en_una_llamada(monkeypatch):
+    monkeypatch.delenv("AUDITORIA_CHATS_MANUAL_VERSION", raising=False)
+    monkeypatch.setattr(motor, "CHATS_POR_CLASIFICACION", 8)
+    store = _store_qa()
+    ia = IAFalsaQAPorTandas()
+    monkeypatch.setattr(motor, "completar_json", ia)
+    lote = _crear(store, chats_por_agente=10, agentes=AGENTES[:1], pauta_version=PAUTA_VERSION_QA)
+    paso = _correr_contando(store, lote["id"], ChatwootFalso({1: list(range(101, 111))}), ia)
+    assert paso["accion"] == "fin"
+    assert ia.tandas == [8, 2]  # 10 chats: una tanda de 8 y otra con los 2 que quedan
+    assert ia.llamadas.count("evaluacion") == 10
+    chats = store.listar_chats(lote["id"])
+    assert all(c["estado"] == "auditado" for c in chats)
+    assert len({c["detalle"]["clasificacion"]["motivo_principal"] for c in chats}) == 8  # cada chat con su motivo
+
+
+def test_lote_qa_chat_sin_respuesta_en_la_tanda_se_reintenta(monkeypatch):
+    monkeypatch.delenv("AUDITORIA_CHATS_MANUAL_VERSION", raising=False)
+    monkeypatch.setattr(motor, "CHATS_POR_CLASIFICACION", 8)
+    store = _store_qa()
+    ia = IAFalsaQAPorTandas(omitir={"2"})
+    monkeypatch.setattr(motor, "completar_json", ia)
+    lote = _crear(store, chats_por_agente=3, agentes=AGENTES[:1], pauta_version=PAUTA_VERSION_QA)
+    paso = _correr_contando(store, lote["id"], ChatwootFalso({1: [101, 102, 103]}), ia)
+    assert paso["accion"] == "fin"
+    assert ia.tandas[0] == 3 and ia.tandas[1] == 0  # el que faltó vuelve solo, con el mensaje de un chat
+    assert all(c["estado"] == "auditado" for c in store.listar_chats(lote["id"]))
+
+
+def test_lote_qa_reparte_los_tokens_de_la_tanda(monkeypatch):
+    monkeypatch.delenv("AUDITORIA_CHATS_MANUAL_VERSION", raising=False)
+    monkeypatch.setattr(motor, "CHATS_POR_CLASIFICACION", 8)
+    store = _store_qa()
+    ia = IAFalsaQAPorTandas()
+
+    def con_tokens(mensajes, config, **kwargs):
+        if kwargs.get("uso") is not None and "INSTRUCCIONES DE RESPUESTA" not in mensajes[0]["content"]:
+            kwargs["uso"].update({"entrada": 2000, "salida": 400, "razonamiento": 0, "cache": 0, "total": 2400})
+        return ia(mensajes, config, **kwargs)
+
+    monkeypatch.setattr(motor, "completar_json", con_tokens)
+    lote = _crear(store, chats_por_agente=2, agentes=AGENTES[:1], pauta_version=PAUTA_VERSION_QA)
+    _correr_contando(store, lote["id"], ChatwootFalso({1: [101, 102]}), ia)
+    for chat in store.listar_chats(lote["id"]):
+        assert chat["ia_resultado"]["tokens"]["clasificacion"]["total"] == 1200
+
+
+def test_lote_qa_si_la_tanda_falla_clasifica_de_a_uno(monkeypatch):
+    monkeypatch.delenv("AUDITORIA_CHATS_MANUAL_VERSION", raising=False)
+    monkeypatch.setattr(motor, "CHATS_POR_CLASIFICACION", 8)
+    store = _store_qa()
+    ia = IAFalsaQAPorTandas()
+    sin_formato = IAFalsaQA()  # responde un solo objeto aunque le lleguen varios chats
+
+    def ia_mixta(mensajes, config, **kwargs):
+        if '<chat id="' in mensajes[1]["content"]:
+            ia.llamadas.append("clasificacion")
+            ia.tandas.append(-1)
+            return {"motivo_principal": "Pausa"}
+        return ia(mensajes, config, **kwargs)
+
+    monkeypatch.setattr(motor, "completar_json", ia_mixta)
+    lote = _crear(store, chats_por_agente=3, agentes=AGENTES[:1], pauta_version=PAUTA_VERSION_QA)
+    assert _correr_contando(store, lote["id"], ChatwootFalso({1: [101, 102, 103]}), ia)["accion"] == "fin"
+    assert ia.tandas == [-1, 0, 0, 0]  # la tanda falló una vez; después, cada chat solo
+    assert all(c["estado"] == "auditado" for c in store.listar_chats(lote["id"]))
+    assert sin_formato.llamadas == []
+
+
+def test_lote_qa_acepta_la_tanda_como_lista(monkeypatch):
+    monkeypatch.delenv("AUDITORIA_CHATS_MANUAL_VERSION", raising=False)
+    monkeypatch.setattr(motor, "CHATS_POR_CLASIFICACION", 8)
+    store = _store_qa()
+    ia = IAFalsaQAPorTandas()
+
+    def como_lista(mensajes, config, **kwargs):
+        data = ia(mensajes, config, **kwargs)
+        if isinstance(data, dict) and isinstance(data.get("chats"), dict):
+            return {"chats": [dict(v, id=k) for k, v in data["chats"].items()]}
+        return data
+
+    monkeypatch.setattr(motor, "completar_json", como_lista)
+    lote = _crear(store, chats_por_agente=2, agentes=AGENTES[:1], pauta_version=PAUTA_VERSION_QA)
+    assert _correr_contando(store, lote["id"], ChatwootFalso({1: [101, 102]}), ia)["accion"] == "fin"
+    assert ia.tandas == [2]
+    assert all(c["estado"] == "auditado" for c in store.listar_chats(lote["id"]))

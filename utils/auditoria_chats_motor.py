@@ -70,6 +70,9 @@ PRESUPUESTO_IA_SEGUNDOS = 50
 PORCENTAJE_CONTROL = 0.10
 
 ESTADOS_PENDIENTES = ("pendiente", "leido", "clasificado", "procesando")
+# El motivo de los chats se pide de a tandas: una llamada clasifica hasta este número de chats leídos.
+# Así cada chat usa ~1,1 llamadas en vez de 2 y el cupo diario de la IA rinde casi el doble.
+CHATS_POR_CLASIFICACION = 8
 ESTADOS_AUDITADOS = ("auditado", "revisado")
 
 
@@ -692,9 +695,54 @@ def consumo_ia(chats):
     return resumen
 
 
+INSTRUCCION_TANDA = (
+    "\n\nSe envían varios chats, cada uno entre <chat id=\"N\"> y </chat>. Clasifica cada chat por separado, sin "
+    "mezclar información entre ellos. En vez de un solo objeto, responde SOLO con un objeto JSON "
+    "{\"chats\": {\"N\": objeto con la forma indicada}} con una entrada por cada id."
+)
+
+
+def _toca_clasificar(chats):
+    """Se clasifica cuando hay una tanda completa de chats leídos o ya no quedan chats por leer."""
+    leidos = sum(1 for c in chats if c.get("estado") == "leido")
+    pendientes = sum(1 for c in chats if c.get("estado") == "pendiente")
+    return leidos > 0 and (leidos >= CHATS_POR_CLASIFICACION or pendientes == 0)
+
+
+def _respuestas_tanda(data):
+    """{n: clasificación} de una respuesta por tandas; acepta {"chats": {n: …}} o {"chats": [{"id": n, …}]}."""
+    por_id = data.get("chats") if isinstance(data, dict) else None
+    if isinstance(por_id, list):
+        por_id = {str(v.get("id")): v for v in por_id if isinstance(v, dict)}
+    if not isinstance(por_id, dict):
+        raise ValueError("La IA no devolvió la clasificación de los chats.")
+    return {int(k): v for k, v in por_id.items() if str(k).strip().isdigit()}
+
+
+def _clasificar_solo(store, chat, motivo):
+    """El chat no salió bien en la tanda: vuelve a «leído» para clasificarlo solo, sin gastar un intento."""
+    detalle = dict(chat.get("detalle") or {}, clasificar_solo=True)
+    store.actualizar_chat(chat["id"], {"estado": "leido", "detalle": detalle, "ia_error": str(motivo)})
+
+
 def _clasificar_chat(store, lote, config_ia):
-    chat = store.tomar_siguiente(lote["id"], ("leido",), "procesando")
-    if not chat:
+    """Identifica el motivo de hasta CHATS_POR_CLASIFICACION chats leídos con una sola llamada a la IA.
+
+    Con un solo chat se usa el mensaje de siempre. Un chat que no salió bien en una tanda se clasifica solo.
+    """
+    tanda = []
+    while len(tanda) < max(1, CHATS_POR_CLASIFICACION):
+        chat = store.tomar_siguiente(lote["id"], ("leido",), "procesando")
+        if not chat:
+            break
+        if (chat.get("detalle") or {}).get("clasificar_solo"):
+            if tanda:
+                store.actualizar_chat(chat["id"], {"estado": "leido"})  # va solo en el paso siguiente
+            else:
+                tanda.append(chat)
+            break
+        tanda.append(chat)
+    if not tanda:
         return None
     version = (lote.get("alcance_detalle") or {}).get("manual_version") or version_manual()
     pauta = pautas.pauta_de_lote(lote)
@@ -702,21 +750,54 @@ def _clasificar_chat(store, lote, config_ia):
         indice = store.indice_manual(version)
         if pauta.es_manual:
             indice = pautas.indice_para_clasificar(pauta.rubrica, indice)
-            mensajes = pautas.construir_mensajes_clasificacion(chat.get("transcripcion_tmp") or "", indice)
+            construir = pautas.construir_mensajes_clasificacion
         else:
-            mensajes = construir_mensajes_clasificacion(chat.get("transcripcion_tmp") or "", indice)
+            construir = construir_mensajes_clasificacion
+        if len(tanda) == 1:
+            mensajes = construir(tanda[0].get("transcripcion_tmp") or "", indice)
+        else:
+            sistema = construir("", indice)[0]["content"] + INSTRUCCION_TANDA
+            chats_texto = "\n\n".join(
+                f'<chat id="{n}">\nTranscripción:\n{c.get("transcripcion_tmp") or ""}\n</chat>'
+                for n, c in enumerate(tanda, 1)
+            )
+            mensajes = [{"role": "system", "content": sistema}, {"role": "user", "content": chats_texto}]
         uso = {}
         data, modelo = _llamar_ia(mensajes, config_ia, uso)
-        clasificacion = validar_clasificacion(data, {s["codigo"] for s in indice})
-        clasificacion["modelo"] = modelo
-        if uso:
-            clasificacion["tokens"] = uso
+        respuestas = {1: data} if len(tanda) == 1 else _respuestas_tanda(data)
+    except (ValueError, IARespuestaError) as exc:
+        if len(tanda) == 1:
+            return _manejar_error_ia(store, lote["id"], tanda[0], exc, "leido")
+        for chat in tanda:
+            _clasificar_solo(store, chat, exc)
+        return _respuesta(store, lote["id"], "auditoria", f"La tanda no salió bien ({exc}); esos chats se clasifican de a uno.")
     except ERRORES_IA as exc:
-        return _manejar_error_ia(store, lote["id"], chat, exc, "leido")
+        respuesta = None
+        for chat in tanda:
+            respuesta = _manejar_error_ia(store, lote["id"], chat, exc, "leido")
+        return respuesta
 
-    detalle = dict(chat.get("detalle") or {}, clasificacion=clasificacion)
-    store.actualizar_chat(chat["id"], {"estado": "clasificado", "detalle": detalle, "intentos": 0, "ia_error": None})
-    return _respuesta(store, lote["id"], "auditoria", f"Chat #{chat['conversation_id']}: motivo identificado.")
+    codigos = {s["codigo"] for s in indice}
+    # Los tokens de la llamada se reparten entre los chats de la tanda.
+    tokens = {k: round(int(v or 0) / len(tanda)) for k, v in uso.items()} if uso else {}
+    listos = []
+    for n, chat in enumerate(tanda, 1):
+        try:
+            clasificacion = validar_clasificacion(respuestas.get(n), codigos)
+        except ValueError as exc:
+            if len(tanda) == 1:
+                return _manejar_error_ia(store, lote["id"], chat, exc, "leido")
+            _clasificar_solo(store, chat, exc)
+            continue
+        clasificacion["modelo"] = modelo
+        if tokens:
+            clasificacion["tokens"] = tokens
+        detalle = dict(chat.get("detalle") or {}, clasificacion=clasificacion)
+        detalle.pop("clasificar_solo", None)
+        store.actualizar_chat(chat["id"], {"estado": "clasificado", "detalle": detalle, "intentos": 0, "ia_error": None})
+        listos.append(f"#{chat['conversation_id']}")
+    texto = ", ".join(listos) if listos else "ninguno"
+    return _respuesta(store, lote["id"], "auditoria", f"Motivo identificado: {texto}.")
 
 
 def _evaluar_chat_qa(store, lote, config_ia):
@@ -1056,7 +1137,10 @@ def ejecutar_paso(store, lote_id, chatwoot, config_ia, rng=None, multiadmin=None
         # Otra pestaña puede llevarse el último chat leído: entonces se sigue con la lectura.
         # En la pauta QA cada paso hace como mucho una llamada: evaluar o, si no hay, clasificar.
         if es_lote_qa(lote):
-            respuesta = _evaluar_chat_qa(store, lote, config_ia) or _clasificar_chat(store, lote, config_ia)
+            # Antes de clasificar se leen chats hasta juntar una tanda (o hasta que no queden por leer).
+            respuesta = _evaluar_chat_qa(store, lote, config_ia) or (
+                _clasificar_chat(store, lote, config_ia) if _toca_clasificar(store.listar_chats(lote_id)) else None
+            )
         else:
             respuesta = _auditar_chat(store, lote_id, config_ia)
         if respuesta:

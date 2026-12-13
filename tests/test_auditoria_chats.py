@@ -557,7 +557,10 @@ def _ia_qa_ruta(mensajes, config, **kwargs):
                 "buzon_voz": {"evaluacion": "Deja un mensaje claro", "tickets": [7002]}, "resumen": "Buen trato."}
     if "INSTRUCCIONES DE RESPUESTA" in mensajes[0]["content"]:
         return _evaluacion_qa_ruta()
-    return {"motivo_principal": "Consulta de pausa", "procedimientos": ["P03"], "secciones_extra": [], "servicio": "Compinche"}
+    clasificacion = {"motivo_principal": "Consulta de pausa", "procedimientos": ["P03"], "secciones_extra": [],
+                     "servicio": "Compinche"}
+    claves = re.findall(r'<chat id="(\d+)">', mensajes[1]["content"])  # tanda de chats: una entrada por chat
+    return {"chats": {c: clasificacion for c in claves}} if claves else clasificacion
 
 
 class MultiadminRuta:

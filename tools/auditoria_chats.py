@@ -111,7 +111,9 @@ def _quiere_json():
 
 SIN_TURNO = "Sin turno asignado"
 PAUTA_LOTES_NUEVOS = pautas.PAUTA_MANUAL  # QA-1.1 solo para lotes anteriores o si se elige a mano
-LLAMADAS_IA_POR_CHAT = {PAUTA_VERSION_QA: 2, pautas.PAUTA_MANUAL: 2}
+# Una llamada evalúa cada chat; el motivo se identifica de a tandas (motor.CHATS_POR_CLASIFICACION por llamada).
+LLAMADAS_IA_POR_CHAT = {PAUTA_VERSION_QA: 1 + 1 / motor.CHATS_POR_CLASIFICACION,
+                        pautas.PAUTA_MANUAL: 1 + 1 / motor.CHATS_POR_CLASIFICACION}
 CUPO_DIARIO_DEFAULT = 20
 # Sin AUDITORIA_CHATS_AI_RAZONAMIENTO la auditoría pide razonamiento bajo: el modelo gasta muchos menos tokens
 # «pensando». Con «auto» en la variable decide el proveedor.
@@ -261,7 +263,8 @@ def index():
         grupos=grupos,
         sin_cruce=sin_cruce,
         bandejas=bandejas,
-        cupo_diario=_cupo_diario() // llamadas_por_chat,
+        cupo_diario=int(_cupo_diario() / llamadas_por_chat),
+        chats_por_clasificacion=motor.CHATS_POR_CLASIFICACION,
         llamadas_por_chat=llamadas_por_chat,
         manual_cargado=manual_cargado,
         criterio=criterio,

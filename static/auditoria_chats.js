@@ -18,6 +18,7 @@
     const campoChats = document.querySelector("[data-ac-chats]");
     const todosChats = document.querySelector("[data-ac-todos-chats]");
     const cupo = parseInt(selector.getAttribute("data-ac-cupo"), 10) || 0;
+    const llamadasPorChat = parseFloat(selector.getAttribute("data-ac-llamadas")) || 2;
     const grupos = Array.from(selector.querySelectorAll("[data-ac-grupo]"));
     const casillas = () => Array.from(selector.querySelectorAll('input[name="agentes"]'));
 
@@ -59,7 +60,7 @@
       if (!marcados) {
         texto = "Marca los agentes o turnos completos que quieres auditar.";
       } else {
-        texto = marcados + (marcados === 1 ? " agente" : " agentes") + " · " + total + " chats a auditar (" + total * 2 + " llamadas a la IA)";
+        texto = marcados + (marcados === 1 ? " agente" : " agentes") + " · " + total + " chats a auditar (~" + Math.ceil(total * llamadasPorChat) + " llamadas a la IA)";
         if (detalle.length) texto += " · " + detalle.join(", ");
         const rapida = parseInt(campoChats && campoChats.getAttribute("data-ac-rapida"), 10) || 0;
         const maxAgentes = parseInt(todosChats && todosChats.getAttribute("data-ac-max-agentes"), 10) || 0;
