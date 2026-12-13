@@ -1026,6 +1026,27 @@ def test_lote_sin_datos_de_tokens_no_muestra_consumo(entorno, cliente):
     lote_id, _ = _lote_procesado(cliente, entorno)
     html = cliente.get(f"/auditoria-chats/lote/{lote_id}").get_data(as_text=True)
     assert "Consumo de IA:" not in html
+    # El párrafo queda oculto para que la página lo rellene sola cuando haya datos.
+    assert '<p class="small" data-ac-consumo hidden></p>' in html
+
+
+def test_cada_paso_devuelve_el_consumo_de_ia(entorno, cliente, monkeypatch):
+    def ia_con_tokens(mensajes, config, **k):
+        if k.get("uso") is not None:
+            k["uso"].update({"entrada": 2500, "salida": 700, "razonamiento": 0, "cache": 0, "total": 3200})
+        return _resultado()
+
+    monkeypatch.setattr(herramienta.motor, "completar_json", ia_con_tokens)
+    _crear_lote(cliente)
+    lote_id = entorno.listar_lotes()[0]["id"]
+    respuestas = []
+    for _ in range(30):
+        datos = cliente.post(f"/auditoria-chats/lote/{lote_id}/paso", headers={"Accept": "application/json"}).get_json()
+        respuestas.append(datos)
+        if datos["accion"] == "fin":
+            break
+    assert respuestas[0]["consumo"] is None  # antes de auditar no hay consumo
+    assert respuestas[-1]["consumo"]["por_chat"] == 3200
 
 
 def test_auditoria_pide_razonamiento_bajo_por_defecto(monkeypatch):
@@ -1033,3 +1054,26 @@ def test_auditoria_pide_razonamiento_bajo_por_defecto(monkeypatch):
     assert herramienta.obtener_config_ia()["razonamiento"] == "low"
     monkeypatch.setenv("AUDITORIA_CHATS_AI_RAZONAMIENTO", "auto")
     assert herramienta.obtener_config_ia()["razonamiento"] == ""
+
+
+def test_estado_del_lote_devuelve_progreso_y_consumo_sin_avanzarlo(entorno, cliente, monkeypatch):
+    def ia_con_tokens(mensajes, config, **k):
+        if k.get("uso") is not None:
+            k["uso"].update({"entrada": 2500, "salida": 700, "razonamiento": 0, "cache": 0, "total": 3200})
+        return _resultado()
+
+    monkeypatch.setattr(herramienta.motor, "completar_json", ia_con_tokens)
+    lote_id, chats = _lote_procesado(cliente, entorno)
+    antes = [(c["id"], c["estado"]) for c in entorno.listar_chats(lote_id)]
+    datos = cliente.get(f"/auditoria-chats/lote/{lote_id}/estado").get_json()
+    assert datos["progreso"]["auditados"] == len(chats)
+    assert datos["consumo"]["por_chat"] == 3200
+    assert datos["estado"] == entorno.obtener_lote(lote_id)["estado"]
+    assert [(c["id"], c["estado"]) for c in entorno.listar_chats(lote_id)] == antes
+
+
+def test_lote_en_cola_se_actualiza_solo(entorno, cliente):
+    _crear_lote(cliente)
+    lote_id = entorno.listar_lotes()[0]["id"]
+    html = cliente.get(f"/auditoria-chats/lote/{lote_id}").get_data(as_text=True)
+    assert f'data-ac-seguir="/auditoria-chats/lote/{lote_id}/estado"' in html

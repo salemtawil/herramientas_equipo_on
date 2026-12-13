@@ -31,7 +31,7 @@
       {% endfor %}
     {% endwith %}
 
-    <div class="ac-progreso top-space" data-ac-progreso>
+    <div class="ac-progreso top-space" data-ac-progreso{% if lote.en_cola and not terminado %} data-ac-seguir="{{ url_for('auditoria_chats.estado_lote', lote_id=lote.id) }}"{% endif %}>
       <progress max="{{ progreso.total or 1 }}" value="{{ progreso.auditados }}" aria-label="Chats auditados">{{ porcentaje }} %</progress>
       <p class="small" data-ac-progreso-texto>{{ progreso.auditados }} / {{ progreso.total }} auditados · {{ progreso.pendientes }} pendientes · {{ progreso.errores }} errores</p>
       <p class="small" data-ac-mensaje aria-live="polite"></p>
@@ -41,6 +41,8 @@
           {%- for paso, nombre in [("clasificacion", "motivo"), ("evaluacion", "evaluación")] if consumo[paso] %}
             · {{ nombre }}: {{ miles(consumo[paso].entrada) }} de entrada y {{ miles(consumo[paso].salida) }} de salida{% if consumo[paso].razonamiento %} ({{ miles(consumo[paso].razonamiento) }} razonando){% endif %}{% if consumo[paso].cache %}, {{ miles(consumo[paso].cache) }} en caché{% endif %}
           {%- endfor %}.</p>
+      {% else %}
+        <p class="small" data-ac-consumo hidden></p>
       {% endif %}
     </div>
 

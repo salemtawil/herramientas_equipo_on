@@ -351,13 +351,69 @@
     });
   }
 
+  function miles(n) {
+    return String(Math.round(n || 0)).replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+  }
+
+  // Mismo texto que la plantilla del lote: total, promedio por chat y detalle por paso.
+  function textoConsumo(c) {
+    const pasos = [["clasificacion", "motivo"], ["evaluacion", "evaluación"]]
+      .filter(([paso]) => c[paso])
+      .map(([paso, nombre]) => {
+        const u = c[paso];
+        return " · " + nombre + ": " + miles(u.entrada) + " de entrada y " + miles(u.salida) + " de salida" +
+          (u.razonamiento ? " (" + miles(u.razonamiento) + " razonando)" : "") +
+          (u.cache ? ", " + miles(u.cache) + " en caché" : "");
+      });
+    return "Consumo de IA: " + miles(c.total) + " tokens en " + c.chats + " chats · ~" + miles(c.por_chat) + " por chat" +
+      pasos.join("") + ".";
+  }
+
+  // Pinta progreso y consumo de IA con la respuesta de un paso o del estado del lote.
+  function pintarEstadoLote(datos) {
+    const barra = document.querySelector("[data-ac-progreso] progress");
+    const textoProgreso = document.querySelector("[data-ac-progreso-texto]");
+    const consumo = document.querySelector("[data-ac-consumo]");
+    const p = datos.progreso;
+    if (p && barra && textoProgreso) {
+      barra.max = p.total || 1;
+      barra.value = p.auditados;
+      textoProgreso.textContent =
+        p.auditados + " / " + p.total + " auditados · " + p.pendientes + " pendientes · " + p.errores + " errores";
+    }
+    if (consumo && datos.consumo) {
+      consumo.textContent = textoConsumo(datos.consumo);
+      consumo.hidden = false;
+    }
+  }
+
+  // Lote en la cola: lo procesa el servidor, así que la página consulta su estado cada 30 s.
+  function iniciarSeguimiento() {
+    const zona = document.querySelector("[data-ac-seguir]");
+    if (!zona) return;
+    const url = zona.getAttribute("data-ac-seguir");
+    async function consultar() {
+      if (document.hidden) return;
+      try {
+        const respuesta = await fetch(url, { headers: { Accept: "application/json" } });
+        if (!respuesta.ok) return;
+        const datos = await respuesta.json();
+        pintarEstadoLote(datos);
+        if (["completado", "con_errores"].includes(datos.estado) && datos.progreso && !datos.progreso.pendientes) {
+          window.location.reload();  // terminó: se recarga para mostrar resultados y exportes
+        }
+      } catch (error) {
+        // Un fallo de red no importa: se vuelve a consultar en el siguiente intervalo.
+      }
+    }
+    window.setInterval(consultar, 30000);
+  }
+
   function iniciarProcesamiento() {
     const botonProcesar = document.querySelector("[data-ac-procesar]");
     if (!botonProcesar) return;
     const botonPausar = document.querySelector("[data-ac-pausar]");
     const formularioPaso = document.querySelector("[data-ac-paso-form]");
-    const barra = document.querySelector("[data-ac-progreso] progress");
-    const textoProgreso = document.querySelector("[data-ac-progreso-texto]");
     const textoMensaje = document.querySelector("[data-ac-mensaje]");
     const estado = document.querySelector("[data-ac-estado]");
     const url = botonProcesar.getAttribute("data-url");
@@ -365,13 +421,7 @@
     let enCurso = false;
 
     function mostrarProgreso(datos) {
-      const p = datos.progreso;
-      if (p) {
-        barra.max = p.total || 1;
-        barra.value = p.auditados;
-        textoProgreso.textContent =
-          p.auditados + " / " + p.total + " auditados · " + p.pendientes + " pendientes · " + p.errores + " errores";
-      }
+      pintarEstadoLote(datos);
       if (datos.mensaje) textoMensaje.textContent = datos.mensaje;
     }
 
@@ -642,6 +692,7 @@
   document.addEventListener("DOMContentLoaded", () => {
     iniciarSelector();
     iniciarProcesamiento();
+    iniciarSeguimiento();
     iniciarRevisor();
     iniciarImpresion();
     iniciarRangos();

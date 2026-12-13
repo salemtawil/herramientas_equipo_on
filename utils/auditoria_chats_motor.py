@@ -220,13 +220,21 @@ def _progreso(chats):
 
 def _respuesta(store, lote_id, accion, mensaje="", esperar_segundos=0):
     lote = store.obtener_lote(lote_id) or {}
+    chats = store.listar_chats(lote_id)
     return {
         "estado": lote.get("estado", ""),
         "accion": accion,
         "mensaje": mensaje,
         "esperar_segundos": int(esperar_segundos),
-        "progreso": _progreso(store.listar_chats(lote_id)),
+        "progreso": _progreso(chats),
+        "consumo": consumo_ia(chats),
     }
+
+
+def estado_lote(store, lote_id):
+    """Estado, progreso y consumo de IA del lote, sin avanzarlo (para que la página se actualice sola)."""
+    respuesta = _respuesta(store, lote_id, "estado")
+    return {k: respuesta[k] for k in ("estado", "progreso", "consumo")}
 
 
 def _recuperar_abandonados(store, chats):

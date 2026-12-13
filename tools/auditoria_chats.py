@@ -788,6 +788,16 @@ def paso(lote_id):
     return redirect(url_for("auditoria_chats.ver_lote", lote_id=lote_id))
 
 
+@auditoria_chats_bp.route("/auditoria-chats/lote/<lote_id>/estado", methods=["GET"])
+def estado_lote(lote_id):
+    """Progreso y consumo de IA del lote, sin avanzarlo: la página de un lote en cola lo consulta cada tanto."""
+    store, error_store = _store_o_error()
+    if not store:
+        return jsonify({"error": error_store}), 503
+    _cargar_lote_o_404(store, lote_id)
+    return jsonify(motor.estado_lote(store, lote_id))
+
+
 @auditoria_chats_bp.route("/auditoria-chats/cola/procesar", methods=["POST"])
 def procesar_cola():
     """Disparador de la cola (lo llama pg_cron cada minuto con `Authorization: Bearer <token>`)."""
