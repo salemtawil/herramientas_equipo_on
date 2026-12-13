@@ -147,3 +147,9 @@ def test_instrucciones_piden_solo_reglas_rotas_de_verdad():
 def test_verificacion_facial_al_llegar_es_he_llegado_no_captcha():
     assert "verificación facial" in criterios.DEFINICIONES_MOTIVOS["HE LLEGADO"]
     assert "no la verificación facial" in criterios.DEFINICIONES_MOTIVOS["CAPTCHA"]
+
+
+def test_instrucciones_aclaran_que_el_bot_no_es_el_agente():
+    # La transcripción marca «Bot (Alejandro)»; el bot puede llamarse igual que un agente humano.
+    texto = criterios.construir_instrucciones()
+    assert "«Bot (nombre)»" in texto and "no son del agente" in texto
