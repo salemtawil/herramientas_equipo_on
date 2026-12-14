@@ -487,6 +487,7 @@ La zona horaria de cada región de Amazon Flex sale primero de la lista fija `RE
 - El botón "Buscar stats diarias" consulta Chatwoot desde el backend usando `CHATWOOT_API_ACCESS_TOKEN`; el token no se expone al frontend.
 - La consulta usa el rango completo de la fecha seleccionada según `CHATWOOT_TIMEZONE`.
 - La integración usa el reporte de voz de Chatwoot/Chatpatch: `GET /custom/api/v1/accounts/:account_id/call_stats`.
+- En pantalla y en las descargas se muestran como «Llamadas entrantes», «Llamadas salientes», «Llamadas perdidas», «Minutos entrantes» y «Minutos salientes» (`ETIQUETAS_COLUMNAS` en `tools/reporte_agentes.py`); internamente se mantienen los nombres cortos.
 - En la tabla existente, `Llamadas` corresponde a contestadas + perdidas, `Salientes` a llamadas salientes, `Perdidas` a llamadas perdidas, `Mins llamadas` a minutos entrantes y `Mins salientes` a minutos salientes.
 - El flujo manual por CSV se mantiene como respaldo.
 

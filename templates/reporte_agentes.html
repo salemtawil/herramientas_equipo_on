@@ -113,7 +113,9 @@
   </details>
 
   {% if resumen %}
-  {{ pagina.kpis(resumen.items(), "Resumen general", destacado="Llamadas") }}
+  {% set resumen_etiquetado = [] %}
+  {% for nombre, valor in resumen.items() %}{% set _ = resumen_etiquetado.append((etiquetas_columnas.get(nombre, nombre), valor)) %}{% endfor %}
+  {{ pagina.kpis(resumen_etiquetado, "Resumen general", destacado=etiquetas_columnas["Llamadas"]) }}
   {% endif %}
 
   {% if datos_exportacion %}
@@ -167,7 +169,7 @@
           <thead>
             <tr>
               {% for col in columnas_visibles %}
-                <th>{{ col }}</th>
+                <th>{{ etiquetas_columnas.get(col, col) }}</th>
               {% endfor %}
             </tr>
           </thead>
@@ -202,7 +204,7 @@
         </table>
       </div>
       <p class="small">Haz clic en el nombre de una columna para ordenar.</p>
-      <p class="small top-space">Salientes: verde desde 60, amarillo entre 11 y 59, rojo entre 0 y 10.</p>
+      <p class="small top-space">Llamadas salientes: verde desde 60, amarillo entre 11 y 59, rojo entre 0 y 10.</p>
     </div>
   </details>
   {% endif %}
@@ -220,7 +222,7 @@
           <thead>
             <tr>
               {% for col in columnas_visibles if col != "Turno" %}
-                <th>{{ col }}</th>
+                <th>{{ etiquetas_columnas.get(col, col) }}</th>
               {% endfor %}
             </tr>
           </thead>
@@ -272,11 +274,11 @@
             <tr>
               <th>Turno</th>
               <th>Agentes</th>
-              <th>Llamadas</th>
-              <th>Salientes</th>
-              <th>Perdidas</th>
-              <th>Mins llamadas</th>
-              <th>Mins salientes</th>
+              <th>Llamadas entrantes</th>
+              <th>Llamadas salientes</th>
+              <th>Llamadas perdidas</th>
+              <th>Minutos entrantes</th>
+              <th>Minutos salientes</th>
             </tr>
           </thead>
           <tbody>
@@ -306,7 +308,7 @@
         </table>
       </div>
       <p class="small top-space">Verde resalta volumen positivo. Rojo resalta pérdidas y valores desfavorables.</p>
-      <p class="small">Salientes: verde desde 60, amarillo entre 11 y 59, rojo entre 0 y 10.</p>
+      <p class="small">Llamadas salientes: verde desde 60, amarillo entre 11 y 59, rojo entre 0 y 10.</p>
     </div>
   </details>
   {% endif %}

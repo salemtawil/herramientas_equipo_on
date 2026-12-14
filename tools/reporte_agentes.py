@@ -23,6 +23,20 @@ reporte_agentes_bp = Blueprint("reporte_agentes", __name__)
 logger = logging.getLogger(__name__)
 MAX_FILAS_VISTA_PREVIA = 500
 
+# Nombres que se muestran en pantalla y en las descargas. Las claves internas
+# (usadas en cálculos, ranking y tests) no cambian.
+ETIQUETAS_COLUMNAS = {
+    "Llamadas": "Llamadas entrantes",
+    "Salientes": "Llamadas salientes",
+    "Perdidas": "Llamadas perdidas",
+    "Mins llamadas": "Minutos entrantes",
+    "Mins salientes": "Minutos salientes",
+}
+
+
+def etiqueta_columna(nombre):
+    return ETIQUETAS_COLUMNAS.get(nombre, nombre)
+
 TURNOS_EXCLUIDOS_RANKING = [
     "Admin",
     "Otros",
@@ -250,7 +264,7 @@ def _valor_exportable(valor):
 
 def _tabla_exportable(df, columnas, total):
     return {
-        "columnas": columnas,
+        "columnas": [etiqueta_columna(c) for c in columnas],
         "filas": [[_valor_exportable(v) for v in fila] for fila in df[columnas].itertuples(index=False)],
         "total": [_valor_exportable(total.get(c, "")) for c in columnas] if total else [],
     }
@@ -270,7 +284,7 @@ def construir_datos_exportacion(df_final, resumen, df_resumen_turnos, totales_re
             **_tabla_exportable(bloque, columnas_turno, construir_fila_totales(bloque, columnas_turno)),
         })
     return {
-        "resumen": [[nombre, _valor_exportable(valor)] for nombre, valor in resumen.items()],
+        "resumen": [[etiqueta_columna(nombre), _valor_exportable(valor)] for nombre, valor in resumen.items()],
         "resumen_turnos": _tabla_exportable(df_resumen_turnos, columnas_resumen, totales_resumen_turnos),
         "turnos": turnos,
     }
@@ -480,6 +494,7 @@ def reporte_agentes():
 
     return render_template(
         "reporte_agentes.html",
+        etiquetas_columnas=ETIQUETAS_COLUMNAS,
         mensaje=mensaje,
         advertencia=advertencia,
         resumen=resumen,
