@@ -46,7 +46,9 @@ def test_con_reporte_aparecen_botones_y_datos_completos():
 
     datos = _datos(html)
     resumen = dict(datos["resumen"])
-    assert resumen["Agentes"] == 2 and resumen["Llamadas"] == 15 and resumen["Salientes"] == 72
+    # Las descargas usan los nombres claros de las columnas de llamadas.
+    assert resumen["Agentes"] == 2 and resumen["Llamadas entrantes"] == 15 and resumen["Llamadas salientes"] == 72
+    assert "Llamadas" not in resumen and "Salientes" not in resumen
     assert datos["resumen_turnos"]["columnas"][0] == "Turno"
     assert datos["resumen_turnos"]["total"][0] == "TOTAL"
     assert datos["resumen_turnos"]["total"][2] == 15
