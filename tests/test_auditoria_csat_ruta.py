@@ -973,3 +973,20 @@ def test_ver_conversacion_de_una_auditoria_guardada_muestra_la_decision(cliente,
     assert f'href="/auditoria-csat/conversacion/501?p={pid}"' in html
     pagina = cliente.get(f"/auditoria-csat/conversacion/501?p={pid}").get_data(as_text=True)
     assert "Qué decidió la IA" in pagina and "Decisión final" in pagina and "Sí fue culpa del agente" in pagina
+
+
+def test_informe_final_pdf(cliente, store, chatwoot):
+    aid, pid = _dos_negativos(cliente, chatwoot)
+    primera = _decidir(cliente, aid, pid, "1", motivo="CAPTCHA").get_json()
+    html = _traer(cliente).get_data(as_text=True)
+    assert 'value="descargar_informe_pdf" formtarget="_blank"' in html
+
+    r = cliente.post("/auditoria-csat", data={"accion": "descargar_informe_pdf", "analysis_id": primera["analysis_id"],
+                                             "period_id": pid})
+    informe = r.get_data(as_text=True)
+    assert r.status_code == 200
+    assert "Informe final de auditoría CSAT" in informe and "data-ac-imprimir" in informe
+    assert "CSAT ajustado" in informe and "Ana P." in informe and "CAPTCHA" in informe
+    assert "No fue culpa del agente" in informe
+    # Con negativos sin confirmar, el informe avisa que es preliminar.
+    assert "Informe preliminar" in informe and "1 negativo por confirmar" in informe

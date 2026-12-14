@@ -275,6 +275,7 @@
       {% endif %}
 
       <div class="csat-resultado__descargas top-space">
+        <button type="submit" form="csat-acciones" class="btn" name="accion" value="descargar_informe_pdf" formtarget="_blank">Informe final (PDF)</button>
         <button type="submit" form="csat-acciones" class="btn secondary" name="accion" value="descargar_csv_auditado">Descargar CSV auditado</button>
         <button type="submit" form="csat-acciones" class="btn secondary" name="accion" value="descargar_reporte_ia">Descargar reporte para IA</button>
         {% if contexto.modo == "chatwoot" and contexto.prueba %}

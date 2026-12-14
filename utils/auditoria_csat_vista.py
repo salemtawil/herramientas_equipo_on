@@ -95,6 +95,7 @@ def _ficha(fila):
             # Solo existen mientras se trabaja la auditoría; al reabrir desde Supabase vienen vacíos.
             "puntaje": fila.get("ia_puntaje", ""),
             "reglas": list(fila.get("ia_reglas") or []),
+            "explicacion": fila.get("ia_explicacion", ""),
         }
     justificable = fila.get("justificable") or ""
     return {

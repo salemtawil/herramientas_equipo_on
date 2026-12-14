@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Informe final de auditoría CSAT · {{ contexto.periodo_texto or "Auditoría CSAT" }}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='auditoria_informe.css', v=asset_version('auditoria_informe.css')) }}">
+</head>
+<body class="informe">
+{% set clase_estado = {"SÍ": "aprobado", "NO": "no_aprobado", "TAL VEZ": "necesita_mejorar"} %}
+{% set pendientes = kpis.por_confirmar %}
+
+<nav class="informe-barra" aria-label="Acciones del informe">
+  <button type="button" data-ac-imprimir>Descargar PDF</button>
+  <span>En la ventana de impresión elige «Guardar como PDF».{% if contexto.prueba %} Modo prueba: esta auditoría no está guardada.{% endif %}</span>
+</nav>
+
+<header class="portada portada--compacta">
+  <img class="portada__logo" src="{{ url_for('static', filename=logo) }}" alt="Compinche">
+  <p class="portada__marca">Compinche · Customer Service</p>
+  <h1>Informe final de auditoría CSAT</h1>
+  <p class="portada__periodo">{{ contexto.periodo_texto or "Período sin fecha" }}</p>
+  <dl class="portada__datos">
+    <div><dt>Criterio</dt><dd>{{ ("Manual de auditoría v" ~ contexto.manual_version) if contexto.manual_version else "Criterios del equipo" }}</dd></div>
+    <div><dt>Encuestas</dt><dd>{{ metricas.total_respuestas }} con calificación válida · {{ metricas.negativos }} negativas</dd></div>
+    <div><dt>Decisiones</dt><dd>Confirmadas por una persona: {{ contexto.auditados_humana }} · Decididas por la IA: {{ contexto.aceptados_ia }}</dd></div>
+    <div><dt>Generado</dt><dd>{{ generado }}</dd></div>
+  </dl>
+</header>
+
+{% if pendientes %}
+  <p class="estado estado--necesita_mejorar">Informe preliminar: queda{{ "n" if pendientes != 1 }} {{ pendientes }} negativo{{ "s" if pendientes != 1 }} por confirmar.</p>
+{% endif %}
+
+<section class="seccion">
+  <h2>Resumen</h2>
+  <div class="kpis">
+    <div class="kpi"><span class="kpi__valor">{{ metricas.csat_original }}%</span><span class="kpi__etiqueta">CSAT real</span></div>
+    <div class="kpi"><span class="kpi__valor">{{ metricas.csat_actualizado }}%</span><span class="kpi__etiqueta">CSAT ajustado</span></div>
+    <div class="kpi"><span class="kpi__valor">{{ "%+.2f"|format(kpis.delta) }}</span><span class="kpi__etiqueta">puntos de diferencia</span></div>
+    <div class="kpi"><span class="kpi__valor">{{ metricas.negativos }}</span><span class="kpi__etiqueta">negativas (1–2 estrellas)</span></div>
+  </div>
+  <p class="estados">
+    <span class="estado estado--aprobado">No fue culpa del agente: {{ metricas.negativos_si }}</span>
+    <span class="estado estado--no_aprobado">Sí fue culpa del agente: {{ metricas.negativos_no }}</span>
+    <span class="estado estado--necesita_mejorar">Dudoso: {{ metricas.negativos_tal_vez }}</span>
+    {% if metricas.negativos_pendientes %}<span class="estado estado--pendiente">Sin decisión: {{ metricas.negativos_pendientes }}</span>{% endif %}
+  </p>
+  <p class="nota">CSAT real = positivas / calificaciones válidas ({{ metricas.positivos }} positivas, {{ metricas.neutrales }} neutrales, {{ metricas.negativos }} negativas). CSAT ajustado = positivas / (válidas menos los negativos que no fueron culpa del agente). «Sí fue culpa del agente» y «Dudoso» siguen contando.</p>
+  {% if contexto.hallazgos %}
+    <h3>Hallazgos</h3>
+    <ul>{% for h in contexto.hallazgos %}<li>{{ h }}</li>{% endfor %}</ul>
+  {% endif %}
+</section>
+
+{% if contexto.resumen_agente %}
+<section class="seccion">
+  <h2>Por agente</h2>
+  <table class="tabla">
+    <thead><tr><th>Agente</th><th>Valoraciones</th><th>Negativas</th><th>No fue culpa</th><th>Sí fue culpa</th><th>Dudoso</th><th>CSAT real</th><th>CSAT ajustado</th></tr></thead>
+    <tbody>
+      {% for a in contexto.resumen_agente %}
+        <tr>
+          <td><strong>{{ a["Agente"] }}</strong></td>
+          <td>{{ a["Total de valoraciones"] }}</td>
+          <td>{{ a["Negativas"] }}</td>
+          <td>{{ a["SÍ"] }}</td>
+          <td>{{ a["NO"] }}</td>
+          <td>{{ a["TAL VEZ"] }}</td>
+          <td>{{ a["CSAT original"] }}%</td>
+          <td><strong>{{ a["CSAT auditado"] }}%</strong></td>
+        </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endif %}
+
+{% if contexto.resumen_motivo %}
+<section class="seccion">
+  <h2>Motivos de inconformidad</h2>
+  <table class="tabla tabla--compacta">
+    <thead><tr><th>Motivo</th><th>Casos</th><th>%</th></tr></thead>
+    <tbody>
+      {% for m in contexto.resumen_motivo %}
+        <tr><td>{{ m["Motivo"] }}</td><td>{{ m["Cantidad"] }}</td><td>{{ m["Porcentaje"] }}%</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endif %}
+
+{% if fichas %}
+<section class="seccion anexo">
+  <h2>Detalle de los negativos</h2>
+  <table class="tabla tabla--compacta">
+    <thead><tr><th>Agente</th><th>Fecha</th><th>Calif.</th><th>Comentario del cliente</th><th>Decisión</th><th>Motivo</th><th>Por qué</th></tr></thead>
+    <tbody>
+      {% for f in fichas %}
+        <tr>
+          <td><strong>{{ f.agente or "Sin agente" }}</strong></td>
+          <td>{{ f.fecha }}</td>
+          <td>{{ f.estrellas }}★</td>
+          <td>{% if f.comentario %}«{{ f.comentario }}»{% else %}<span class="nota">Sin comentario</span>{% endif %}</td>
+          <td>
+            {% if f.justificable %}
+              <span class="estado estado--{{ clase_estado.get(f.justificable, 'pendiente') }}">{{ f.decision_texto }}</span>
+              <br><span class="nota">{{ "Confirmado por el auditor" if f.confirmada else "Decidido por la IA, sin confirmar" }}</span>
+            {% else %}
+              <span class="estado estado--pendiente">Sin decisión</span>
+            {% endif %}
+          </td>
+          <td>{{ f.motivo or "—" }}</td>
+          <td>
+            {% if f.nota %}{{ f.nota }}{% elif f.ia and f.ia.explicacion %}{{ f.ia.explicacion }}{% elif f.ia and f.ia.evidencia %}Evidencia: «{{ f.ia.evidencia }}»{% else %}<span class="nota">—</span>{% endif %}
+            {% if f.ia and f.ia.reglas %}<br><span class="nota">Rompió: {{ f.ia.reglas|join("; ") }}</span>{% endif %}
+          </td>
+        </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endif %}
+
+<p class="nota">Números calculados por la app a partir de las encuestas de Chatwoot. Las decisiones de la IA siguen el criterio indicado en la portada; revisar antes de tomar decisiones.</p>
+
+<script src="{{ url_for('static', filename='auditoria_chats.js', v=asset_version('auditoria_chats.js')) }}" defer></script>
+</body>
+</html>

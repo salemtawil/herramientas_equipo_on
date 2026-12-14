@@ -1254,6 +1254,22 @@ def construir_contexto_analisis(estado):
     }
 
 
+def render_informe_final(estado):
+    """Informe final imprimible de la auditoría: el navegador lo guarda como PDF."""
+    from tools.auditoria_chats import _logo_informe
+
+    contexto = construir_contexto_analisis(estado)
+    return render_template(
+        "auditoria_csat_informe.html",
+        contexto=contexto,
+        metricas=contexto["metricas"],
+        kpis=contexto["vista"]["kpis"],
+        fichas=contexto["vista"]["fichas"],
+        logo=_logo_informe(),
+        generado=datetime.now(_obtener_timezone(_timezone())).strftime("%d/%m/%Y %H:%M"),
+    )
+
+
 def construir_dataframe_exportable(filas, columnas_originales):
     columnas_exportacion = []
     columnas_norm = set()
@@ -1786,6 +1802,8 @@ def auditoria_csat():
                                 "Content-Disposition": "attachment; filename=auditoria_csat_reporte_ia.md"
                             },
                         )
+                    elif accion == "descargar_informe_pdf":
+                        return render_informe_final(estado)
                     elif accion == "descargar_bloque_informe" and estado.get("modo") == "chatwoot" and estado.get("prueba"):
                         bloque = bloque_desde_estado(estado, obtener_chatwoot(), _timezone())
                         return Response(

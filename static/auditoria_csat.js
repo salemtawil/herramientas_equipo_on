@@ -431,7 +431,12 @@
           campo.name = "accion";
           campo.value = accion;
           formulario.appendChild(campo);
+          // submit() no usa el formtarget del botón (p. ej. el informe en otra pestaña): se copia al formulario.
+          const destino = formulario.getAttribute("target");
+          if (boton && boton.formTarget) formulario.target = boton.formTarget;
           formulario.submit();
+          if (destino === null) formulario.removeAttribute("target");
+          else formulario.target = destino;
           // submit() ya armó los datos: se quita para no duplicar «accion» en el siguiente envío.
           campo.remove();
           esperando = false;
