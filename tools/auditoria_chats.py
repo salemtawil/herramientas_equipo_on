@@ -567,9 +567,18 @@ def informe(lote_id):
     if not motor.es_lote_qa(lote):
         abort(404)
     chats = store.listar_chats(lote_id)
+    llamadas = store.listar_llamadas(lote_id)
+    agente_id = request.args.get("agente", "")
+    if agente_id:
+        # Informe individual: el mismo informe con solo los chats y las llamadas de ese agente.
+        agente = next((a for a in lote.get("agentes") or [] if str(a["id"]) == agente_id), None)
+        if not agente:
+            abort(404)
+        lote = dict(lote, agentes=[agente])
+        chats = [c for c in chats if str(c.get("agente_id")) == agente_id]
+        llamadas = [l for l in llamadas if str(l.get("agente_id")) == agente_id]
     auditados = [c for c in chats if c.get("estado") in motor.ESTADOS_AUDITADOS]
     contexto = _contexto_llamadas(store, lote, chats)
-    llamadas = store.listar_llamadas(lote_id)
     nombres = {int(a["id"]): a.get("nombre", "") for a in lote.get("agentes") or []}
     pauta = pautas.pauta_de_lote(lote)
     estados = {clave: 0 for clave in pauta.estados}
@@ -586,6 +595,7 @@ def informe(lote_id):
     return render_template(
         "auditoria_chats_informe.html",
         lote=lote,
+        individual=bool(agente_id),
         fecha_lote=_fecha_lote,
         generado=datetime.now(_obtener_timezone(_timezone())).strftime("%d/%m/%Y %H:%M"),
         logo=_logo_informe(),
@@ -696,6 +706,7 @@ def _contexto_llamadas(store, lote, chats):
         int(f["agente_id"]): f for f in motor.feedback_por_agente_qa(chats, pautas.pauta_de_lote(lote))
     }
     estado = lote.get("llamadas_estado") or "pendiente"
+    resumen_chats = (lote.get("alcance_detalle") or {}).get("resumen_chats") or {}
 
     feedback_agentes = []
     for agente in lote.get("agentes") or []:
@@ -706,6 +717,7 @@ def _contexto_llamadas(store, lote, chats):
             "chats": feedback_chats.get(agente_id),
             "llamadas": metricas.get(agente_id),
             "resumen_llamadas": resumen_ia.get(str(agente_id)),
+            "resumen_chats": resumen_chats.get(str(agente_id)),
         }
         if bloque["chats"] or bloque["llamadas"]:
             feedback_agentes.append(bloque)
@@ -785,6 +797,25 @@ def paso(lote_id):
         return jsonify(resultado)
     if resultado.get("mensaje"):
         flash(resultado["mensaje"], "warning" if resultado.get("accion") in ("error", "configuracion") else "success")
+    return redirect(url_for("auditoria_chats.ver_lote", lote_id=lote_id))
+
+
+@auditoria_chats_bp.route("/auditoria-chats/lote/<lote_id>/resumen-chats", methods=["POST"])
+def resumen_chats(lote_id):
+    """Vuelve a pedir a la IA el resumen de fuertes, mejoras y recomendaciones de cada agente."""
+    store, error_store = _store_o_error()
+    if not store:
+        flash(error_store, "warning")
+        return redirect(url_for("auditoria_chats.index"))
+    lote = _cargar_lote_o_404(store, lote_id)
+    if not motor.regenerar_resumen_chats(store, lote_id):
+        abort(404)
+    flash(
+        "Los resúmenes por agente se generan solos en la cola (una llamada a la IA por agente)."
+        if lote.get("en_cola") else
+        "Pulsa «Procesar lote» para generar los resúmenes por agente (una llamada a la IA por agente).",
+        "success",
+    )
     return redirect(url_for("auditoria_chats.ver_lote", lote_id=lote_id))
 
 

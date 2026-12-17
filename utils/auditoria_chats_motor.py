@@ -45,6 +45,7 @@ from utils.auditoria_chats_transcripcion import (
     periodo_agente,
     tiene_mensajes_de_agente,
 )
+from utils import auditoria_chats_resumen as resumen_chats
 from utils.chatwoot_reportes import _obtener_timezone, _timezone
 from utils.ia_chat import IAConfigError, IARateLimitError, IARespuestaError, IATemporalError, completar_json
 
@@ -1047,6 +1048,64 @@ def _resumir_agente(store, lote, config_ia):
     return _respuesta(store, lote["id"], "auditoria", f"Resumen de llamadas de {nombres.get(agente_id, agente_id)} listo.")
 
 
+def _resumir_chats_agente(store, lote_id, chats, config_ia):
+    """Resume con IA el feedback de los chats de un agente (uno por paso). None si ya están todos."""
+    lote = store.obtener_lote(lote_id) or {}
+    detalle = dict(lote.get("alcance_detalle") or {})
+    hechos = dict(detalle.get("resumen_chats") or {})
+    por_agente = {}
+    for chat in chats:
+        if chat.get("estado") in ESTADOS_AUDITADOS and (chat.get("ia_resultado") or {}).get("criterios"):
+            por_agente.setdefault(int(chat["agente_id"]), []).append(chat)
+    pendientes = [a for a in por_agente if str(a) not in hechos]
+    if not pendientes:
+        return None
+
+    agente_id = pendientes[0]
+    propios = por_agente[agente_id]
+    nombre = propios[0].get("agente_nombre") or str(agente_id)
+    intentos = dict(detalle.get("resumen_chats_intentos") or {})
+    refs = {int(c["conversation_id"]): _ref_chat(c) for c in propios if c.get("conversation_id") is not None}
+    try:
+        mensajes = resumen_chats.construir_mensajes_resumen_chats(
+            nombre, propios, nota_media=_media(qa_consolidado(c) for c in propios)
+        )
+        data, modelo = _llamar_ia(mensajes, config_ia)
+        resumen = resumen_chats.validar_resumen_chats(data, refs)
+        resumen["modelo"] = modelo
+    except IARateLimitError as exc:
+        if exc.diario:
+            store.actualizar_lote(lote_id, {"estado": "limite_diario"})
+            return _respuesta(store, lote_id, "auditoria", str(exc))
+        return _respuesta(store, lote_id, "espera", str(exc), esperar_segundos=exc.esperar_segundos)
+    except IAConfigError as exc:
+        return _respuesta(store, lote_id, "configuracion", str(exc))
+    except (ValueError, IARespuestaError) as exc:
+        intentos[str(agente_id)] = int(intentos.get(str(agente_id)) or 0) + 1
+        if intentos[str(agente_id)] < MAX_INTENTOS_IA:
+            store.actualizar_lote(lote_id, {"alcance_detalle": dict(detalle, resumen_chats_intentos=intentos)})
+            return _respuesta(store, lote_id, "auditoria", f"Resumen de chats de {nombre}: se reintenta ({exc}).")
+        resumen = {"error": str(exc)}
+
+    hechos[str(agente_id)] = resumen
+    store.actualizar_lote(lote_id, {"alcance_detalle": dict(detalle, resumen_chats=hechos)})
+    return _respuesta(store, lote_id, "auditoria", f"Resumen de chats de {nombre} listo.")
+
+
+def regenerar_resumen_chats(store, lote_id):
+    """Borra los resúmenes por agente y deja el lote para que el siguiente procesamiento los vuelva a pedir."""
+    lote = store.obtener_lote(lote_id)
+    if not lote or not es_lote_qa(lote):
+        return False
+    detalle = {k: v for k, v in (lote.get("alcance_detalle") or {}).items()
+               if k not in ("resumen_chats", "resumen_chats_intentos")}
+    cambios = {"alcance_detalle": detalle}
+    if lote.get("estado") in ("completado", "con_errores"):
+        cambios["estado"] = "auditando"
+    store.actualizar_lote(lote_id, cambios)
+    return True
+
+
 def _paso_llamadas(store, lote, multiadmin, config_ia, chats_pendientes):
     """Un paso de llamadas o None si no hay nada que hacer ahora (los chats van primero en el resumen)."""
     estado = lote.get("llamadas_estado") or "pendiente"
@@ -1165,6 +1224,10 @@ def ejecutar_paso(store, lote_id, chatwoot, config_ia, rng=None, multiadmin=None
         return _respuesta(
             store, lote_id, "configuracion", "Configura AUDITORIA_CHATS_AI_API_KEY para auditar los chats leídos."
         )
+    if es_lote_qa(lote) and config_ia.get("activa"):
+        respuesta = _resumir_chats_agente(store, lote_id, chats, config_ia)
+        if respuesta:
+            return respuesta
     if llamadas_pendientes(lote):
         respuesta = _paso_llamadas(store, store.obtener_lote(lote_id), multiadmin, config_ia, chats_pendientes=False)
         if respuesta:

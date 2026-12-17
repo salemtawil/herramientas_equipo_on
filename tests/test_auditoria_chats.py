@@ -555,6 +555,11 @@ def _ia_qa_ruta(mensajes, config, **kwargs):
         return {"puntos_fuertes": [{"texto": "Atiende con calma", "tickets": [7001]}],
                 "areas_mejora": [{"texto": "Resumir los pasos", "tickets": [7001]}], "recomendaciones": [],
                 "buzon_voz": {"evaluacion": "Deja un mensaje claro", "tickets": [7002]}, "resumen": "Buen trato."}
+    if "FEEDBACK DE CHATS POR AGENTE" in mensajes[0]["content"]:
+        agente = re.search(r"Agente: (.+)", mensajes[1]["content"]).group(1)
+        return {"resumen": f"Resumen de {agente}.", "puntos_fuertes": [{"texto": "Trato cordial y claro", "chats": []}],
+                "areas_mejora": [{"texto": "Validar la cuenta antes de gestionar", "chats": []}],
+                "recomendaciones": [{"texto": "Confirmar el siguiente paso al cerrar", "chats": []}]}
     if "INSTRUCCIONES DE RESPUESTA" in mensajes[0]["content"]:
         return _evaluacion_qa_ruta()
     clasificacion = {"motivo_principal": "Consulta de pausa", "procedimientos": ["P03"], "secciones_extra": [],
@@ -1077,3 +1082,32 @@ def test_lote_en_cola_se_actualiza_solo(entorno, cliente):
     lote_id = entorno.listar_lotes()[0]["id"]
     html = cliente.get(f"/auditoria-chats/lote/{lote_id}").get_data(as_text=True)
     assert f'data-ac-seguir="/auditoria-chats/lote/{lote_id}/estado"' in html
+
+
+def test_feedback_por_agente_muestra_el_resumen_con_ia(entorno_qa, cliente):
+    lote_id, _ = _lote_procesado(cliente, entorno_qa)
+    html = cliente.get(f"/auditoria-chats/lote/{lote_id}").get_data(as_text=True)
+    for texto in ("Resumen de Ana Pérez.", "Trato cordial y claro", "Validar la cuenta antes de gestionar",
+                  "Confirmar el siguiente paso al cerrar", "Regenerar resumen con IA"):
+        assert texto in html
+    assert f"/auditoria-chats/lote/{lote_id}/informe?agente=1" in html
+    informe = cliente.get(f"/auditoria-chats/lote/{lote_id}/informe").get_data(as_text=True)
+    assert "Resumen de Ana Pérez." in informe and "Confirmar el siguiente paso al cerrar" in informe
+
+
+def test_informe_individual_de_un_agente(entorno_qa, cliente):
+    lote_id, _ = _lote_procesado(cliente, entorno_qa)
+    respuesta = cliente.get(f"/auditoria-chats/lote/{lote_id}/informe?agente=2")
+    assert respuesta.status_code == 200
+    html = respuesta.get_data(as_text=True)
+    assert "Resumen de Luis Gómez." in html and "Resumen de Ana Pérez." not in html
+    assert "Ana Pérez" not in html
+    assert cliente.get(f"/auditoria-chats/lote/{lote_id}/informe?agente=999").status_code == 404
+
+
+def test_regenerar_resumen_de_chats_desde_la_pagina(entorno_qa, cliente):
+    lote_id, _ = _lote_procesado(cliente, entorno_qa)
+    respuesta = cliente.post(f"/auditoria-chats/lote/{lote_id}/resumen-chats")
+    assert respuesta.status_code == 302
+    lote = entorno_qa.obtener_lote(lote_id)
+    assert "resumen_chats" not in lote["alcance_detalle"] and lote["estado"] == "auditando"

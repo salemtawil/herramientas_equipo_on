@@ -266,3 +266,17 @@ def test_csat_decide_con_la_atribucion_del_manual():
     assert "usa «TAL VEZ», no «NO»" in texto
     # Sin rúbrica en el manual sigue el criterio anterior.
     assert "Presentación inicial" in construir_instrucciones([])
+
+
+def test_la_evaluacion_pide_un_criterio_estricto():
+    pauta = pautas.pauta_desde_rubrica(_rubrica())
+    sistema = pautas.construir_mensajes_evaluacion(
+        pauta=pauta, transcripcion="m1 hola", agente_nombre="Ana", canal="", clasificacion={}, secciones=[],
+        metricas={}, periodo={},
+    )[0]["content"]
+    assert "CRITERIO DE EXIGENCIA" in sistema
+    # Ante la duda, el resultado más bajo; lo que se recomienda corregir no puede quedar como cumple.
+    assert "elige el más bajo" in sistema
+    assert "no puede quedar como cumple" in sistema
+    # Lo estricto no pisa las excepciones del manual ni las reglas ya fijadas.
+    assert "excepciones del manual" in sistema

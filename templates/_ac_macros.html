@@ -3,7 +3,27 @@
 
 {% macro tickets_ref(tickets, url_ticket) %}{% if tickets %} <span class="small">· {% for t in tickets %}{% if url_ticket %}<a href="{{ url_ticket(t) }}" target="_blank" rel="noopener noreferrer">#{{ t }}</a>{% else %}#{{ t }}{% endif %}{% if not loop.last %}, {% endif %}{% endfor %}</span>{% endif %}{% endmacro %}
 
-{% macro feedback_mensajes(fila, estados_qa, pauta=None) %}
+{% macro resumen_agente(resumen) %}
+  {% if resumen and resumen.error %}
+    <p class="small">No se pudo generar el resumen con IA: {{ resumen.error }}</p>
+  {% elif resumen %}
+    <div class="ac-resumen-agente">
+      <h5>Resumen</h5>
+      {% if resumen.resumen %}<p>{{ resumen.resumen }}</p>{% endif %}
+      <div class="ac-resumen-agente__columnas">
+        {% for clave, titulo in [("puntos_fuertes", "Puntos fuertes"), ("areas_mejora", "Áreas de mejora"), ("recomendaciones", "Recomendaciones")] %}
+          <div>
+            <h6>{{ titulo }}</h6>
+            {% if resumen[clave] %}<ul>{% for t in resumen[clave] %}<li>{{ t.texto }}{{ chats_ref(t.chats) }}</li>{% endfor %}</ul>
+            {% else %}<p class="small">—</p>{% endif %}
+          </div>
+        {% endfor %}
+      </div>
+    </div>
+  {% endif %}
+{% endmacro %}
+
+{% macro feedback_mensajes(fila, estados_qa, pauta=None, resumen=None, plegar=False) %}
   {% set manual = pauta and pauta.es_manual %}
   <p class="small">{{ fila.auditados }} chats · {{ "Nota media" if manual else "QA medio" }} {{ fila.qa_media|decimal_es }}{% if fila.fallas_confirmadas %} · {{ fila.fallas_confirmadas }} {{ "incidente(s) grave(s) confirmado(s)" if manual else "falla(s) crítica(s) confirmada(s)" }}{% endif %}</p>
   <p class="ac-feedback__valoraciones">
@@ -11,6 +31,8 @@
       {% if fila.estados[clave] or not manual %}<span class="ac-valoracion ac-valoracion--{{ pauta.clase(clave) if pauta else clave }}">{{ texto }}: {{ fila.estados[clave] }}</span>{% endif %}
     {% endfor %}
   </p>
+  {{ resumen_agente(resumen) }}
+  {% if plegar and resumen and not resumen.error %}<details class="ac-feedback__detalle"><summary>Detalle por criterio y por chat</summary>{% endif %}
   <div class="ac-feedback__columnas">
     <div>
       <h5>Puntos fuertes</h5>
@@ -39,6 +61,7 @@
     <h5>Comentarios del revisor</h5>
     <ul>{% for t in fila.comentarios %}<li>{{ t }}</li>{% endfor %}</ul>
   {% endif %}
+  {% if plegar and resumen and not resumen.error %}</details>{% endif %}
 {% endmacro %}
 
 {% macro feedback_llamadas(metricas, resumen, url_ticket) %}

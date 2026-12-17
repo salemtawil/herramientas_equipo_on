@@ -4887,6 +4887,49 @@ th {
   padding-left: 18px;
 }
 
+.ac-feedback__cabecera .btn {
+  margin-left: auto;
+}
+
+/* Resumen con IA del feedback de chats de un agente */
+.ac-resumen-agente {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--surface-strong);
+}
+
+.ac-resumen-agente h5,
+.ac-resumen-agente h6 {
+  margin: 0 0 6px;
+}
+
+.ac-resumen-agente h6 {
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: var(--title);
+}
+
+.ac-resumen-agente p {
+  margin: 0 0 8px;
+}
+
+.ac-resumen-agente__columnas {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: 12px 16px;
+}
+
+.ac-feedback__detalle {
+  margin-top: 12px;
+}
+
+.ac-feedback__detalle > summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
 /* Estados de la pauta QA-1.1 */
 .ac-valoracion--aprobado {
   background: var(--success-bg);

@@ -280,6 +280,28 @@ li {
   gap: 4px;
 }
 
+/* Resumen con IA del feedback de chats de un agente */
+.ac-resumen-agente {
+  margin: 8px 0;
+  padding: 8px 10px;
+  border-left: 3px solid var(--acento);
+  background: var(--fondo-suave);
+  break-inside: avoid-page;
+}
+
+.ac-resumen-agente h5 {
+  margin-top: 0;
+}
+
+.ac-resumen-agente h6 {
+  margin: 6px 0 2px;
+  font-size: 10pt;
+}
+
+.ac-resumen-agente p {
+  margin: 0 0 4px;
+}
+
 /* Tablas */
 .tabla {
   width: 100%;

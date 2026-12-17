@@ -199,16 +199,25 @@
     <div class="page-section-title">
       <div>
         <h2 id="ac-feedback-titulo">Feedback por agente</h2>
-        <p class="small">Mensajes: rúbrica {{ pauta.nombre }} (el porcentaje es el cumplimiento del criterio en sus chats, sin contar los no verificables). Llamadas: auditoría de Multiadmin resumida con IA.</p>
+        <p class="small">Mensajes: rúbrica {{ pauta.nombre }} (el porcentaje es el cumplimiento del criterio en sus chats, sin contar los no verificables) y un resumen con IA de sus puntos fuertes, áreas de mejora y recomendaciones. Llamadas: auditoría de Multiadmin resumida con IA.</p>
       </div>
+      {% if terminado %}
+        {% set con_resumen = feedback_agentes|selectattr("resumen_chats")|list %}
+        <form method="post" action="{{ url_for('auditoria_chats.resumen_chats', lote_id=lote.id) }}">
+          <button type="submit" class="btn secondary">{{ "Regenerar resumen con IA" if con_resumen else "Generar resumen con IA" }}</button>
+        </form>
+      {% endif %}
     </div>
     <div class="ac-feedback">
       {% for bloque in feedback_agentes %}
         <article class="ac-feedback__agente">
-          <header class="ac-feedback__cabecera"><h3>{{ bloque.nombre }}</h3></header>
+          <header class="ac-feedback__cabecera">
+            <h3>{{ bloque.nombre }}</h3>
+            <a class="btn secondary" href="{{ url_for('auditoria_chats.informe', lote_id=lote.id, agente=bloque.agente_id) }}">PDF del agente</a>
+          </header>
           <div class="ac-canal">
             <h4>Atención por mensajes</h4>
-            {% if bloque.chats %}{{ feedback_mensajes(bloque.chats, estados_qa, pauta) }}{% else %}<p class="small">Sin chats auditados.</p>{% endif %}
+            {% if bloque.chats %}{{ feedback_mensajes(bloque.chats, estados_qa, pauta, bloque.resumen_chats, plegar=True) }}{% else %}<p class="small">Sin chats auditados.</p>{% endif %}
           </div>
           <div class="ac-canal">
             <h4>Atención por llamadas</h4>

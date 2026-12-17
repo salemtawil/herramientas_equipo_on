@@ -667,6 +667,12 @@ class IAFalsaQA:
         self.evaluacion = evaluacion or _evaluacion_qa()
 
     def __call__(self, mensajes, config, **kwargs):
+        if "FEEDBACK DE CHATS POR AGENTE" in mensajes[0]["content"]:
+            self.llamadas.append("resumen_chats")
+            chats = [int(n) for n in re.findall(r"^#(\d+)", mensajes[1]["content"], re.M)]
+            return {"resumen": "Atiende bien.", "puntos_fuertes": [{"texto": "Cordial", "chats": chats[:1]}],
+                    "areas_mejora": [{"texto": "Validar identidad", "chats": chats[-1:]}],
+                    "recomendaciones": [{"texto": "Pedir el correo antes de gestionar", "chats": []}]}
         es_evaluacion = "INSTRUCCIONES DE RESPUESTA" in mensajes[0]["content"]
         self.llamadas.append("evaluacion" if es_evaluacion else "clasificacion")
         if es_evaluacion:
@@ -713,7 +719,8 @@ def test_lote_qa_completo_clasifica_y_evalua(monkeypatch):
     assert lote["alcance_detalle"]["manual_version"] == "3.0"
     paso = _correr_contando(store, lote["id"], ChatwootFalso({1: [101, 102]}), ia)
     assert paso["accion"] == "fin"
-    assert ia.llamadas == ["clasificacion", "evaluacion", "evaluacion"]  # los 2 chats se clasifican en una llamada
+    # Los 2 chats se clasifican en una llamada; al final, un resumen del agente.
+    assert ia.llamadas == ["clasificacion", "evaluacion", "evaluacion", "resumen_chats"]
     chats = store.listar_chats(lote["id"])
     for chat in chats:
         assert chat["estado"] == "auditado"
@@ -1172,7 +1179,7 @@ def test_lote_con_manual_activo_usa_su_rubrica(monkeypatch):
     assert motor.es_lote_qa(lote)
 
     _correr(store, lote["id"], ChatwootFalso({1: [101]}))
-    clasificacion, evaluacion = vistos
+    clasificacion, evaluacion = vistos[:2]  # después viene el resumen del agente
     assert "6.3 CAPTCHA" in clasificacion[0]["content"] and "5.1" not in clasificacion[0]["content"]
     assert "R02.V3" in evaluacion[0]["content"] and "### 6.3 CAPTCHA" in evaluacion[1]["content"]
 
@@ -1488,7 +1495,7 @@ class IAFalsaQAPorTandas(IAFalsaQA):
         self.tandas = []
 
     def __call__(self, mensajes, config, **kwargs):
-        if "INSTRUCCIONES DE RESPUESTA" in mensajes[0]["content"]:
+        if "INSTRUCCIONES DE RESPUESTA" in mensajes[0]["content"] or "FEEDBACK DE CHATS" in mensajes[0]["content"]:
             return super().__call__(mensajes, config, **kwargs)
         self.llamadas.append("clasificacion")
         claves = re.findall(r'<chat id="(\d+)">', mensajes[1]["content"])
@@ -1585,3 +1592,49 @@ def test_lote_qa_acepta_la_tanda_como_lista(monkeypatch):
     assert _correr_contando(store, lote["id"], ChatwootFalso({1: [101, 102]}), ia)["accion"] == "fin"
     assert ia.tandas == [2]
     assert all(c["estado"] == "auditado" for c in store.listar_chats(lote["id"]))
+
+
+
+def test_lote_qa_resume_el_feedback_de_cada_agente(monkeypatch):
+    monkeypatch.delenv("AUDITORIA_CHATS_MANUAL_VERSION", raising=False)
+    store = _store_qa()
+    ia = IAFalsaQA()
+    monkeypatch.setattr(motor, "completar_json", ia)
+    lote = _crear(store, chats_por_agente=2, agentes=AGENTES, pauta_version=PAUTA_VERSION_QA)
+    paso = _correr_contando(store, lote["id"], ChatwootFalso({1: [101, 102], 2: [201]}), ia)
+    assert paso["accion"] == "fin"
+    assert ia.llamadas.count("resumen_chats") == 2
+    resumenes = store.obtener_lote(lote["id"])["alcance_detalle"]["resumen_chats"]
+    assert set(resumenes) == {"1", "2"}
+    assert resumenes["1"]["resumen"] == "Atiende bien."
+    assert resumenes["1"]["areas_mejora"][0]["chats"][0]["conversation_id"] in (101, 102)
+
+
+def test_lote_qa_si_el_resumen_falla_guarda_el_error_y_termina(monkeypatch):
+    monkeypatch.delenv("AUDITORIA_CHATS_MANUAL_VERSION", raising=False)
+    store = _store_qa()
+    ia = IAFalsaQA()
+
+    def sin_resumen(mensajes, config, **kwargs):
+        data = ia(mensajes, config, **kwargs)
+        return {"nada": True} if "FEEDBACK DE CHATS POR AGENTE" in mensajes[0]["content"] else data
+
+    monkeypatch.setattr(motor, "completar_json", sin_resumen)
+    lote = _crear(store, chats_por_agente=1, agentes=AGENTES[:1], pauta_version=PAUTA_VERSION_QA)
+    assert _correr_contando(store, lote["id"], ChatwootFalso({1: [101]}), ia)["accion"] == "fin"
+    assert ia.llamadas.count("resumen_chats") == motor.MAX_INTENTOS_IA
+    assert "error" in store.obtener_lote(lote["id"])["alcance_detalle"]["resumen_chats"]["1"]
+
+
+def test_regenerar_resumen_de_chats_vuelve_a_pedirlo(monkeypatch):
+    monkeypatch.delenv("AUDITORIA_CHATS_MANUAL_VERSION", raising=False)
+    store = _store_qa()
+    ia = IAFalsaQA()
+    monkeypatch.setattr(motor, "completar_json", ia)
+    lote = _crear(store, chats_por_agente=1, agentes=AGENTES[:1], pauta_version=PAUTA_VERSION_QA)
+    _correr_contando(store, lote["id"], ChatwootFalso({1: [101]}), ia)
+    assert motor.regenerar_resumen_chats(store, lote["id"]) is True
+    assert store.obtener_lote(lote["id"])["estado"] == "auditando"
+    assert _correr_contando(store, lote["id"], ChatwootFalso({1: [101]}), ia)["accion"] == "fin"
+    assert ia.llamadas.count("resumen_chats") == 2
+    assert store.obtener_lote(lote["id"])["estado"] == "completado"

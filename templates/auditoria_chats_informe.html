@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Informe de auditoría · {{ lote.etiqueta }}</title>
+  <title>Informe de auditoría{% if individual %} · {{ (lote.agentes or [{}])[0].nombre }}{% endif %} · {{ lote.etiqueta }}</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='auditoria_informe.css', v=asset_version('auditoria_informe.css')) }}">
 </head>
 <body class="informe">
@@ -103,7 +103,7 @@
   <div class="canales">
     <div class="canal">
       <h3>Atención por mensajes</h3>
-      {% if bloque.chats %}{{ feedback_mensajes(bloque.chats, estados_qa, pauta) }}{% else %}<p class="nota">Sin chats auditados.</p>{% endif %}
+      {% if bloque.chats %}{{ feedback_mensajes(bloque.chats, estados_qa, pauta, bloque.resumen_chats) }}{% else %}<p class="nota">Sin chats auditados.</p>{% endif %}
     </div>
     <div class="canal">
       <h3>Atención por llamadas</h3>
