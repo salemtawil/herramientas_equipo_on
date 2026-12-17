@@ -15,6 +15,18 @@ TABLA_LLAMADAS = "chat_audit_calls"
 TABLA_EMPAREJAMIENTOS = "chat_audit_agentes_llamadas"
 TABLA_INCIDENCIAS = "audit_system_incidents"
 
+# Columnas del lote sin las reservas: miles de chats de reemplazo (cientos de KB por lote) que solo usan el
+# muestreo y la reposición. Leerlas en cada paso y en cada minuto de la cola gastaba la cuota de Supabase.
+COLUMNAS_LOTE = (
+    "id,created_at,updated_at,etiqueta,since,until,alcance,alcance_detalle,chats_por_agente,agentes,"
+    "agentes_muestreados,estado,modelo,pauta_version,llamadas_estado,llamadas_progreso,llamadas_error,"
+    "feedback_llamadas,llamadas_sin_emparejar,en_cola,cola_error"
+)
+# Lo que necesitan el progreso y los pasos del lote: sin el resultado de la IA (salvo los tokens), el detalle
+# ni la transcripción, que pesan ~4 KB por chat y se descargaban enteros varias veces en cada paso.
+CAMPOS_ESTADO_CHAT = ("id", "conversation_id", "agente_id", "estado", "por_revisar", "updated_at")
+COLUMNAS_ESTADO_CHAT = ",".join(CAMPOS_ESTADO_CHAT) + ",tokens:ia_resultado->tokens"
+
 
 class AuditoriaChatsError(Exception):
     pass
@@ -73,8 +85,9 @@ class SupabaseAuditoriaStore:
     def crear_lote(self, datos):
         return self._uno(self.client.table(TABLA_LOTES).insert(datos))
 
-    def obtener_lote(self, lote_id):
-        return self._uno(self.client.table(TABLA_LOTES).select("*").eq("id", lote_id).limit(1))
+    def obtener_lote(self, lote_id, con_reservas=False):
+        columnas = "*" if con_reservas else COLUMNAS_LOTE
+        return self._uno(self.client.table(TABLA_LOTES).select(columnas).eq("id", lote_id).limit(1))
 
     def actualizar_lote(self, lote_id, cambios):
         cambios = dict(cambios, updated_at=_ahora_iso())
@@ -82,7 +95,7 @@ class SupabaseAuditoriaStore:
 
     def listar_lotes(self, limite=20):
         return self._execute(
-            self.client.table(TABLA_LOTES).select("*").order("created_at", desc=True).limit(limite)
+            self.client.table(TABLA_LOTES).select(COLUMNAS_LOTE).order("created_at", desc=True).limit(limite)
         )
 
     def borrar_lote(self, lote_id):
@@ -91,7 +104,7 @@ class SupabaseAuditoriaStore:
     def lotes_en_cola(self):
         """Lotes de la cola de ejecución, en orden de creación (el primero es el que se procesa)."""
         return self._execute(
-            self.client.table(TABLA_LOTES).select("*").eq("en_cola", True).order("created_at").limit(50)
+            self.client.table(TABLA_LOTES).select(COLUMNAS_LOTE).eq("en_cola", True).order("created_at").limit(50)
         )
 
     # Chats
@@ -143,6 +156,20 @@ class SupabaseAuditoriaStore:
         return self._todas(
             lambda: self.client.table(TABLA_CHATS).select("*").eq("batch_id", lote_id).order("created_at").order("id")
         )
+
+    def listar_estados_chats(self, lote_id):
+        """Chats del lote solo con estado, agente y tokens (ver COLUMNAS_ESTADO_CHAT), en el orden de listar_chats."""
+        filas = self._todas(
+            lambda: self.client.table(TABLA_CHATS)
+            .select(COLUMNAS_ESTADO_CHAT)
+            .eq("batch_id", lote_id)
+            .order("created_at")
+            .order("id")
+        )
+        for fila in filas:
+            tokens = fila.pop("tokens", None)
+            fila["ia_resultado"] = {"tokens": tokens} if tokens else {}
+        return filas
 
     def chats_para_historial(self, desde_iso):
         return self._todas(
@@ -286,9 +313,16 @@ class MemoriaAuditoriaStore:
         self.lotes[lote["id"]] = lote
         return copy.deepcopy(lote)
 
-    def obtener_lote(self, lote_id):
+    @staticmethod
+    def _copia_lote(lote, con_reservas=False):
+        copia = copy.deepcopy(lote)
+        if not con_reservas:
+            copia.pop("reservas", None)
+        return copia
+
+    def obtener_lote(self, lote_id, con_reservas=False):
         lote = self.lotes.get(lote_id)
-        return copy.deepcopy(lote) if lote else None
+        return self._copia_lote(lote, con_reservas) if lote else None
 
     def actualizar_lote(self, lote_id, cambios):
         if lote_id not in self.lotes:
@@ -298,11 +332,11 @@ class MemoriaAuditoriaStore:
 
     def listar_lotes(self, limite=20):
         lotes = sorted(self.lotes.values(), key=lambda l: l["_orden"], reverse=True)
-        return copy.deepcopy(lotes[:limite])
+        return [self._copia_lote(l) for l in lotes[:limite]]
 
     def lotes_en_cola(self):
         lotes = sorted((l for l in self.lotes.values() if l.get("en_cola")), key=lambda l: l["_orden"])
-        return copy.deepcopy(lotes)
+        return [self._copia_lote(l) for l in lotes]
 
     def borrar_lote(self, lote_id):
         self.lotes.pop(lote_id, None)
@@ -348,11 +382,20 @@ class MemoriaAuditoriaStore:
         chat = self.chats.get(chat_id)
         return copy.deepcopy(chat) if chat else None
 
+    def _chats_de_lote(self, lote_id):
+        return sorted((c for c in self.chats.values() if c.get("batch_id") == lote_id), key=lambda c: c["_orden"])
+
     def listar_chats(self, lote_id):
-        chats = sorted(
-            (c for c in self.chats.values() if c.get("batch_id") == lote_id), key=lambda c: c["_orden"]
-        )
-        return copy.deepcopy(chats)
+        return copy.deepcopy(self._chats_de_lote(lote_id))
+
+    def listar_estados_chats(self, lote_id):
+        filas = []
+        for chat in self._chats_de_lote(lote_id):
+            fila = {campo: copy.deepcopy(chat.get(campo)) for campo in CAMPOS_ESTADO_CHAT}
+            tokens = (chat.get("ia_resultado") or {}).get("tokens")
+            fila["ia_resultado"] = {"tokens": copy.deepcopy(tokens)} if tokens else {}
+            filas.append(fila)
+        return filas
 
     def chats_para_historial(self, desde_iso):
         chats = [c for c in self.chats.values() if str(c.get("conversacion_fecha") or "") >= desde_iso]

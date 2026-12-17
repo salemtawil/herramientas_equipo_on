@@ -90,7 +90,7 @@ def aviso_chats():
         return _aviso("chats", 0, "Todavía no hay lotes de auditoría.", "ok")
     lote = lotes[0]
     por_revisar = sum(
-        1 for chat in store.listar_chats(lote["id"])
+        1 for chat in store.listar_estados_chats(lote["id"])
         if chat.get("por_revisar") and chat.get("estado") not in ("revisado", "descartado")
     )
     estado_lote = ESTADOS_LOTE.get(lote.get("estado"), lote.get("estado") or "")

@@ -194,3 +194,99 @@ def test_supabase_listar_chats_pagina_mas_de_1000():
 def test_supabase_historial_pagina_mas_de_1000():
     cliente = _ClientePaginado([{"id": str(i)} for i in range(2400)])
     assert len(SupabaseAuditoriaStore(cliente).chats_para_historial("2026-01-01")) == 2400
+
+
+# Consumo de Supabase: las lecturas frecuentes no bajan las columnas pesadas.
+
+import re  # noqa: E402
+from pathlib import Path  # noqa: E402
+
+from utils.auditoria_chats_store import COLUMNAS_LOTE  # noqa: E402
+
+
+def test_listar_estados_chats_solo_trae_lo_liviano():
+    store, lote = _store_con_lote()
+    tokens = {"evaluacion": {"total": 900}}
+    store.insertar_chats([dict(
+        _chat(1, estado="auditado", por_revisar=True, transcripcion_tmp="texto largo", detalle={"x": 1},
+              ia_resultado={"tokens": tokens, "criterios": [{"id": "saludo"}]}),
+        batch_id=lote["id"],
+    )])
+    fila = store.listar_estados_chats(lote["id"])[0]
+    assert fila["estado"] == "auditado" and fila["por_revisar"] is True and fila["agente_id"] == 7
+    assert fila["conversation_id"] == 1 and fila["id"] and fila["updated_at"]
+    assert fila["ia_resultado"] == {"tokens": tokens}
+    assert "detalle" not in fila and "transcripcion_tmp" not in fila
+
+
+def test_obtener_lote_sin_reservas_salvo_que_se_pidan():
+    store, lote = _store_con_lote()
+    store.actualizar_lote(lote["id"], {"reservas": {"7": [{"id": 5}]}, "en_cola": True})
+    assert "reservas" not in store.obtener_lote(lote["id"])
+    assert store.obtener_lote(lote["id"], con_reservas=True)["reservas"] == {"7": [{"id": 5}]}
+    assert "reservas" not in store.listar_lotes()[0]
+    assert "reservas" not in store.lotes_en_cola()[0]
+
+
+class _ConsultaColumnas:
+    def __init__(self, registro, filas):
+        self.registro, self.filas = registro, filas
+
+    def select(self, columnas):
+        self.registro.append(columnas)
+        return self
+
+    def eq(self, *a):
+        return self
+
+    def order(self, *a, **k):
+        return self
+
+    def limit(self, *a):
+        return self
+
+    def range(self, *a):
+        return self
+
+    def execute(self):
+        return _Respuesta(self.filas)
+
+
+class _ClienteColumnas:
+    def __init__(self, filas):
+        self.registro, self.filas = [], filas
+
+    def table(self, nombre):
+        return _ConsultaColumnas(self.registro, self.filas)
+
+
+def test_supabase_estados_de_chats_no_bajan_columnas_pesadas():
+    cliente = _ClienteColumnas([{"id": "c1", "estado": "auditado", "tokens": {"total": 5}},
+                                {"id": "c2", "estado": "pendiente", "tokens": None}])
+    filas = SupabaseAuditoriaStore(cliente).listar_estados_chats("lote")
+    columnas = cliente.registro[0]
+    assert "*" not in columnas and "ia_resultado->tokens" in columnas
+    assert "detalle" not in columnas and "transcripcion_tmp" not in columnas
+    assert filas[0]["ia_resultado"] == {"tokens": {"total": 5}} and filas[1]["ia_resultado"] == {}
+    assert "tokens" not in filas[0]
+
+
+def test_supabase_lotes_no_bajan_las_reservas():
+    cliente = _ClienteColumnas([{"id": "l1"}])
+    store = SupabaseAuditoriaStore(cliente)
+    store.obtener_lote("l1")
+    store.listar_lotes()
+    store.lotes_en_cola()
+    assert cliente.registro == [COLUMNAS_LOTE] * 3
+    store.obtener_lote("l1", con_reservas=True)
+    assert cliente.registro[-1] == "*"
+
+
+def test_columnas_lote_cubren_el_esquema():
+    """Si se agrega una columna a chat_audit_batches hay que sumarla a COLUMNAS_LOTE (salvo las reservas)."""
+    sql = (Path(__file__).resolve().parent.parent / "supabase_chat_audits.sql").read_text(encoding="utf-8")
+    crear = re.search(r"create table if not exists public\.chat_audit_batches \((.*?)\n\);", sql, re.S).group(1)
+    restricciones = ("check", "constraint", "primary", "unique")
+    columnas = {linea.split()[0] for linea in crear.strip().splitlines() if linea.strip()} - set(restricciones)
+    columnas |= set(re.findall(r"alter table public\.chat_audit_batches add column if not exists (\w+)", sql))
+    assert set(COLUMNAS_LOTE.split(",")) == columnas - {"reservas"}

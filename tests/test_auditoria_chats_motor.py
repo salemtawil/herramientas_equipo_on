@@ -1413,7 +1413,7 @@ def test_cantidad_mayor_a_la_muestra_rapida_lista_todo_el_periodo(monkeypatch):
     while store.obtener_lote(lote["id"])["estado"] == "muestreando":
         motor.ejecutar_paso(store, lote["id"], chatwoot, CONFIG_IA, rng=random.Random(0))
     elegidos = [c["conversation_id"] for c in store.listar_chats(lote["id"])]
-    reserva = [r["id"] for r in store.obtener_lote(lote["id"])["reservas"]["1"]]
+    reserva = [r["id"] for r in store.obtener_lote(lote["id"], con_reservas=True)["reservas"]["1"]]
     assert len(elegidos) == 40 and len(reserva) == 260
     assert sorted(elegidos + reserva) == ids
     assert max(elegidos) > 1000 + 25 * 6  # al azar en todo el período, no solo los primeros listados
@@ -1638,3 +1638,45 @@ def test_regenerar_resumen_de_chats_vuelve_a_pedirlo(monkeypatch):
     assert _correr_contando(store, lote["id"], ChatwootFalso({1: [101]}), ia)["accion"] == "fin"
     assert ia.llamadas.count("resumen_chats") == 2
     assert store.obtener_lote(lote["id"])["estado"] == "completado"
+
+
+class StoreQueCuentaLecturas(MemoriaAuditoriaStore):
+    """Cuenta las descargas completas de los chats de un lote (las que más consumen de Supabase)."""
+
+    def __init__(self):
+        super().__init__()
+        self.lecturas_completas = 0
+
+    def listar_chats(self, lote_id):
+        self.lecturas_completas += 1
+        return super().listar_chats(lote_id)
+
+
+def test_los_pasos_no_descargan_los_chats_completos(monkeypatch):
+    _ia_ok(monkeypatch)
+    store = StoreQueCuentaLecturas()
+    lote = _crear(store, chats_por_agente=3)
+    chatwoot = ChatwootFalso({1: [11, 12, 13], 2: [21, 22, 23]})
+    pasos = [motor.ejecutar_paso(store, lote["id"], chatwoot, CONFIG_IA, rng=random.Random(0)) for _ in range(5)]
+    assert pasos[-1]["accion"] != "fin" and pasos[-1]["progreso"]["total"] == 6
+    motor.estado_lote(store, lote["id"])
+    assert store.lecturas_completas == 0
+
+    pasos = _correr(store, lote["id"], chatwoot)
+    assert pasos[-1]["accion"] == "fin"
+    assert store.lecturas_completas == 1  # solo al cerrar el lote (muestra de control)
+
+
+def test_procesando_abandonado_vuelve_a_clasificado_si_ya_tenia_clasificacion():
+    store = MemoriaAuditoriaStore()
+    lote = _crear(store, chats_por_agente=1, agentes=AGENTES[:1])
+    store.actualizar_lote(lote["id"], {"agentes_muestreados": [{"id": 1}], "estado": "auditando"})
+    hace_5_min = (datetime.now(timezone.utc) - timedelta(minutes=5)).isoformat()
+    store.insertar_chats([{
+        "batch_id": lote["id"], "conversation_id": 11, "agente_id": 1, "estado": "procesando",
+        "transcripcion_tmp": "texto", "detalle": {"clasificacion": {"motivo": "x"}},
+    }])
+    chat = store.listar_chats(lote["id"])[0]
+    store.chats[chat["id"]]["updated_at"] = hace_5_min
+    motor.ejecutar_paso(store, lote["id"], ChatwootFalso({}), {"activa": False}, rng=random.Random(0))
+    assert store.obtener_chat(chat["id"])["estado"] == "clasificado"

@@ -221,7 +221,7 @@ def _progreso(chats):
 
 def _respuesta(store, lote_id, accion, mensaje="", esperar_segundos=0):
     lote = store.obtener_lote(lote_id) or {}
-    chats = store.listar_chats(lote_id)
+    chats = store.listar_estados_chats(lote_id)
     return {
         "estado": lote.get("estado", ""),
         "accion": accion,
@@ -239,6 +239,7 @@ def estado_lote(store, lote_id):
 
 
 def _recuperar_abandonados(store, chats):
+    """`chats` puede venir de listar_estados_chats: la fila completa se lee solo para los abandonados."""
     limite = datetime.now(timezone.utc) - timedelta(seconds=SEGUNDOS_PROCESANDO_ABANDONADO)
     for chat in chats:
         if chat.get("estado") != "procesando":
@@ -250,6 +251,7 @@ def _recuperar_abandonados(store, chats):
         if actualizado.tzinfo is None:
             actualizado = actualizado.replace(tzinfo=timezone.utc)
         if actualizado <= limite:
+            chat = store.obtener_chat(chat["id"]) or chat
             if chat.get("transcripcion_tmp") and (chat.get("detalle") or {}).get("clasificacion"):
                 estado = "clasificado"
             else:
@@ -277,7 +279,7 @@ def _agente_ya_muestreado(store, lote_id, agente_id):
     actual = store.obtener_lote(lote_id) or {}
     if any(int(m["id"]) == int(agente_id) for m in actual.get("agentes_muestreados") or []):
         return True
-    return any(int(c.get("agente_id") or 0) == int(agente_id) for c in store.listar_chats(lote_id))
+    return any(int(c.get("agente_id") or 0) == int(agente_id) for c in store.listar_estados_chats(lote_id))
 
 
 def _conversaciones_de_agente(chatwoot, agente_id, since, until, bandejas, max_paginas, desde_pagina=1):
@@ -385,7 +387,7 @@ def _listar_todos_los_chats(store, lote, agente, chatwoot, since, until, bandeja
     al azar entre todo el período y el resto queda de reserva para reponer los que se descarten al leerlos
     (llamadas, sin respuesta escrita o sin interacción), así se auditan los que se pidieron.
     """
-    actual = store.obtener_lote(lote["id"]) or lote
+    actual = store.obtener_lote(lote["id"], con_reservas=True) or lote
     detalle = dict(actual.get("alcance_detalle") or {})
     todos = bool(detalle.get("todos_los_chats"))
     listado = dict(detalle.get("listado") or {})
@@ -446,7 +448,7 @@ def _muestrear_agente(store, lote, agente, chatwoot, rng):
     elegidas, reserva = disponibles[:n], disponibles[n:]
     store.insertar_chats([_fila_chat(lote, agente, c) for c in elegidas])
 
-    actual = store.obtener_lote(lote["id"]) or lote
+    actual = store.obtener_lote(lote["id"], con_reservas=True) or lote
     reservas = dict(actual.get("reservas") or {})
     reservas[str(agente["id"])] = [
         {"id": int(c["id"]), "created_at": c.get("created_at"), "inbox_id": c.get("inbox_id")} for c in reserva
@@ -572,7 +574,7 @@ def _cargar_especificos(store, lote, chatwoot):
 
 
 def _reponer_desde_reserva(store, lote_id, chat):
-    lote = store.obtener_lote(lote_id)
+    lote = store.obtener_lote(lote_id, con_reservas=True)
     reservas = dict(lote.get("reservas") or {})
     clave = str(chat["agente_id"])
     cola = list(reservas.get(clave) or [])
@@ -1048,6 +1050,14 @@ def _resumir_agente(store, lote, config_ia):
     return _respuesta(store, lote["id"], "auditoria", f"Resumen de llamadas de {nombres.get(agente_id, agente_id)} listo.")
 
 
+def _faltan_resumenes(lote, estados):
+    """Hay agentes con chats auditados sin resumen (ni error guardado): recién ahí se bajan los chats completos."""
+    hechos = ((lote or {}).get("alcance_detalle") or {}).get("resumen_chats") or {}
+    return any(
+        c.get("estado") in ESTADOS_AUDITADOS and str(int(c.get("agente_id") or 0)) not in hechos for c in estados
+    )
+
+
 def _resumir_chats_agente(store, lote_id, chats, config_ia):
     """Resume con IA el feedback de los chats de un agente (uno por paso). None si ya están todos."""
     lote = store.obtener_lote(lote_id) or {}
@@ -1167,7 +1177,7 @@ def ejecutar_paso(store, lote_id, chatwoot, config_ia, rng=None, multiadmin=None
     if not lote:
         raise AuditoriaChatsError("El lote no existe.")
     if lote.get("estado") in ("completado", "con_errores") and not any(
-        c.get("estado") in ESTADOS_PENDIENTES for c in store.listar_chats(lote_id)
+        c.get("estado") in ESTADOS_PENDIENTES for c in store.listar_estados_chats(lote_id)
     ):
         if llamadas_pendientes(lote):
             respuesta = _paso_llamadas(store, lote, multiadmin, config_ia, chats_pendientes=False)
@@ -1178,7 +1188,7 @@ def ejecutar_paso(store, lote_id, chatwoot, config_ia, rng=None, multiadmin=None
         store.actualizar_lote(lote_id, {"estado": "auditando"})
         lote = store.obtener_lote(lote_id)
 
-    _recuperar_abandonados(store, store.listar_chats(lote_id))
+    _recuperar_abandonados(store, store.listar_estados_chats(lote_id))
 
     if es_lote_especifico(lote) and lote.get("estado") == "muestreando":
         return _cargar_especificos(store, lote, chatwoot)
@@ -1206,7 +1216,7 @@ def ejecutar_paso(store, lote_id, chatwoot, config_ia, rng=None, multiadmin=None
         if es_lote_qa(lote):
             # Antes de clasificar se leen chats hasta juntar una tanda (o hasta que no queden por leer).
             respuesta = _evaluar_chat_qa(store, lote, config_ia) or (
-                _clasificar_chat(store, lote, config_ia) if _toca_clasificar(store.listar_chats(lote_id)) else None
+                _clasificar_chat(store, lote, config_ia) if _toca_clasificar(store.listar_estados_chats(lote_id)) else None
             )
         else:
             respuesta = _auditar_chat(store, lote_id, config_ia)
@@ -1217,14 +1227,17 @@ def ejecutar_paso(store, lote_id, chatwoot, config_ia, rng=None, multiadmin=None
     if respuesta:
         return respuesta
 
-    chats = store.listar_chats(lote_id)
-    if any(c.get("estado") == "procesando" for c in chats):
+    estados = store.listar_estados_chats(lote_id)
+    if any(c.get("estado") == "procesando" for c in estados):
         return _respuesta(store, lote_id, "espera", "Hay un chat en proceso en otra pestaña.", esperar_segundos=5)
-    if any(c.get("estado") in ("leido", "clasificado") for c in chats):
+    if any(c.get("estado") in ("leido", "clasificado") for c in estados):
         return _respuesta(
             store, lote_id, "configuracion", "Configura AUDITORIA_CHATS_AI_API_KEY para auditar los chats leídos."
         )
-    if es_lote_qa(lote) and config_ia.get("activa"):
+    # Los chats completos (con el resultado de la IA) solo se descargan para resumir y para cerrar el lote.
+    chats = None
+    if es_lote_qa(lote) and config_ia.get("activa") and _faltan_resumenes(store.obtener_lote(lote_id), estados):
+        chats = store.listar_chats(lote_id)
         respuesta = _resumir_chats_agente(store, lote_id, chats, config_ia)
         if respuesta:
             return respuesta
@@ -1232,7 +1245,7 @@ def ejecutar_paso(store, lote_id, chatwoot, config_ia, rng=None, multiadmin=None
         respuesta = _paso_llamadas(store, store.obtener_lote(lote_id), multiadmin, config_ia, chats_pendientes=False)
         if respuesta:
             return respuesta
-    return _finalizar(store, lote_id, chats, rng)
+    return _finalizar(store, lote_id, chats if chats is not None else store.listar_chats(lote_id), rng)
 
 
 # ---------------------------------------------------------------------------

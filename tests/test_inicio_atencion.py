@@ -93,7 +93,7 @@ def test_chats_cuenta_los_marcados_sin_revisar(monkeypatch):
         def listar_lotes(self, limite=20):
             return [{"id": "l1", "etiqueta": "Semana 49", "estado": "completado"}]
 
-        def listar_chats(self, lote_id):
+        def listar_estados_chats(self, lote_id):
             return [
                 {"por_revisar": True, "estado": "auditado"},
                 {"por_revisar": True, "estado": "revisado"},

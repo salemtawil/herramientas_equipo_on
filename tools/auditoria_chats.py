@@ -480,9 +480,9 @@ def crear_especificos():
     return redirect(url_for("auditoria_chats.ver_lote", lote_id=lote["id"]))
 
 
-def _cargar_lote_o_404(store, lote_id):
+def _cargar_lote_o_404(store, lote_id, con_reservas=False):
     try:
-        lote = store.obtener_lote(lote_id)
+        lote = store.obtener_lote(lote_id, con_reservas=con_reservas)
     except AuditoriaChatsError:
         lote = None
     if not lote:
@@ -1152,7 +1152,7 @@ def diagnostico(lote_id):
     store, _ = _store_o_error()
     if not store:
         abort(404)
-    lote = _cargar_lote_o_404(store, lote_id)
+    lote = _cargar_lote_o_404(store, lote_id, con_reservas=True)
     chats = store.listar_chats(lote_id)
     config_ia = obtener_config_ia()
 
