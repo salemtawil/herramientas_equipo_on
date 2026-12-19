@@ -523,6 +523,44 @@
     });
   }
 
+  // Revisión de un chat: resalta lo que el revisor corrigió respecto de la IA y cuenta los cambios.
+  function iniciarRevision() {
+    const formulario = document.querySelector("[data-ac-form-revision]");
+    if (!formulario) return;
+    const contador = formulario.querySelector("[data-ac-cambios]");
+    const refrescar = () => {
+      let cambios = 0;
+      formulario.querySelectorAll("[data-ac-verif]").forEach((fila) => {
+        const elegido = fila.querySelector("input[type=radio]:checked");
+        const cambiada = Boolean(elegido) && elegido.value !== fila.dataset.original;
+        fila.classList.toggle("is-cambiada", cambiada);
+        if (cambiada) cambios += 1;
+      });
+      if (contador) contador.textContent = cambios ? cambios + (cambios === 1 ? " corrección" : " correcciones") : "";
+    };
+    formulario.addEventListener("change", refrescar);
+    refrescar();
+  }
+
+  // Evidencias (m3, m5…): llevan al mensaje dentro de la conversación y lo resaltan un momento.
+  function iniciarEvidencias() {
+    const caja = document.querySelector(".ac-transcripcion");
+    if (!caja) return;
+    document.addEventListener("click", (evento) => {
+      const enlace = evento.target.closest("a[data-ac-evidencia]");
+      if (!enlace) return;
+      const mensaje = document.getElementById(enlace.getAttribute("href").slice(1));
+      if (!mensaje || !caja.contains(mensaje)) return;
+      evento.preventDefault();
+      const desde = mensaje.getBoundingClientRect().top - caja.getBoundingClientRect().top + caja.scrollTop;
+      const destino = desde - (caja.clientHeight - mensaje.offsetHeight) / 2;
+      caja.scrollTo({ top: Math.max(0, destino), behavior: "smooth" });
+      if (window.matchMedia("(max-width: 900px)").matches) caja.scrollIntoView({ block: "start", behavior: "smooth" });
+      mensaje.classList.add("is-destacado");
+      setTimeout(() => mensaje.classList.remove("is-destacado"), 2000);
+    });
+  }
+
   // Atajos de periodo al crear un lote: rellenan «Desde» y «Hasta» (se pueden ajustar a mano).
   function fechaIso(fecha) {
     const dos = (n) => String(n).padStart(2, "0");
@@ -694,6 +732,8 @@
     iniciarProcesamiento();
     iniciarSeguimiento();
     iniciarRevisor();
+    iniciarRevision();
+    iniciarEvidencias();
     iniciarImpresion();
     iniciarRangos();
     iniciarEnlaces();

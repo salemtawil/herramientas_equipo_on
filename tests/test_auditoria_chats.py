@@ -1111,3 +1111,34 @@ def test_regenerar_resumen_de_chats_desde_la_pagina(entorno_qa, cliente):
     assert respuesta.status_code == 302
     lote = entorno_qa.obtener_lote(lote_id)
     assert "resumen_chats" not in lote["alcance_detalle"] and lote["estado"] == "auditando"
+
+
+def test_revision_qa_es_una_sola_lista_con_lo_importante_primero(entorno, cliente):
+    chat = _chat_qa_guardado(entorno)
+    html = cliente.get(f"/auditoria-chats/chat/{chat['id']}").get_data(as_text=True)
+    # Lo que dijo la IA y el control para corregir van juntos: no hay una segunda tabla de corrección.
+    assert "Resultado IA" not in html
+    assert html.count('name="criterio_B2"') == len(("cumple", "parcial", "no_cumple", "no_aplica", "no_verificable"))
+    assert 'type="radio" name="criterio_B2" value="no_cumple" checked' in html
+    fila_b2 = html[html.index('data-ac-verif="B2"'):]
+    assert fila_b2.index("Comentario B2") < fila_b2.index('name="criterio_B2"')
+    assert 'data-original="no_cumple"' in fila_b2[:400]
+    # B2 (no cumple) queda a la vista; las que cumplen, plegadas al final.
+    plegadas = html.index("data-ac-verif-resto")
+    assert html.index('data-ac-verif="B2"') < plegadas < html.index('data-ac-verif="A1"')
+    assert f"Ver las {len(CRITERIOS_QA) - 1} que cumplen o no aplican" in html
+    # La barra de guardar va al pie del formulario, con el nombre, la satisfacción y el estado final.
+    barra = html[html.index("data-ac-barra-revision"):]
+    assert 'name="revisor"' in barra and 'name="satisfaccion_final"' in barra and "Guardar revisión" in barra
+
+
+def test_revision_qa_marca_lo_que_corrigio_el_revisor(entorno, cliente):
+    chat = _chat_qa_guardado(entorno)
+    cliente.post(f"/auditoria-chats/chat/{chat['id']}", data=_form_qa(criterio_B2="cumple", criterio_D4="no_cumple"))
+    html = cliente.get(f"/auditoria-chats/chat/{chat['id']}").get_data(as_text=True)
+    fila_d4 = html[html.index('data-ac-verif="D4"'):]
+    assert 'type="radio" name="criterio_D4" value="no_cumple" checked' in fila_d4
+    assert '<div class="ac-verif is-cambiada" data-ac-verif="D4"' in html
+    assert '<div class="ac-verif" data-ac-verif="E1"' in html  # sin corregir
+    # Corregidas por el revisor: quedan a la vista aunque ahora cumplan.
+    assert html.index('data-ac-verif="B2"') < html.index("data-ac-verif-resto")
