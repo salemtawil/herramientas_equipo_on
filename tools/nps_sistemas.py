@@ -548,14 +548,19 @@ def importar_llamadas():
         flash(f"{error_store} Usa el Modo prueba para probar sin guardar.", "warning")
         return redirect(_url_vista(filtros, ancla="llamadas"))
 
-    lunes = nps_periodo.lunes_del_rango(filtros["desde"], filtros["hasta"])
-    por_sistema = multiadmin_nps.listar_todos(
-        *nps_periodo.rango_ms(filtros["desde"], filtros["hasta"]), claves=filtros["sistemas"]
+    # Se busca según las fechas de la hoja y en todos los sistemas, no en el periodo que se ve en pantalla:
+    # los resultados suelen cargarse días después de armar la lista.
+    desde, hasta = nps_llamadas.rango_busqueda(filas, nps_calculo.hoy(), nps_periodo.MAX_DIAS)
+    todos_sistemas = [c for c, _ in multiadmin_nps.SISTEMAS]
+    por_sistema = multiadmin_nps.listar_todos(*nps_periodo.rango_ms(desde, hasta))
+    busqueda = dict(filtros, desde=desde, hasta=hasta, sistemas=todos_sistemas, estado="todos", semana=None)
+    detractores, _, avisos, _ = _detractores_con_seguimiento(
+        por_sistema, nps_periodo.lunes_del_rango(desde, hasta), busqueda
     )
-    detractores, _, avisos, _ = _detractores_con_seguimiento(por_sistema, lunes, dict(filtros, estado="todos", semana=None))
     if avisos:
         flash(f"No se importó: {avisos[0]}", "warning")
         return redirect(_url_vista(filtros, ancla="llamadas"))
+    fallidos = [multiadmin_nps.NOMBRES[c] for c, datos in por_sistema.items() if datos.get("error")]
 
     resultado = nps_llamadas.cruzar(filas, detractores, multiadmin_nps.NOMBRES, MAX_NOTA, MAX_POR)
     guardados = {"contactado": 0, "no_contesto": 0}
@@ -578,13 +583,17 @@ def importar_llamadas():
     if resultado["sin_llamar"]:
         partes.append(f"{resultado['sin_llamar']} filas aún sin llamar")
     sufijo = " (Modo prueba, no se guardó en Supabase)" if filtros["prueba"] else ""
-    flash(f"Llamadas importadas: {', '.join(partes)}{sufijo}.", "success")
+    flash(f"Llamadas importadas: {', '.join(partes)}{sufijo}. Se buscaron los detractores del "
+          f"{desde.strftime('%d/%m/%Y')} al {hasta.strftime('%d/%m/%Y')} en todos los sistemas.", "success")
     no_encontrados = resultado["no_encontrados"]
     if no_encontrados:
         muestra = ", ".join(no_encontrados[:8]) + (" …" if len(no_encontrados) > 8 else "")
         flash(f"{len(no_encontrados)} teléfono{'s' if len(no_encontrados) != 1 else ''} de la hoja no "
-              f"{'están' if len(no_encontrados) != 1 else 'está'} entre los detractores de este periodo y "
-              f"sistemas: {muestra}. Amplía el periodo si son de antes.", "warning")
+              f"{'aparecen' if len(no_encontrados) != 1 else 'aparece'} entre los detractores del "
+              f"{desde.strftime('%d/%m/%Y')} al {hasta.strftime('%d/%m/%Y')}: {muestra}.", "warning")
+    if fallidos:
+        flash(f"No se pudo consultar {', '.join(fallidos)}: sus llamadas no se cruzaron. Vuelve a cargar el CSV "
+              "más tarde (no duplica nada).", "warning")
     return redirect(_url_vista(filtros, ancla="detractores"))
 
 

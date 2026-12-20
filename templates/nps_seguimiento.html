@@ -54,7 +54,7 @@
       </form>
       <form method="post" action="{{ url_for('nps_sistemas.importar_llamadas') }}" enctype="multipart/form-data" class="nps-llamadas__paso">
         <h3><span class="nps-llamadas__numero">2</span> Cargar lo que pasó en las llamadas</h3>
-        <p class="small">En la hoja de llamadas: Archivo → Descargar → Valores separados por comas (.csv). Cada teléfono se cruza con los detractores del periodo: si <strong>Contesto</strong> está marcado pasa a «Contactado»; si no contestó pero tiene <strong>Respuesta</strong>, a «Sin respuesta». La Respuesta queda como nota y el Agente como responsable. Nunca devuelve un caso atrás.</p>
+        <p class="small">En la hoja de llamadas: Archivo → Descargar → Valores separados por comas (.csv). Puedes cargarlo días después: cada teléfono se busca entre los detractores desde la fecha más antigua de la hoja hasta hoy, en todos los sistemas, sin importar el periodo elegido arriba. Si <strong>Contesto</strong> está marcado pasa a «Contactado»; si no contestó pero tiene <strong>Respuesta</strong> o <strong>SMS</strong>, a «Sin respuesta». La Respuesta queda como nota y el Agente como responsable. Nunca devuelve un caso atrás.</p>
         {{ ocultos(filtros, "f_") }}
         <input type="hidden" name="f_semana" value="{{ filtros.semana.isoformat() if filtros.semana else '' }}">
         <input type="hidden" name="f_estado" value="{{ filtros.estado }}">

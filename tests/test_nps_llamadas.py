@@ -1,5 +1,5 @@
 import io
-from datetime import datetime
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -180,3 +180,36 @@ def test_vista_tiene_casillas_para_seleccion_multiple(cliente):
     html = client.get("/nps-sistemas/detractores").get_data(as_text=True)
     assert 'id="nps-masivo"' in html and "data-nps-todos" in html
     assert 'value="paripe|a" form="nps-masivo"' in html
+
+
+def test_sms_sin_contestar_cuenta_como_sin_respuesta():
+    fila = {"contesto": False, "sms": True, "respuesta": ""}
+    assert nps_llamadas._resultado(fila) == ("no_contesto", "No contestó. (se envió SMS)")
+    assert nps_llamadas._resultado(dict(fila, sms=False)) is None  # aún no se llamó
+
+
+def test_rango_busqueda_sale_de_las_fechas_de_la_hoja():
+    from datetime import date
+
+    hoy = date(2026, 12, 20)
+    filas = [{"fecha": "10/11"}, {"fecha": "03/11"}, {"fecha": ""}]
+    assert nps_llamadas.rango_busqueda(filas, hoy, 180) == (date(2026, 11, 2), hoy)
+    # Sin año en la Nota: una fecha «futura» es del año anterior, y nunca más atrás que el máximo.
+    assert nps_llamadas.rango_busqueda([{"fecha": "25/12"}], hoy, 180) == (hoy - timedelta(days=179), hoy)
+    assert nps_llamadas.rango_busqueda([{"fecha": ""}], hoy, 180) == (hoy - timedelta(days=119), hoy)
+
+
+def test_cargar_csv_no_depende_del_periodo_en_pantalla(cliente, monkeypatch):
+    client, store = cliente
+    pedidos = []
+    original = multiadmin_nps.listar_todos
+    monkeypatch.setattr(multiadmin_nps, "listar_todos",
+                        lambda desde, hasta, claves=None: pedidos.append((desde, claves)) or original(desde, hasta))
+    # En pantalla quedó una semana vieja y solo Compinche: igual encuentra a los de Paripe de la hoja.
+    html = _subir(client, CSV_HOJA, f_desde="2026-01-05", f_hasta="2026-01-11", f_sistemas="compinche",
+                  f_atajo="").get_data(as_text=True)
+    assert store.seguimientos([("paripe", "a")])[("paripe", "a")]["estado"] == "contactado"
+    assert "1 contactado, 1 sin respuesta" in html
+    desde_ms, claves = pedidos[0]
+    assert claves is None  # todos los sistemas
+    assert datetime.fromtimestamp(desde_ms / 1000, NY).strftime("%d/%m") == "02/11"

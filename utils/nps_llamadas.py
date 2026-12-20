@@ -8,6 +8,7 @@ import csv
 import io
 import re
 import unicodedata
+from datetime import date, timedelta
 
 MAX_BYTES = 2 * 1024 * 1024
 MAX_FILAS = 5000
@@ -16,6 +17,10 @@ RANGO_ESTADO = {"pendiente": 0, "no_contesto": 1, "contactado": 2, "resuelto": 3
 VERDADERO = {"true", "verdadero", "si", "sí", "x", "1", "yes", "y", "✓", "✔"}
 # «NPS 1/10 · Paripe · 03/11: comentario» (la Nota que escribe «Crear lista en Google Sheets»).
 NOTA_NPS = re.compile(r"NPS\s+\d+(?:[.,]\d+)?/10\s*·\s*(?P<sistema>[^·]+?)\s*·\s*(?P<fecha>\d{1,2}/\d{1,2})")
+
+
+# Si la hoja no trae fechas en la Nota, se buscan los detractores de este número de días hacia atrás.
+DIAS_SIN_FECHAS = 120
 
 
 class LlamadasError(ValueError):
@@ -84,18 +89,43 @@ def leer_csv(contenido):
 
 
 def _resultado(fila):
-    """Estado y nota que deja la llamada; None si en la fila todavía no se llamó."""
+    """Estado y nota que deja la llamada; None si en la fila todavía no se llamó.
+
+    Contesto marcado → contactado. Sin Contesto pero con Respuesta o con SMS (se dejó un SMS porque no
+    atendió) → sin respuesta. Sin nada de eso, la fila aún no se llamó.
+    """
     if fila["contesto"]:
         estado = "contactado"
         nota = fila["respuesta"] or "Contestó la llamada."
-    elif fila["respuesta"]:
+    elif fila["respuesta"] or fila["sms"]:
         estado = "no_contesto"
-        nota = fila["respuesta"]
+        nota = fila["respuesta"] or "No contestó."
     else:
         return None
     if fila["sms"] and not fila["contesto"]:
         nota += " (se envió SMS)"
     return estado, nota
+
+
+def _fecha_nota(texto, hoy):
+    """«dd/mm» de la Nota como fecha: la más reciente que no sea futura (la Nota no trae el año)."""
+    try:
+        dia, mes = (int(p) for p in texto.split("/"))
+        fecha = date(hoy.year, mes, dia)
+        return fecha if fecha <= hoy else date(hoy.year - 1, mes, dia)
+    except ValueError:
+        return None
+
+
+def rango_busqueda(filas, hoy, max_dias):
+    """(desde, hasta) donde buscar los detractores de la hoja, sin depender del periodo que se ve en pantalla.
+
+    Va desde la fecha más antigua de las Notas (un día antes, por la zona horaria) hasta hoy, con un
+    máximo de `max_dias`. Si ninguna fila trae fecha, los últimos DIAS_SIN_FECHAS días.
+    """
+    fechas = [f for f in (_fecha_nota(fila["fecha"], hoy) for fila in filas if fila["fecha"]) if f]
+    desde = min(fechas) - timedelta(days=1) if fechas else hoy - timedelta(days=DIAS_SIN_FECHAS - 1)
+    return max(desde, hoy - timedelta(days=max_dias - 1)), hoy
 
 
 def _candidatos(fila, por_telefono, nombres):
