@@ -118,7 +118,7 @@ Configuración actual:
 Antes de desplegar:
 
 1. Configura `FLASK_SECRET_KEY` en Vercel.
-2. Si usarás `usuarios_a_sheets`, configura `APPS_SCRIPT_WEBHOOK_URL` y, si aplica, `APPS_SCRIPT_WEBHOOK_TOKEN`.
+2. Si usarás `usuarios_a_sheets`, configura `APPS_SCRIPT_WEBHOOK_URL` y, si aplica, `APPS_SCRIPT_WEBHOOK_TOKEN`. El webhook es `apps_script/usuarios_a_sheets.gs` (propiedad del script `WEBHOOK_TOKEN` con el mismo valor y, opcional, `CARPETA_ID`); ubica las columnas por nombre, así acepta las extra como la de comentarios de NPS. Al cambiarlo, publícalo como «Nueva versión» de la misma implementación para que la URL `/exec` no cambie.
 3. Si usarás el diagnóstico de promo de Compinche dentro de `usuarios_activos`, configura los tokens de Compinche.
 4. Si usarás el módulo `break_admin`, configura:
    - `SUPABASE_URL`
