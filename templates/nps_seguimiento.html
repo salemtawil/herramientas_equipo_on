@@ -45,7 +45,7 @@
     <div class="nps-llamadas">
       <form method="post" action="{{ url_for('nps_sistemas.detractores_a_sheets') }}" class="nps-llamadas__paso">
         <h3><span class="nps-llamadas__numero">1</span> Repartir las llamadas</h3>
-        <p class="small">Lleva los {{ detractores|length }} detractores de la lista de abajo a Usuarios a Sheets para crear la hoja de llamadas. El puntaje y el comentario van en la columna Nota.</p>
+        <p class="small">Lleva los {{ detractores|length }} detractores de la lista de abajo a Usuarios a Sheets para crear la hoja de llamadas. El puntaje y el comentario van en la columna Nota, y al final queda la columna «Comentarios y recomendaciones del usuario» para anotar lo que dijo en la llamada.</p>
         {{ ocultos(filtros, "f_") }}
         <input type="hidden" name="f_semana" value="{{ filtros.semana.isoformat() if filtros.semana else '' }}">
         <input type="hidden" name="f_estado" value="{{ filtros.estado }}">
@@ -54,7 +54,7 @@
       </form>
       <form method="post" action="{{ url_for('nps_sistemas.importar_llamadas') }}" enctype="multipart/form-data" class="nps-llamadas__paso">
         <h3><span class="nps-llamadas__numero">2</span> Cargar lo que pasó en las llamadas</h3>
-        <p class="small">En la hoja de llamadas: Archivo → Descargar → Valores separados por comas (.csv). Puedes cargarlo días después: cada teléfono se busca entre los detractores desde la fecha más antigua de la hoja hasta hoy, en todos los sistemas, sin importar el periodo elegido arriba. Si <strong>Contesto</strong> está marcado pasa a «Contactado»; si no contestó pero tiene <strong>Respuesta</strong> o <strong>SMS</strong>, a «Sin respuesta». La Respuesta queda como nota y el Agente como responsable. Nunca devuelve un caso atrás.</p>
+        <p class="small">En la hoja de llamadas: Archivo → Descargar → Valores separados por comas (.csv). Puedes cargarlo días después: cada teléfono se busca entre los detractores desde la fecha más antigua de la hoja hasta hoy, en todos los sistemas, sin importar el periodo elegido arriba. Si <strong>Contesto</strong> está marcado pasa a «Contactado»; si no contestó pero tiene comentario o <strong>SMS</strong>, a «Sin respuesta». Lo escrito en <strong>Comentarios y recomendaciones del usuario</strong> (la última columna, que la hoja ya trae) queda como nota y el Agente como responsable. Nunca devuelve un caso atrás; si un caso ya estaba con una nota genérica («Contestó la llamada.»), se completa con lo que dijo el usuario.</p>
         {{ ocultos(filtros, "f_") }}
         <input type="hidden" name="f_semana" value="{{ filtros.semana.isoformat() if filtros.semana else '' }}">
         <input type="hidden" name="f_estado" value="{{ filtros.estado }}">

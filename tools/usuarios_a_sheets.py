@@ -711,6 +711,11 @@ def respuesta_csv_desde_df(df, nombre_archivo):
     )
 
 
+def columnas_de(df):
+    """COLUMNAS_FINALES y, al final, las columnas extra que traiga el DataFrame (p. ej. la de NPS)."""
+    return COLUMNAS_FINALES + [c for c in df.columns if c not in COLUMNAS_FINALES]
+
+
 def enviar_a_apps_script(df, nombre_hoja):
     webhook_url = (os.getenv("APPS_SCRIPT_WEBHOOK_URL") or "").strip()
     webhook_token = (os.getenv("APPS_SCRIPT_WEBHOOK_TOKEN") or "").strip()
@@ -723,7 +728,7 @@ def enviar_a_apps_script(df, nombre_hoja):
 
     payload = {
         "sheet_name": nombre_hoja or "Usuarios limpiados",
-        "headers": COLUMNAS_FINALES,
+        "headers": columnas_de(df),  # el df ya viene en ese orden (COLUMNAS_FINALES y luego las extra)
         "rows": df.fillna("").values.tolist(),
         "agent_options": obtener_agentes_configurados(),
         "webhook_token": webhook_token,
@@ -880,6 +885,7 @@ def usuarios_a_sheets():
                         nombre_hoja=nombre_hoja or "Usuarios limpiados",
                     )
                     tabla_previa = df_final.head(80).to_dict(orient="records")
+                    columnas_previa = columnas_de(df_final)
                     mensaje = "Google Sheet creado correctamente."
 
             elif accion == "limpiar":
@@ -962,19 +968,22 @@ def regiones_aprendidas():
     )
 
 
-def mostrar_vista_previa_externa(df_final, resumen, sistema, mensaje, sistema_etiqueta="", nombre_hoja_sugerido=""):
+def mostrar_vista_previa_externa(df_final, resumen, sistema, mensaje, sistema_etiqueta="", nombre_hoja_sugerido="",
+                                 columnas_extra=()):
     """Muestra la vista previa de Usuarios a Sheets con filas armadas por otra herramienta (p. ej. NPS).
 
-    `df_final` debe tener exactamente COLUMNAS_FINALES. Desde ahí el flujo sigue igual: crear el Google
-    Sheet con el mismo webhook o descargar el CSV.
+    `df_final` debe tener COLUMNAS_FINALES; `columnas_extra` se agregan al final de la hoja (NPS agrega una
+    para lo que dijo el usuario en la llamada). Desde ahí el flujo sigue igual: crear el Google Sheet con
+    el mismo webhook o descargar el CSV.
     """
-    df_final = df_final[COLUMNAS_FINALES].reset_index(drop=True)
+    columnas = COLUMNAS_FINALES + [c for c in columnas_extra if c not in COLUMNAS_FINALES]
+    df_final = df_final[columnas].reset_index(drop=True)
     return render_template(
         "usuarios_a_sheets.html",
         mensaje=mensaje,
         advertencia="",
         tabla_previa=df_final.head(80).to_dict(orient="records"),
-        columnas_previa=COLUMNAS_FINALES,
+        columnas_previa=columnas,
         resumen=resumen,
         spreadsheet_url="",
         spreadsheet_title="",

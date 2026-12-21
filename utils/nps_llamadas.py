@@ -1,7 +1,7 @@
 """Resultado de las llamadas a detractores: lee el CSV de la hoja de llamadas y lo cruza por teléfono.
 
 La hoja es la que crea «Crear lista en Google Sheets» (Usuarios a Sheets), con las columnas Telefono,
-Agente, Contesto, SMS, Nota y Respuesta. Se descarga desde Google Sheets con Archivo → Descargar → CSV.
+Agente, Contesto, SMS, Nota y COLUMNA_COMENTARIOS (lo que dijo el usuario en la llamada). Se descarga desde Google Sheets con Archivo → Descargar → CSV.
 """
 
 import csv
@@ -18,6 +18,13 @@ VERDADERO = {"true", "verdadero", "si", "sí", "x", "1", "yes", "y", "✓", "✔
 # «NPS 1/10 · Paripe · 03/11: comentario» (la Nota que escribe «Crear lista en Google Sheets»).
 NOTA_NPS = re.compile(r"NPS\s+\d+(?:[.,]\d+)?/10\s*·\s*(?P<sistema>[^·]+?)\s*·\s*(?P<fecha>\d{1,2}/\d{1,2})")
 
+
+# Columna de la hoja donde el agente escribe lo que dijo el usuario. Al leer el CSV también se acepta
+# cualquier columna que empiece por «Respuesta» o «Comentario» (hojas armadas a mano).
+COLUMNA_COMENTARIOS = "Comentarios y recomendaciones del usuario"
+PREFIJOS_COMENTARIOS = ("respuesta", "comentario")
+# Notas que pone la importación cuando la hoja no traía texto: se pueden reemplazar por lo que dijo el usuario.
+NOTAS_GENERICAS = {"", "Contestó la llamada.", "No contestó.", "No contestó. (se envió SMS)"}
 
 # Si la hoja no trae fechas en la Nota, se buscan los detractores de este número de días hacia atrás.
 DIAS_SIN_FECHAS = 120
@@ -59,7 +66,12 @@ def leer_csv(contenido):
         cabecera = next(lector)
     except StopIteration:
         raise LlamadasError("El archivo está vacío.") from None
-    columnas = {_clave(c): i for i, c in enumerate(cabecera)}
+    columnas = {}
+    for i, c in enumerate(cabecera):
+        columnas.setdefault(_clave(c), i)
+    comentarios = [i for c, i in columnas.items() if c.startswith(PREFIJOS_COMENTARIOS)]
+    if comentarios:
+        columnas.setdefault("respuesta", min(comentarios))
     if "telefono" not in columnas:
         raise LlamadasError("El CSV no tiene la columna «Telefono». Descarga la hoja de llamadas como CSV (Archivo → Descargar → CSV).")
 
@@ -145,14 +157,16 @@ def cruzar(filas, detractores, nombres, max_nota=500, max_por=80):
     """Qué hacer con cada detractor según la hoja de llamadas.
 
     `detractores` trae `sistema`, `id`, `telefono`, `estado` y `fecha` («dd/mm/aaaa hh:mm»).
-    Devuelve {"cambios": [(detractor, datos)], "ya_estaban", "sin_llamar", "no_encontrados": [teléfonos]}.
+    Devuelve {"cambios": [(detractor, datos)], "solo_nota": {(sistema, id)}, "ya_estaban", "sin_llamar",
+    "no_encontrados": [teléfonos]}. `solo_nota` son casos que no cambian de estado: solo se les completa la
+    nota genérica de una carga anterior con lo que dijo el usuario.
     """
     por_telefono = {}
     for d in detractores:
         clave = telefono_clave(d.get("telefono"))
         if clave:
             por_telefono.setdefault(clave, []).append(d)
-    cambios, vistos = {}, set()
+    cambios, vistos, solo_nota = {}, set(), set()
     resumen = {"ya_estaban": 0, "sin_llamar": 0, "no_encontrados": []}
     for fila in filas:
         resultado = _resultado(fila)
@@ -168,9 +182,17 @@ def cruzar(filas, detractores, nombres, max_nota=500, max_por=80):
             clave = (d["sistema"], d["id"])
             actual = cambios.get(clave, (None, {"estado": d["estado"]}))[1]["estado"]
             vistos.add(clave)
-            if RANGO_ESTADO[estado] <= RANGO_ESTADO.get(actual, 0):
-                continue
-            cambios[clave] = (d, {"estado": estado, "nota": nota[:max_nota], "atendido_por": fila["agente"][:max_por]})
+            datos = {"estado": estado, "nota": nota[:max_nota], "atendido_por": fila["agente"][:max_por]}
+            if RANGO_ESTADO[estado] > RANGO_ESTADO.get(actual, 0):
+                cambios[clave] = (d, datos)
+                solo_nota.discard(clave)
+            elif (clave not in cambios and fila["respuesta"] and (d.get("nota") or "").strip() in NOTAS_GENERICAS
+                  and (estado == "contactado" or estado == actual)):
+                # El caso ya estaba en ese estado (o más adelante) pero sin lo que dijo el usuario: solo se
+                # completa la nota, sin mover el estado.
+                cambios[clave] = (d, dict(datos, estado=actual, atendido_por=datos["atendido_por"] or d.get("atendido_por") or ""))
+                solo_nota.add(clave)
     resumen["ya_estaban"] = len(vistos - set(cambios))
     resumen["cambios"] = list(cambios.values())
+    resumen["solo_nota"] = solo_nota
     return resumen

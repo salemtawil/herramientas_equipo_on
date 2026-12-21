@@ -3,7 +3,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from utils import multiadmin_nps, nps_calculo
+from utils import multiadmin_nps, nps_calculo, nps_llamadas
 
 NY = ZoneInfo("America/New_York")
 
@@ -303,7 +303,7 @@ def test_detractores_van_a_la_vista_previa_de_usuarios_a_sheets(cliente, monkeyp
     assert 'action="/usuarios-a-sheets"' in html  # las acciones siguen en Usuarios a Sheets
     assert "Detractores NPS · Compinche" in html  # nombre de hoja sugerido
 
-    # Crear la hoja usa el mismo webhook de Usuarios a Sheets, con sus columnas de siempre.
+    # Crear la hoja usa el mismo webhook de Usuarios a Sheets, con sus columnas más la de lo que dijo el usuario.
     from tools import usuarios_a_sheets
 
     payload = html_lib.unescape(re.search(r'name="usuarios_a_sheets_payload" hidden>([^<]*)<', html).group(1))
@@ -326,7 +326,7 @@ def test_detractores_van_a_la_vista_previa_de_usuarios_a_sheets(cliente, monkeyp
     r = client.post("/usuarios-a-sheets", data={"accion": "crear_sheet", "nombre_hoja": "Detractores",
                                                 "usuarios_a_sheets_payload": payload, "sistema": "compinche"})
     assert "Google Sheet creado correctamente" in r.get_data(as_text=True)
-    assert enviado["headers"] == usuarios_a_sheets.COLUMNAS_FINALES
+    assert enviado["headers"] == usuarios_a_sheets.COLUMNAS_FINALES + [nps_llamadas.COLUMNA_COMENTARIOS]
     fila = dict(zip(enviado["headers"], enviado["rows"][0]))
     assert fila["Telefono"] == "1317" and fila["Agente"] == "" and fila["Contesto"] is False
     assert fila["Nota"].startswith("NPS 5/10 · Compinche")

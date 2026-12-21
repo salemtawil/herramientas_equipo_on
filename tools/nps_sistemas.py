@@ -563,7 +563,7 @@ def importar_llamadas():
     fallidos = [multiadmin_nps.NOMBRES[c] for c, datos in por_sistema.items() if datos.get("error")]
 
     resultado = nps_llamadas.cruzar(filas, detractores, multiadmin_nps.NOMBRES, MAX_NOTA, MAX_POR)
-    guardados = {"contactado": 0, "no_contesto": 0}
+    guardados = {"contactado": 0, "no_contesto": 0, "notas": 0}
     for d, cambio in resultado["cambios"]:
         datos = dict(cambio, **_datos_detractor(d))
         if not datos["atendido_por"]:
@@ -574,10 +574,12 @@ def importar_llamadas():
             logger.warning("No se pudo guardar el resultado de una llamada de NPS: %s", exc)
             flash(f"Se guardaron {sum(guardados.values())} y luego falló: {exc}", "warning")
             return redirect(_url_vista(filtros, ancla="llamadas"))
-        guardados[cambio["estado"]] += 1
+        guardados["notas" if (d["sistema"], d["id"]) in resultado["solo_nota"] else cambio["estado"]] += 1
 
     partes = [f"{guardados['contactado']} contactado{'s' if guardados['contactado'] != 1 else ''}",
               f"{guardados['no_contesto']} sin respuesta"]
+    if guardados["notas"]:
+        partes.append(f"{guardados['notas']} con la nota completada con lo que dijo el usuario")
     if resultado["ya_estaban"]:
         partes.append(f"{resultado['ya_estaban']} ya estaban al día")
     if resultado["sin_llamar"]:
@@ -999,6 +1001,7 @@ def _filas_para_sheets(detractores, resolver_regiones=None):
             "SMS": False,
             "Ticket": "",
             "Nota": nota,
+            nps_llamadas.COLUMNA_COMENTARIOS: "",
         })
     # Regiones que la lista fija no reconoce: regiones aprendidas (Supabase) o IA.
     from tools.usuarios_a_sheets import aplicar_regiones_aprendidas
@@ -1046,9 +1049,11 @@ def detractores_a_sheets():
         "Sistemas": ", ".join(multiadmin_nps.NOMBRES[c] for c in sistemas_en_lista),
         "Duplicados eliminados": duplicados,
     }
+    columnas_extra = [nps_llamadas.COLUMNA_COMENTARIOS]
     return mostrar_vista_previa_externa(
-        pd.DataFrame(filas, columns=COLUMNAS_FINALES),
+        pd.DataFrame(filas, columns=COLUMNAS_FINALES + columnas_extra),
         resumen,
+        columnas_extra=columnas_extra,
         sistema=nombre_sistema.lower() if un_sistema else "",
         mensaje=f"{len(filas)} detractores listos. Revisa la vista previa y crea el Google Sheet para los agentes.",
         sistema_etiqueta="" if un_sistema else "Varios sistemas (NPS)",

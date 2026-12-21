@@ -63,7 +63,30 @@ def test_cruzar_marca_contactado_y_sin_respuesta_por_telefono():
 def test_cruzar_nunca_devuelve_un_caso_atras():
     detractores = [_d("paripe", "a", "+13033562743", estado="resuelto"), _d("paripe", "b", "+16155128438", estado="contactado")]
     r = nps_llamadas.cruzar(nps_llamadas.leer_csv(CSV_HOJA), detractores, NOMBRES)
+    # «a» sigue Resuelto: solo se le completa la nota vacía con lo que dijo el usuario. «b» no vuelve a «Sin respuesta».
+    assert [(d["id"], c["estado"]) for d, c in r["cambios"]] == [("a", "resuelto")]
+    assert r["cambios"][0][1]["nota"].startswith("indica que le bloquearon") and r["solo_nota"] == {("paripe", "a")}
+    assert r["ya_estaban"] == 1
+    # Una nota escrita a mano nunca se pisa.
+    detractores[0]["nota"] = "lo llamé yo"
+    r = nps_llamadas.cruzar(nps_llamadas.leer_csv(CSV_HOJA), detractores, NOMBRES)
     assert r["cambios"] == [] and r["ya_estaban"] == 2
+
+
+def test_columna_de_comentarios_de_la_hoja_real():
+    """La hoja de los agentes trae «COMENTARIOS Y/O RECOMENDACIONES DEL USER» en lugar de «Respuesta»."""
+    contenido = (
+        "Nombre,Telefono,Preferido,Perfil,Region,TZ,Agente,Contesto,SMS,Ticket,Nota,COMENTARIOS Y/O RECOMENDACIONES DEL USER\r\n"
+        "Ana,13033562743,,,,AZ,Andreina,TRUE,FALSE,,NPS 1/10 · Paripe · 03/11: sin comentario,\"Todo bien, pocas capturas\"\r\n"
+        "Beto,16155128438,,,,AZ,Andreina,FALSE,FALSE,,NPS 2/10 · Paripe · 07/11: sin comentario,Cuenta en pausa\r\n"
+    ).encode("utf-8")
+    filas = nps_llamadas.leer_csv(contenido)
+    assert [f["respuesta"] for f in filas] == ["Todo bien, pocas capturas", "Cuenta en pausa"]
+    detractores = [_d("paripe", "a", "+13033562743", estado="contactado"), _d("paripe", "b", "+16155128438")]
+    detractores[0]["nota"] = "Contestó la llamada."  # carga anterior sin la columna
+    r = nps_llamadas.cruzar(filas, detractores, NOMBRES)
+    assert {d["id"]: (c["estado"], c["nota"]) for d, c in r["cambios"]} == {
+        "a": ("contactado", "Todo bien, pocas capturas"), "b": ("no_contesto", "Cuenta en pausa")}
 
 
 def test_cruzar_usa_sistema_y_fecha_de_la_nota_si_el_telefono_se_repite():
