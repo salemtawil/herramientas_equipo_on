@@ -14,6 +14,10 @@
  *   webhook_token  igual a APPS_SCRIPT_WEBHOOK_TOKEN de la app
  * Lo que responde: { ok, spreadsheet_url, spreadsheet_name } o { ok: false, error }.
  *
+ * La hoja queda compartida: cualquiera con el link puede editarla (los agentes no necesitan pedir acceso).
+ * Si la cuenta de Google no permite compartir fuera de su organización, queda «cualquiera de la
+ * organización con el link» y la hoja se crea igual.
+ *
  * Propiedades del script (Configuración del proyecto → Propiedades del script):
  *   WEBHOOK_TOKEN  (obligatoria) igual a APPS_SCRIPT_WEBHOOK_TOKEN de la app.
  *   CARPETA_ID     (opcional)   ID de la carpeta de Drive donde guardar los Sheets.
@@ -50,6 +54,7 @@ function doPost(e) {
     hoja.setName('Usuarios');
     escribir_(hoja, encabezados, filas, datos.agent_options || []);
     moverACarpeta_(libro);
+    compartirConLink_(libro);
 
     return responder_({ ok: true, spreadsheet_url: libro.getUrl(), spreadsheet_name: libro.getName() });
   } catch (error) {
@@ -127,6 +132,20 @@ function moverACarpeta_(libro) {
   var carpetaId = PropertiesService.getScriptProperties().getProperty('CARPETA_ID');
   if (!carpetaId) return;
   DriveApp.getFileById(libro.getId()).moveTo(DriveApp.getFolderById(carpetaId));
+}
+
+function compartirConLink_(libro) {
+  var archivo = DriveApp.getFileById(libro.getId());
+  try {
+    archivo.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.EDIT);
+  } catch (error) {
+    // Cuentas de empresa que bloquean compartir fuera del dominio.
+    try {
+      archivo.setSharing(DriveApp.Access.DOMAIN_WITH_LINK, DriveApp.Permission.EDIT);
+    } catch (otroError) {
+      // Sin permiso para compartir: la hoja se crea igual y se comparte a mano.
+    }
+  }
 }
 
 function columnaLetra_(numero) {
