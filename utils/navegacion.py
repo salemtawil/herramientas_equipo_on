@@ -90,6 +90,14 @@ HERRAMIENTAS = [
         "descripcion": "Compara dos reportes y muestra variaciones por turno y por agente.",
     },
     {
+        "endpoint": "analisis_datos.index",
+        "prefijo": None,
+        "grupo": "Datos",
+        "titulo": "Análisis de datos",
+        "icono": "reporte",
+        "descripcion": "Sube CSV, Excel, Word o PDF y la IA analiza los datos con cifras exactas.",
+    },
+    {
         "endpoint": "usuarios_a_sheets.usuarios_a_sheets",
         "prefijo": "usuarios_a_sheets.",
         "grupo": "Datos",

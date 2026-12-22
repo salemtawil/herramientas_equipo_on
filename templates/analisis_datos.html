@@ -1,0 +1,139 @@
+{% extends "base.html" %}
+{% import "_pagina.html" as pagina %}
+
+{% block title %}Análisis de datos{% endblock %}
+{% block page_name %}Análisis de datos{% endblock %}
+
+{% block content %}
+<div class="page-stack analisis-datos-page">
+  {% call pagina.encabezado("Análisis de datos", "Sube CSV, Excel, Word o PDF y la IA analiza los datos con cifras exactas calculadas por el servidor.") %}
+    <span class="hero-badge {% if estado_ia.is_ready %}is-ready{% else %}is-muted{% endif %}">{{ estado_ia.label }}</span>
+  {% endcall %}
+
+  <div class="page-intro">
+    {{ pagina.mensajes(advertencia=advertencia) }}
+    {% for aviso in avisos %}<div class="warning top-space" role="status">{{ aviso }}</div>{% endfor %}
+  </div>
+
+  <form class="card" method="post" enctype="multipart/form-data" data-processing-message="Analizando los datos...">
+    <h2>Archivos a analizar</h2>
+    <p class="small">Hasta {{ max_archivos }} archivos y 4 MB en total. Formatos: CSV, XLSX, DOCX, PDF y TXT.</p>
+    <div class="row-2 top-space">
+      <div>
+        <label class="small" for="archivos">Archivos</label>
+        <input id="archivos" type="file" name="archivos" multiple required
+               accept=".csv,.tsv,.xlsx,.docx,.pdf,.txt,.md,.json,.log">
+      </div>
+      <div>
+        <label class="small" for="contexto">Contexto (opcional)</label>
+        <input id="contexto" type="text" name="contexto" value="{{ contexto_usuario }}" placeholder="Ej. export de chats de noviembre">
+      </div>
+    </div>
+    <div class="top-space">
+      <label class="small" for="pregunta">Pregunta o foco (opcional)</label>
+      <textarea id="pregunta" name="pregunta" rows="3" placeholder="Ej. ¿qué agente bajó más? ¿hay datos raros?">{{ pregunta }}</textarea>
+    </div>
+    <div class="acciones-barra top-space">
+      <button type="submit">Analizar</button>
+    </div>
+  </form>
+
+  {% if analisis %}
+    <section class="card analisis-datos-resultado" aria-labelledby="analisis-titulo">
+      <div class="acciones-barra analisis-datos-resultado__cabecera">
+        <h2 id="analisis-titulo">Análisis</h2>
+        <div class="acciones-barra">
+          <button type="button" class="btn secondary" data-copy-analisis>Copiar análisis</button>
+          <button type="button" class="btn secondary" data-download-analisis>Descargar .md</button>
+          <span class="small" data-analisis-status aria-live="polite"></span>
+        </div>
+      </div>
+      {% if analisis.texto_libre %}
+        <pre class="analisis-datos-texto">{{ analisis.texto_libre }}</pre>
+      {% else %}
+        <div class="analisis-datos-secciones">
+          {% for clave, titulo in secciones if analisis[clave] %}
+            <article class="analisis-datos-seccion analisis-datos-seccion--{{ clave }}">
+              <h3>{{ titulo }}</h3>
+              {% if analisis[clave] is string %}
+                <p>{{ analisis[clave] }}</p>
+              {% else %}
+                <ul>{% for item in analisis[clave] %}<li>{{ item }}</li>{% endfor %}</ul>
+              {% endif %}
+            </article>
+          {% endfor %}
+        </div>
+      {% endif %}
+    </section>
+  {% endif %}
+
+  {% if markdown %}<textarea id="analisis-md" hidden>{{ markdown }}</textarea>{% endif %}
+
+  {% for perfil in perfiles %}
+    <section class="card" aria-label="Perfil de {{ perfil.nombre }}">
+      <h2>Perfil: {{ perfil.nombre }}</h2>
+      {{ pagina.kpis([("Filas", perfil.filas), ("Columnas", perfil.columnas), ("Duplicados", perfil.duplicados)], titulo="Tabla", destacado="Filas") }}
+      <div class="table-wrap top-space">
+        <table>
+          <thead>
+            <tr><th>Columna</th><th>Tipo</th><th>Vacíos</th><th>Únicos</th><th>Mín</th><th>Máx</th><th>Promedio</th><th>Más frecuentes</th></tr>
+          </thead>
+          <tbody>
+            {% for col in perfil.detalle %}
+              <tr>
+                <td>{{ col.nombre }}</td>
+                <td>{{ col.tipo }}</td>
+                <td>{{ col.vacios }} ({{ col.vacios_pct }}%)</td>
+                <td>{{ col.unicos }}</td>
+                <td>{{ col.min if col.min is not none else "—" }}</td>
+                <td>{{ col.max if col.max is not none else "—" }}</td>
+                <td>{{ col.promedio if col.promedio is not none else "—" }}</td>
+                <td class="analisis-datos-top">{% for valor, cantidad in col.top[:3] %}{{ valor }} ({{ cantidad }}){% if not loop.last %} · {% endif %}{% endfor %}</td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  {% endfor %}
+
+  {{ pagina.como_funciona([
+    ("1", "Lectura", "Los CSV y Excel se tratan como tablas (cada hoja de Excel por separado); de Word, PDF y TXT se extrae el texto. Los .doc antiguos hay que guardarlos como .docx."),
+    ("2", "Cifras exactas", "El servidor calcula filas, vacíos, duplicados, mínimos, máximos, promedios y valores frecuentes. La IA recibe ese perfil y 30 filas de muestra, no el archivo entero."),
+    ("3", "IA", "Usa el mismo proveedor que el Informe semanal. Si no está configurada o falla, igual ves el perfil calculado."),
+    ("4", "Privacidad", "No se guarda nada: el análisis existe solo en esta página."),
+  ]) }}
+</div>
+{% endblock %}
+
+{% block scripts %}
+  {{ super() }}
+  <script>
+    (function () {
+      const fuente = document.getElementById("analisis-md");
+      const status = document.querySelector("[data-analisis-status]");
+      const copiar = document.querySelector("[data-copy-analisis]");
+      const descargar = document.querySelector("[data-download-analisis]");
+      if (!fuente) return;
+      const texto = () => fuente.value;
+      const aviso = (t) => { if (status) status.textContent = t; };
+
+      if (copiar) copiar.addEventListener("click", async () => {
+        try { await navigator.clipboard.writeText(texto()); aviso("Análisis copiado."); }
+        catch (e) { aviso("No se pudo copiar. Usa Descargar .md."); }
+      });
+
+      if (descargar) descargar.addEventListener("click", () => {
+        const url = URL.createObjectURL(new Blob([texto()], { type: "text/markdown;charset=utf-8" }));
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = "analisis_datos.md";
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        URL.revokeObjectURL(url);
+        aviso("Descarga preparada.");
+      });
+    })();
+  </script>
+{% endblock %}

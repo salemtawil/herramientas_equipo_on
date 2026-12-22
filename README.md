@@ -433,6 +433,15 @@ La zona horaria de cada región de Amazon Flex sale primero de la lista fija `RE
 - **Si algo falla** (sin tabla, sin Supabase o límite de la IA), la región queda «Sin asignar» y la herramienta sigue funcionando.
 - **Modo prueba de NPS**: usa solo la lista fija; no lee ni escribe en Supabase.
 
+## Análisis de datos
+
+`/analisis-datos` (grupo Datos): subes hasta 5 archivos (4 MB en total, el límite práctico de Vercel) y la IA devuelve un análisis en secciones: resumen, respuesta a tu pregunta, hallazgos, calidad de los datos, conclusiones y recomendaciones. Se puede copiar o descargar en `.md`.
+
+- **Formatos:** CSV/TSV y XLSX se tratan como tablas (cada hoja por separado; XLSX necesita `openpyxl`, ya en `requirements.txt`); de DOCX, PDF y TXT se extrae el texto. Los `.doc` antiguos se rechazan con un aviso para guardarlos como `.docx`; los PDF escaneados no tienen texto extraíble.
+- **Cifras exactas:** el servidor calcula con pandas el perfil de cada tabla (filas, duplicados, vacíos, tipo, mín/máx/promedio/mediana/suma, valores frecuentes, rango de fechas) y la IA recibe ese perfil más 30 filas de muestra, con un tope de 60.000 caracteres. El perfil se muestra debajo para verificar.
+- **IA:** usa el mismo proveedor que el Informe semanal (`WEEKLY_REPORT_AI_PROVIDER`, `GEMINI_API_KEY`, etc.); no consume el cupo de Auditoría de chats. Sin IA, la página muestra igual el perfil.
+- **Sin persistencia:** no se guarda nada.
+
 ## Limitaciones conocidas
 
 - `usuarios_a_sheets` y `auditoria_salientes` guardan estado temporal firmado. Si el estado es pequeño, viaja inline; si crece, se apoya en almacenamiento temporal del runtime.
