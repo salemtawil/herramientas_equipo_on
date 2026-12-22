@@ -7,7 +7,16 @@ from unittest.mock import patch
 import pandas as pd
 from werkzeug.datastructures import FileStorage
 
-from utils.analisis_datos import leer_archivos, muestra_texto, perfilar_tabla
+from utils.analisis_datos import (
+    MAX_PROMPT_CHARS,
+    SECCIONES,
+    analisis_a_markdown,
+    construir_prompt,
+    leer_archivos,
+    muestra_texto,
+    parsear_analisis,
+    perfilar_tabla,
+)
 
 
 def fs(nombre, contenido):
@@ -100,6 +109,46 @@ class AnalisisPerfilTests(unittest.TestCase):
     def test_muestra_limita_filas(self):
         texto = muestra_texto(pd.DataFrame({"a": range(100)}), max_filas=30)
         self.assertEqual(len(texto.strip().splitlines()), 31)
+
+
+class AnalisisPromptTests(unittest.TestCase):
+    def setUp(self):
+        self.perfil = perfilar_tabla("t", pd.DataFrame({"a": [1], "b": [2]}))
+
+    def test_prompt_pide_json_y_no_inventar(self):
+        p = construir_prompt([self.perfil], {"t": "a,b\n1,2"}, [], pregunta="¿quién bajó?")
+        for clave, _ in SECCIONES:
+            self.assertIn(clave, p)
+        self.assertIn("No inventes cifras", p)
+        self.assertIn("¿quién bajó?", p)
+
+    def test_prompt_respeta_tope_con_csv_grande(self):
+        df = pd.DataFrame({"t": ["x" * 500] * 5000, "n": range(5000)})
+        p = construir_prompt(
+            [perfilar_tabla("g", df)], {"g": muestra_texto(df)}, [{"nombre": "d", "texto": "y" * 200000}]
+        )
+        self.assertLessEqual(len(p), MAX_PROMPT_CHARS)
+        self.assertIn('"filas": 5000', p)
+
+    def test_parsear_json_con_bloque_de_codigo(self):
+        a = parsear_analisis('```json\n{"resumen": "R", "hallazgos": ["h1"]}\n```')
+        self.assertEqual(a["resumen"], "R")
+        self.assertEqual(a["hallazgos"], ["h1"])
+        self.assertEqual(a["conclusiones"], [])
+
+    def test_parsear_texto_libre(self):
+        self.assertEqual(parsear_analisis("no es json"), {"texto_libre": "no es json"})
+
+    def test_markdown_incluye_secciones_y_perfil(self):
+        analisis = {
+            "resumen": "R", "respuesta_pregunta": "", "hallazgos": ["h1"],
+            "calidad_datos": [], "conclusiones": [], "recomendaciones": [],
+        }
+        md = analisis_a_markdown(analisis, [self.perfil])
+        self.assertIn("## Resumen", md)
+        self.assertIn("- h1", md)
+        self.assertNotIn("Respuesta a tu pregunta", md)
+        self.assertIn("## Perfil de los datos", md)
 
 
 if __name__ == "__main__":

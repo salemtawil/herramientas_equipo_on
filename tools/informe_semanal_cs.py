@@ -25,6 +25,7 @@ GEMINI_WEEKLY_REPORT_MODEL_DEFAULT = "gemini-2.5-flash"
 OLLAMA_BASE_URL_DEFAULT = "http://127.0.0.1:11434"
 OLLAMA_WEEKLY_REPORT_MODEL_DEFAULT = "qwen2.5:7b"
 REQUEST_TIMEOUT = 90
+SISTEMA_INFORME = "Eres un gerente senior de Customer Support que redacta informes ejecutivos semanales."
 MAX_UPLOAD_BYTES = 40 * 1024 * 1024
 MAX_TEXT_CHARS = 120000
 TEXT_EXTENSIONS = {".txt", ".md", ".csv", ".json", ".log"}
@@ -330,7 +331,7 @@ def obtener_estado_ia():
     }
 
 
-def generate_weekly_report_openai(prompt, config):
+def generate_weekly_report_openai(prompt, config, sistema=SISTEMA_INFORME):
     if not config["api_key"]:
         raise ValueError("Configura OPENAI_API_KEY para generar el informe con OpenAI.")
 
@@ -345,7 +346,7 @@ def generate_weekly_report_openai(prompt, config):
             "input": [
                 {
                     "role": "system",
-                    "content": "Eres un gerente senior de Customer Support que redacta informes ejecutivos semanales.",
+                    "content": sistema,
                 },
                 {"role": "user", "content": prompt},
             ],
@@ -368,7 +369,7 @@ def generate_weekly_report_openai(prompt, config):
     return texto
 
 
-def generate_weekly_report_gemini(prompt, config):
+def generate_weekly_report_gemini(prompt, config, sistema=SISTEMA_INFORME):
     if not config["gemini_api_key"]:
         raise ValueError("Configura GEMINI_API_KEY para generar el informe con Gemini.")
 
@@ -382,7 +383,7 @@ def generate_weekly_report_gemini(prompt, config):
             "systemInstruction": {
                 "parts": [
                     {
-                        "text": "Eres un gerente senior de Customer Support que redacta informes ejecutivos semanales.",
+                        "text": sistema,
                     }
                 ]
             },
@@ -410,14 +411,13 @@ def generate_weekly_report_gemini(prompt, config):
     return texto
 
 
-def generate_weekly_report_ollama(prompt, config):
+def generate_weekly_report_ollama(prompt, config, sistema=SISTEMA_INFORME):
     response = requests.post(
         config["ollama_base_url"].rstrip("/") + "/api/generate",
         json={
             "model": config["ollama_model"],
             "prompt": (
-                "Eres un gerente senior de Customer Support que redacta informes ejecutivos semanales.\n\n"
-                + prompt
+                sistema + "\n\n" + prompt
             ),
             "stream": False,
         },

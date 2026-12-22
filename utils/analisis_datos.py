@@ -5,6 +5,7 @@ son exactos y el prompt queda chico aunque el CSV sea grande.
 """
 
 import io
+import json
 import logging
 import warnings
 import zipfile
@@ -16,6 +17,7 @@ import pandas as pd
 from tools.informe_semanal_cs import decodificar_texto, extract_text_from_pdf
 from utils.archivos import _leer_csv_desde_bytes
 from utils.errores import mensaje_error_publico
+from utils.ia_chat import IARespuestaError, _parsear_contenido
 
 logger = logging.getLogger(__name__)
 
@@ -27,6 +29,15 @@ MAX_PROMPT_CHARS = 60000
 EXT_TABLA_TEXTO = {".csv", ".tsv"}
 EXT_EXCEL = {".xlsx"}
 EXT_TEXTO = {".txt", ".md", ".json", ".log"}
+SECCIONES = [
+    ("resumen", "Resumen"),
+    ("respuesta_pregunta", "Respuesta a tu pregunta"),
+    ("hallazgos", "Hallazgos clave"),
+    ("calidad_datos", "Calidad de los datos"),
+    ("conclusiones", "Conclusiones"),
+    ("recomendaciones", "Recomendaciones"),
+]
+SECCIONES_TEXTO = {"resumen", "respuesta_pregunta"}
 NS_WORD = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 
 
@@ -151,7 +162,7 @@ def _perfil_columna(nombre, serie):
     if no_vacios.empty:
         return col
 
-    col["top"] = [[str(valor), int(cantidad)] for valor, cantidad in no_vacios.astype(str).value_counts().head(5).items()]
+    col["top"] = [[str(valor)[:80], int(cantidad)] for valor, cantidad in no_vacios.astype(str).value_counts().head(5).items()]
     numeros = _a_numero(no_vacios).dropna()
     if len(numeros) >= 0.9 * len(no_vacios):
         col.update(
@@ -186,3 +197,97 @@ def muestra_texto(df, max_filas=MAX_FILAS_MUESTRA):
     """Primeras filas como CSV, con celdas recortadas a 200 caracteres."""
     muestra = df.head(max_filas).astype(str).apply(lambda s: s.str.slice(0, 200))
     return muestra.to_csv(index=False)
+
+
+def _recortar(texto, limite):
+    if len(texto) <= limite:
+        return texto
+    return texto[: max(limite - 40, 0)] + "\n[Texto truncado por límite operativo]"
+
+
+def construir_prompt(perfiles, muestras, textos, pregunta="", contexto=""):
+    """Prompt para la IA, nunca más largo que MAX_PROMPT_CHARS: recorta primero los textos,
+    luego las muestras y nunca los perfiles (son las cifras exactas)."""
+    claves = ", ".join(f'"{clave}"' for clave, _ in SECCIONES)
+    cabecera = [
+        "Analiza los datos que subió el usuario y responde en español.",
+        f"Responde SOLO un objeto JSON con las claves {claves}.",
+        '"resumen" y "respuesta_pregunta" son textos; las demás son listas de frases cortas.',
+        "No inventes cifras: usa las del perfil calculado, que son exactas, y cita los números.",
+        "En hallazgos busca patrones, comparaciones, extremos y tendencias.",
+        "En calidad_datos señala vacíos, duplicados, valores raros o columnas inconsistentes.",
+        '"respuesta_pregunta" va vacía si no hay pregunta.',
+    ]
+    if contexto:
+        cabecera.append(f"Contexto del usuario: {contexto}")
+    cabecera.append(f"Pregunta del usuario: {pregunta or '(ninguna)'}")
+    partes = ["\n".join(cabecera)]
+    if perfiles:
+        partes.append("## Perfil calculado de cada tabla\n" + json.dumps(perfiles, ensure_ascii=False, indent=1))
+    base = "\n\n".join(partes)
+
+    disponible = MAX_PROMPT_CHARS - len(base) - 200
+    bloques_muestra = [f"## Muestra de «{nombre}»\n{texto}" for nombre, texto in muestras.items()]
+    bloques_texto = [f"## Documento «{t['nombre']}»\n{t['texto']}" for t in textos]
+
+    cupo_muestras = min(sum(len(b) for b in bloques_muestra), max(disponible // 2, 0)) if bloques_texto else max(disponible, 0)
+    muestras_txt = _recortar("\n\n".join(bloques_muestra), cupo_muestras) if bloques_muestra else ""
+    cupo_textos = max(disponible - len(muestras_txt), 0)
+    textos_txt = _recortar("\n\n".join(bloques_texto), cupo_textos) if bloques_texto else ""
+
+    prompt = "\n\n".join(p for p in (base, muestras_txt, textos_txt) if p)
+    return prompt[:MAX_PROMPT_CHARS]
+
+
+def parsear_analisis(texto):
+    """Normaliza la respuesta de la IA a las seis secciones; si no es JSON, {"texto_libre": texto}."""
+    try:
+        data = _parsear_contenido(texto)
+    except IARespuestaError:
+        return {"texto_libre": str(texto or "").strip()}
+    analisis = {}
+    for clave, _ in SECCIONES:
+        valor = data.get(clave)
+        if clave in SECCIONES_TEXTO:
+            analisis[clave] = str(valor or "").strip() if not isinstance(valor, list) else "\n".join(map(str, valor))
+        elif isinstance(valor, list):
+            analisis[clave] = [str(x).strip() for x in valor if str(x).strip()]
+        else:
+            analisis[clave] = [str(valor).strip()] if valor else []
+    return analisis
+
+
+def _celda_md(valor):
+    return "" if valor is None else str(valor).replace("|", "\\|")
+
+
+def analisis_a_markdown(analisis, perfiles):
+    lineas = ["# Análisis de datos", ""]
+    if analisis and analisis.get("texto_libre"):
+        lineas += [analisis["texto_libre"], ""]
+    elif analisis:
+        for clave, titulo in SECCIONES:
+            valor = analisis.get(clave)
+            if not valor:
+                continue
+            lineas += [f"## {titulo}", ""]
+            lineas += [valor] if isinstance(valor, str) else [f"- {x}" for x in valor]
+            lineas.append("")
+    if perfiles:
+        lineas += ["## Perfil de los datos", ""]
+        for perfil in perfiles:
+            lineas += [
+                f"### {perfil['nombre']}",
+                "",
+                f"{perfil['filas']} filas · {perfil['columnas']} columnas · {perfil['duplicados']} filas duplicadas",
+                "",
+                "| Columna | Tipo | Vacíos | Mín | Máx | Promedio |",
+                "|---|---|---|---|---|---|",
+            ]
+            for col in perfil["detalle"]:
+                lineas.append(
+                    f"| {_celda_md(col['nombre'])} | {col['tipo']} | {col['vacios']} ({col['vacios_pct']}%) "
+                    f"| {_celda_md(col['min'])} | {_celda_md(col['max'])} | {_celda_md(col['promedio'])} |"
+                )
+            lineas.append("")
+    return "\n".join(lineas).strip() + "\n"
