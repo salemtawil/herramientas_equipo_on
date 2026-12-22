@@ -378,11 +378,15 @@ def construir_prompt(perfiles, muestras, textos, pregunta="", contexto="", aviso
 
 
 def parsear_analisis(texto):
-    """Normaliza la respuesta de la IA a las seis secciones; si no es JSON, {"texto_libre": texto}."""
-    try:
-        data = _parsear_contenido(texto)
-    except IARespuestaError:
-        return {"texto_libre": str(texto or "").strip()}
+    """Normaliza la respuesta de la IA (dict ya parseado o texto) a las seis secciones;
+    si el texto no es JSON, {"texto_libre": texto}."""
+    if isinstance(texto, dict):
+        data = texto
+    else:
+        try:
+            data = _parsear_contenido(texto)
+        except IARespuestaError:
+            return {"texto_libre": str(texto or "").strip()}
     analisis = {}
     for clave, _ in SECCIONES:
         valor = data.get(clave)

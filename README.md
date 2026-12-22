@@ -439,7 +439,7 @@ La zona horaria de cada región de Amazon Flex sale primero de la lista fija `RE
 
 - **Formatos:** CSV/TSV y XLSX se tratan como tablas (cada hoja por separado; XLSX necesita `openpyxl`, ya en `requirements.txt`); de DOCX, PDF y TXT se extrae el texto. Los `.doc` antiguos se rechazan con un aviso para guardarlos como `.docx`; los PDF escaneados no tienen texto extraíble.
 - **Cifras exactas:** el servidor calcula con pandas el perfil de cada tabla (filas, duplicados, vacíos —las celdas con solo espacios cuentan como vacías—, tipo número/fecha/duración/sí-no/texto, mín/máx/promedio/mediana/suma, valores frecuentes, rango de fechas; entiende «4,5», «1.234,50», «1,234.50» y columnas con miles «1,234») y la IA recibe ese perfil más 30 filas de muestra, con un tope de 60.000 caracteres. El perfil se muestra debajo para verificar.
-- **IA:** usa el mismo proveedor que el Informe semanal (`WEEKLY_REPORT_AI_PROVIDER`, `GEMINI_API_KEY`, etc.); no consume el cupo de Auditoría de chats. Sin IA, la página muestra igual el perfil.
+- **IA:** usa la misma conexión que la Auditoría de chats (`AUDITORIA_CHATS_AI_BASE_URL`, `AUDITORIA_CHATS_AI_API_KEY`, `AUDITORIA_CHATS_AI_MODEL`, `AUDITORIA_CHATS_AI_MODEL_RESPALDO`, `AUDITORIA_CHATS_AI_RAZONAMIENTO`, por defecto `low`), así que comparte su cupo diario del proveedor; no se envían el manual ni los criterios de auditoría. Si el modelo principal está saturado o sin cupo se prueba el de respaldo cuando queda tiempo dentro de los 60 s de Vercel. Sin IA, la página muestra igual el perfil.
 - **Límites:** el navegador avisa antes de enviar si se pasan los 5 archivos o los 4 MB; en el servidor, los `.docx`/`.xlsx` que descomprimidos superan 50 MB se rechazan.
 - **Sin persistencia:** no se guarda nada.
 

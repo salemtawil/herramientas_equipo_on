@@ -25,7 +25,6 @@ GEMINI_WEEKLY_REPORT_MODEL_DEFAULT = "gemini-2.5-flash"
 OLLAMA_BASE_URL_DEFAULT = "http://127.0.0.1:11434"
 OLLAMA_WEEKLY_REPORT_MODEL_DEFAULT = "qwen2.5:7b"
 REQUEST_TIMEOUT = 90
-SISTEMA_INFORME = "Eres un gerente senior de Customer Support que redacta informes ejecutivos semanales."
 MAX_UPLOAD_BYTES = 40 * 1024 * 1024
 MAX_TEXT_CHARS = 120000
 TEXT_EXTENSIONS = {".txt", ".md", ".csv", ".json", ".log"}
@@ -331,7 +330,7 @@ def obtener_estado_ia():
     }
 
 
-def generate_weekly_report_openai(prompt, config, sistema=SISTEMA_INFORME, timeout=REQUEST_TIMEOUT):
+def generate_weekly_report_openai(prompt, config):
     if not config["api_key"]:
         raise ValueError("Configura OPENAI_API_KEY para generar el informe con OpenAI.")
 
@@ -346,12 +345,12 @@ def generate_weekly_report_openai(prompt, config, sistema=SISTEMA_INFORME, timeo
             "input": [
                 {
                     "role": "system",
-                    "content": sistema,
+                    "content": "Eres un gerente senior de Customer Support que redacta informes ejecutivos semanales.",
                 },
                 {"role": "user", "content": prompt},
             ],
         },
-        timeout=timeout,
+        timeout=REQUEST_TIMEOUT,
     )
     if response.status_code == 401:
         raise ValueError("OpenAI rechazó la API key. Revisa que OPENAI_API_KEY sea válida.")
@@ -369,7 +368,7 @@ def generate_weekly_report_openai(prompt, config, sistema=SISTEMA_INFORME, timeo
     return texto
 
 
-def generate_weekly_report_gemini(prompt, config, sistema=SISTEMA_INFORME, timeout=REQUEST_TIMEOUT):
+def generate_weekly_report_gemini(prompt, config):
     if not config["gemini_api_key"]:
         raise ValueError("Configura GEMINI_API_KEY para generar el informe con Gemini.")
 
@@ -383,7 +382,7 @@ def generate_weekly_report_gemini(prompt, config, sistema=SISTEMA_INFORME, timeo
             "systemInstruction": {
                 "parts": [
                     {
-                        "text": sistema,
+                        "text": "Eres un gerente senior de Customer Support que redacta informes ejecutivos semanales.",
                     }
                 ]
             },
@@ -394,7 +393,7 @@ def generate_weekly_report_gemini(prompt, config, sistema=SISTEMA_INFORME, timeo
                 }
             ],
         },
-        timeout=timeout,
+        timeout=REQUEST_TIMEOUT,
     )
 
     if response.status_code in {400, 401, 403}:
@@ -411,17 +410,18 @@ def generate_weekly_report_gemini(prompt, config, sistema=SISTEMA_INFORME, timeo
     return texto
 
 
-def generate_weekly_report_ollama(prompt, config, sistema=SISTEMA_INFORME, timeout=REQUEST_TIMEOUT):
+def generate_weekly_report_ollama(prompt, config):
     response = requests.post(
         config["ollama_base_url"].rstrip("/") + "/api/generate",
         json={
             "model": config["ollama_model"],
             "prompt": (
-                sistema + "\n\n" + prompt
+                "Eres un gerente senior de Customer Support que redacta informes ejecutivos semanales.\n\n"
+                + prompt
             ),
             "stream": False,
         },
-        timeout=timeout,
+        timeout=REQUEST_TIMEOUT,
     )
     response.raise_for_status()
     texto = limpiar_texto(response.json().get("response"))

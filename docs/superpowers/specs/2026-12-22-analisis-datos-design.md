@@ -35,7 +35,7 @@
   - DOCX: se lee el XML con `zipfile`, sin dependencias nuevas.
   - PDF y TXT: extractor existente del Informe semanal.
 - **Lo que recibe la IA:** perfil exacto, hasta 30 filas de muestra por tabla y textos truncados a un tope total, para responder dentro de los 60 s.
-- **IA:** se reutiliza el proveedor del Informe semanal (`WEEKLY_REPORT_AI_PROVIDER`, Gemini por defecto, con OpenAI y Ollama). No toca el cupo de Auditoría de chats.
+- **IA:** la misma conexión que la Auditoría de chats (`AUDITORIA_CHATS_AI_*`, razonamiento `low`, modelo de respaldo), por decisión del usuario el 2026-12-22. Comparte su cupo diario.
 - **Formato de la respuesta:** JSON con las seis secciones, parseado de forma tolerante. Si falla el parseo, se muestra el texto tal cual.
 - **Sin IA configurada:** se muestra igual el perfil calculado, con un aviso.
 - **Datos:** no se guarda nada (ni Supabase ni disco). Las claves quedan solo en el servidor.

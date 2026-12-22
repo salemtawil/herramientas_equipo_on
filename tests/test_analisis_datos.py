@@ -136,6 +136,11 @@ class AnalisisPromptTests(unittest.TestCase):
         self.assertEqual(a["hallazgos"], ["h1"])
         self.assertEqual(a["conclusiones"], [])
 
+    def test_parsear_dict_del_conector(self):
+        a = parsear_analisis({"resumen": "R", "conclusiones": "una sola"})
+        self.assertEqual(a["resumen"], "R")
+        self.assertEqual(a["conclusiones"], ["una sola"])
+
     def test_parsear_texto_libre(self):
         self.assertEqual(parsear_analisis("no es json"), {"texto_libre": "no es json"})
 
