@@ -103,6 +103,20 @@ class TimezoneRegionTests(unittest.TestCase):
 
 
 class UnificarCsvTests(unittest.TestCase):
+    def test_referido_y_preferido_como_respaldo(self):
+        df = leer(
+            "Name,Phone Number,Preferred Phone Number,Referral,Region\n"
+            "Ana,+15614679953,+15614679953,todemo,Miami\n"
+            "Bea,,+18015090707,compinche,Salt Lake City\n"
+        )
+        final, _, _ = preparar_dataframe_usuarios(df)
+        self.assertEqual(["todemo", "compinche"], list(final["Referido"]))
+        self.assertEqual(["15614679953", "18015090707"], list(final["Telefono"]))
+        self.assertEqual("https://admin.compi.sh/compinche/users/%2B18015090707", final.loc[1, "Perfil"])
+        cols, _ = resolver_columnas(df)
+        self.assertEqual("Preferred Phone Number", cols["numero_preferencial"])
+        self.assertEqual("Referral", cols["referido"])
+
     def test_preferido_vacio_no_agrega_cero(self):
         df = leer(
             "Name,Phone Number,Preferred Phone Number,Region\n"
@@ -110,8 +124,8 @@ class UnificarCsvTests(unittest.TestCase):
             "Bea,+18015090707,,Salt Lake City\n"
         )
         final, _, _ = preparar_dataframe_usuarios(df)
-        self.assertEqual("15614679953", final.loc[0, "Preferido"])
-        self.assertEqual("", final.loc[1, "Preferido"])
+        self.assertNotIn("Preferido", final.columns)
+        self.assertEqual("15614679953", final.loc[0, "Telefono"])
         self.assertEqual(
             "https://admin.compi.sh/compinche/users/%2B15614679953",
             final.loc[0, "Perfil"],

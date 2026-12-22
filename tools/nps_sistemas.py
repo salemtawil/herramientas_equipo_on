@@ -992,7 +992,7 @@ def _filas_para_sheets(detractores, resolver_regiones=None):
         filas.append({
             "Nombre": d.get("nombre") or "",
             "Telefono": telefono,
-            "Preferido": "",
+            "Referido": "",
             "Perfil": construir_link_perfil(telefono, sistema=d["sistema_nombre"].lower()),
             "Region": region,
             "TZ": timezone_desde_region(region),

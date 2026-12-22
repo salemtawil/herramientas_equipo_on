@@ -50,7 +50,7 @@ SISTEMA_DEFAULT = "compinche"
 COLUMNAS_FINALES = [
     "Nombre",
     "Telefono",
-    "Preferido",
+    "Referido",
     "Perfil",
     "Region",
     "TZ",
@@ -131,6 +131,10 @@ PALABRAS_USUARIO = ("name", "nombre", "usuario", "user", "customer", "cliente", 
 # Solo el teléfono es imprescindible: sin preferido o región la fila sigue
 # siendo llamable (la TZ queda "Sin asignar").
 REQUIRED_MIN = ["telefono"]
+
+# Quién refirió al usuario (columna "Referral" del export: todemo, compinche, JC2...).
+ALIAS_REFERIDO = ["referral", "referido", "referred by", "referido por", "referrer", "referente"]
+PALABRAS_REFERIDO = ("referral", "referid", "referr", "referent")
 
 REGION_TIMEZONE_MAP = {
     # East / ET
@@ -446,6 +450,21 @@ def resolver_columnas(df):
                 usadas.add(col)
                 break
 
+    # Referido: aparte de ALIAS_COLUMNAS para no cambiar la detección de las demás.
+    resultado["referido"] = None
+    for alias in ALIAS_REFERIDO:
+        col = columnas_normalizadas.get(nombre_columna_normalizado(alias))
+        if col is not None and col not in usadas:
+            resultado["referido"] = col
+            break
+    if not resultado["referido"]:
+        for col in columnas_originales:
+            if col not in usadas and encabezado_tiene(palabras_encabezado(col), PALABRAS_REFERIDO):
+                resultado["referido"] = col
+                break
+    if resultado["referido"]:
+        usadas.add(resultado["referido"])
+
     faltantes = [c for c in REQUIRED_MIN if not resultado.get(c)]
     return resultado, faltantes
 
@@ -597,6 +616,7 @@ def extraer_columnas_base(df, nombre_archivo=""):
             "Nombre": columna("usuario"),
             "Telefono": columna("telefono"),
             "Preferido": columna("numero_preferencial"),
+            "Referido": columna("referido"),
             "Region": columna("region"),
         }
     )
@@ -650,11 +670,12 @@ def preparar_dataframe_usuarios(df, sistema=SISTEMA_DEFAULT, nombres_archivos=No
     filas_sin_telefono = int((df_salida["llamable"] == "").sum())
 
     sistema_resuelto = resolver_sistema_perfil(sistema)
+    # El Sheet ya no lleva "Preferido": si falta el teléfono principal se usa el
+    # preferido como Telefono, así no se pierde el número.
+    df_salida["Telefono"] = df_salida["llamable"]
     df_salida["Perfil"] = df_salida["Telefono"].apply(
         lambda telefono: construir_link_perfil(telefono, sistema=sistema_resuelto)
     )
-    df_salida["Telefono"] = df_salida["telefono_limpio"]
-    df_salida["Preferido"] = df_salida["preferencial_limpio"]
     df_salida["TZ"], regiones_aprendidas = aplicar_regiones_aprendidas(
         list(df_salida["Region"]),
         df_salida["Region"].apply(timezone_desde_region),
