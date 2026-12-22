@@ -7,7 +7,7 @@ from unittest.mock import patch
 import pandas as pd
 from werkzeug.datastructures import FileStorage
 
-from utils.analisis_datos import leer_archivos
+from utils.analisis_datos import leer_archivos, muestra_texto, perfilar_tabla
 
 
 def fs(nombre, contenido):
@@ -68,6 +68,38 @@ class AnalisisLecturaTests(unittest.TestCase):
     def test_sin_archivos_lanza_error(self):
         with self.assertRaises(ValueError):
             leer_archivos([])
+
+
+class AnalisisPerfilTests(unittest.TestCase):
+    def test_perfil_numero_texto_y_duplicados(self):
+        df = pd.DataFrame({"agente": ["Ana", "Ana", "Luis", "Ana"], "nota": ["5", "5", "3", "4,5"]})
+        p = perfilar_tabla("t", df)
+        self.assertEqual((p["filas"], p["columnas"], p["duplicados"]), (4, 2, 1))
+        nota = p["detalle"][1]
+        self.assertEqual(nota["tipo"], "número")
+        self.assertEqual(nota["max"], 5.0)
+        self.assertEqual(nota["suma"], 17.5)
+        self.assertEqual(p["detalle"][0]["top"][0], ["Ana", 3])
+
+    def test_perfil_fecha(self):
+        p = perfilar_tabla("t", pd.DataFrame({"f": ["01/12/2026", "15/12/2026"]}))
+        col = p["detalle"][0]
+        self.assertEqual((col["tipo"], col["min"], col["max"]), ("fecha", "2026-12-01", "2026-12-15"))
+
+    def test_columna_vacia_y_mezclada_sin_nan(self):
+        p = perfilar_tabla("t", pd.DataFrame({"v": [None, None], "m": ["1", "hola"]}))
+        self.assertEqual(p["detalle"][0]["tipo"], "vacía")
+        self.assertEqual(p["detalle"][1]["tipo"], "texto")
+        json.dumps(p, allow_nan=False)
+
+    def test_numeros_nativos_de_pandas(self):
+        p = perfilar_tabla("t", pd.DataFrame({"n": [1, 2, 3]}))
+        self.assertEqual(p["detalle"][0]["promedio"], 2.0)
+        json.dumps(p, allow_nan=False)
+
+    def test_muestra_limita_filas(self):
+        texto = muestra_texto(pd.DataFrame({"a": range(100)}), max_filas=30)
+        self.assertEqual(len(texto.strip().splitlines()), 31)
 
 
 if __name__ == "__main__":

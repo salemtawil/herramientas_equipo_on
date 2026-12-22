@@ -6,6 +6,7 @@ son exactos y el prompt queda chico aunque el CSV sea grande.
 
 import io
 import logging
+import warnings
 import zipfile
 from pathlib import Path
 from xml.etree import ElementTree
@@ -102,3 +103,86 @@ def leer_archivos(files):
             logger.warning("No se pudo leer %s", nombre, exc_info=True)
             resultado["avisos"].append(mensaje_error_publico(exc, f"{nombre}: no se pudo leer"))
     return resultado
+
+
+def _a_numero(serie):
+    """Convierte a número aceptando coma decimal («4,5») cuando el valor no trae punto."""
+    if pd.api.types.is_numeric_dtype(serie):
+        return pd.to_numeric(serie, errors="coerce")
+    texto = serie.astype(str).str.strip().str.replace(r"\s", "", regex=True)
+    sin_punto = ~texto.str.contains(".", regex=False)
+    texto = texto.where(~sin_punto, texto.str.replace(",", ".", regex=False))
+    return pd.to_numeric(texto, errors="coerce")
+
+
+def _a_fecha(serie):
+    if pd.api.types.is_datetime64_any_dtype(serie):
+        return serie
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        return pd.to_datetime(serie.astype(str), errors="coerce", dayfirst=True)
+
+
+def _redondear(valor):
+    if valor is None or pd.isna(valor):
+        return None
+    return round(float(valor), 2)
+
+
+def _perfil_columna(nombre, serie):
+    no_vacios = serie.dropna()
+    if serie.dtype == object:
+        no_vacios = no_vacios[no_vacios.astype(str).str.strip() != ""]
+    total = len(serie)
+    vacios = total - len(no_vacios)
+    col = {
+        "nombre": str(nombre),
+        "tipo": "vacía",
+        "vacios": int(vacios),
+        "vacios_pct": round(vacios * 100 / total, 1) if total else 0.0,
+        "unicos": int(no_vacios.astype(str).nunique()),
+        "min": None,
+        "max": None,
+        "promedio": None,
+        "mediana": None,
+        "suma": None,
+        "top": [],
+    }
+    if no_vacios.empty:
+        return col
+
+    col["top"] = [[str(valor), int(cantidad)] for valor, cantidad in no_vacios.astype(str).value_counts().head(5).items()]
+    numeros = _a_numero(no_vacios).dropna()
+    if len(numeros) >= 0.9 * len(no_vacios):
+        col.update(
+            tipo="número",
+            min=_redondear(numeros.min()),
+            max=_redondear(numeros.max()),
+            promedio=_redondear(numeros.mean()),
+            mediana=_redondear(numeros.median()),
+            suma=_redondear(numeros.sum()),
+        )
+        return col
+    fechas = _a_fecha(no_vacios).dropna()
+    if len(fechas) >= 0.9 * len(no_vacios):
+        col.update(tipo="fecha", min=fechas.min().strftime("%Y-%m-%d"), max=fechas.max().strftime("%Y-%m-%d"))
+        return col
+    col["tipo"] = "texto"
+    return col
+
+
+def perfilar_tabla(nombre, df):
+    """Perfil exacto y serializable a JSON (sin NaN ni tipos numpy) de una tabla."""
+    return {
+        "nombre": nombre,
+        "filas": int(len(df)),
+        "columnas": int(len(df.columns)),
+        "duplicados": int(df.astype(str).duplicated().sum()) if len(df) else 0,
+        "detalle": [_perfil_columna(col, df.iloc[:, i]) for i, col in enumerate(df.columns)],
+    }
+
+
+def muestra_texto(df, max_filas=MAX_FILAS_MUESTRA):
+    """Primeras filas como CSV, con celdas recortadas a 200 caracteres."""
+    muestra = df.head(max_filas).astype(str).apply(lambda s: s.str.slice(0, 200))
+    return muestra.to_csv(index=False)
