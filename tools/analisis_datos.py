@@ -13,6 +13,7 @@ from tools.informe_semanal_cs import (
 )
 from utils.analisis_datos import (
     MAX_ARCHIVOS,
+    MAX_TOTAL_BYTES,
     SECCIONES,
     analisis_a_markdown,
     construir_prompt,
@@ -48,7 +49,11 @@ def generar_texto_ia(prompt, segundos_usados=0):
             "Abajo tienes el perfil calculado."
         )
     timeout = max(TIMEOUT_MINIMO_IA, LIMITE_SEGUNDOS - int(segundos_usados))
-    return generador(prompt, config, sistema=SISTEMA_ANALISTA, timeout=timeout)
+    try:
+        return generador(prompt, config, sistema=SISTEMA_ANALISTA, timeout=timeout)
+    except ValueError as exc:
+        # Los mensajes vienen de las funciones del Informe semanal, que hablan de «el informe».
+        raise ValueError(str(exc).replace("el informe", "el análisis")) from exc
 
 
 @analisis_datos_bp.route("/analisis-datos", methods=["GET", "POST"])
@@ -86,9 +91,15 @@ def index():
                     avisos=contexto["avisos"],
                 )
                 try:
-                    contexto["analisis"] = parsear_analisis(
+                    analisis = parsear_analisis(
                         generar_texto_ia(prompt, segundos_usados=time.monotonic() - inicio)
                     )
+                    if any(analisis.values()):
+                        contexto["analisis"] = analisis
+                    else:
+                        contexto["advertencia"] = (
+                            "La IA respondió sin contenido. Vuelve a intentarlo; abajo tienes el perfil calculado."
+                        )
                 except Exception as exc:
                     logger.exception("Error pidiendo el análisis a la IA")
                     contexto["advertencia"] = mensaje_error_publico(exc, "La IA no pudo hacer el análisis")
@@ -103,6 +114,7 @@ def index():
         "analisis_datos.html",
         secciones=SECCIONES,
         max_archivos=MAX_ARCHIVOS,
+        max_bytes=MAX_TOTAL_BYTES,
         estado_ia=obtener_estado_ia(),
         **contexto,
     )

@@ -196,5 +196,45 @@ class AnalisisRevisionTests(unittest.TestCase):
         self.assertTrue(any("recort" in a for a in avisos))
 
 
+class AnalisisMenoresTests(unittest.TestCase):
+    def test_archivo_grande_no_bloquea_los_siguientes(self):
+        r = leer_archivos([
+            fs("a.txt", b"a" * 1_000_000), fs("b.txt", b"b" * 3_500_000), fs("c.txt", b"c" * 100_000),
+        ])
+        self.assertEqual([t["nombre"] for t in r["textos"]], ["a.txt", "c.txt"])
+        self.assertEqual(len(r["avisos"]), 1)
+
+    def test_celdas_con_solo_espacios_son_vacias(self):
+        col = perfilar_tabla("t", pd.DataFrame({"c": ["  ", "  ", "Ana"]}))["detalle"][0]
+        self.assertEqual(col["vacios"], 2)
+        self.assertEqual(col["top"], [["Ana", 1]])
+
+    def test_separador_de_miles(self):
+        suma = lambda valores: perfilar_tabla("t", pd.DataFrame({"n": valores}))["detalle"][0]["suma"]
+        self.assertEqual(suma(["1,234", "2,500"]), 3734.0)
+        self.assertEqual(suma(["1.234,50", "100,50"]), 1335.0)
+        self.assertEqual(suma(["1,234.50", "100.50"]), 1335.0)
+        self.assertEqual(suma(["4,5", "3,25"]), 7.75)
+
+    def test_columna_si_no(self):
+        for valores in ([True, False, True], ["Sí", "No", "Sí"]):
+            col = perfilar_tabla("t", pd.DataFrame({"b": valores}))["detalle"][0]
+            self.assertEqual(col["tipo"], "sí/no")
+            self.assertIsNone(col["promedio"])
+
+    def test_nombres_repetidos_se_distinguen(self):
+        csv = b"a,b\n1,2\n"
+        nombres = [t["nombre"] for t in leer_archivos([fs("a.csv", csv), fs("a.csv", csv)])["tablas"]]
+        self.assertEqual(nombres, ["a.csv", "a.csv (2)"])
+
+    def test_docx_que_se_descomprime_enorme_se_rechaza(self):
+        salida = io.BytesIO()
+        with zipfile.ZipFile(salida, "w", zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("word/document.xml", b" " * (60 * 1024 * 1024))
+        r = leer_archivos([fs("bomba.docx", salida.getvalue())])
+        self.assertEqual(r["textos"], [])
+        self.assertIn("demasiado grande", r["avisos"][0])
+
+
 if __name__ == "__main__":
     unittest.main()

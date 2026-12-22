@@ -15,7 +15,8 @@
     {% for aviso in avisos %}<div class="warning top-space" role="status">{{ aviso }}</div>{% endfor %}
   </div>
 
-  <form class="card" method="post" enctype="multipart/form-data" data-processing-message="Analizando los datos...">
+  <form class="card" method="post" enctype="multipart/form-data" data-processing-message="Analizando los datos..."
+        data-analisis-form data-max-bytes="{{ max_bytes }}" data-max-archivos="{{ max_archivos }}">
     <h2>Archivos a analizar</h2>
     <p class="small">Hasta {{ max_archivos }} archivos y 4 MB en total. Formatos: CSV, XLSX, DOCX, PDF y TXT.</p>
     <div class="row-2 top-space">
@@ -33,6 +34,7 @@
       <label class="small" for="pregunta">Pregunta o foco (opcional)</label>
       <textarea id="pregunta" name="pregunta" rows="3" placeholder="Ej. ¿qué agente bajó más? ¿hay datos raros?">{{ pregunta }}</textarea>
     </div>
+    <div class="warning top-space" role="alert" data-analisis-limite hidden></div>
     <div class="acciones-barra top-space">
       <button type="submit">Analizar</button>
     </div>
@@ -109,6 +111,29 @@
 {% block scripts %}
   {{ super() }}
   <script>
+    (function () {
+      // Vercel rechaza los envíos de más de ~4,5 MB con una página cruda: se avisa antes de enviar.
+      // Va en captura para correr antes del overlay de procesamiento de app.js.
+      document.addEventListener("submit", (event) => {
+        const form = event.target;
+        if (!(form instanceof HTMLFormElement) || !form.hasAttribute("data-analisis-form")) return;
+        const archivos = Array.from(form.querySelector("input[type=file]").files || []);
+        const maxBytes = Number(form.dataset.maxBytes);
+        const maxArchivos = Number(form.dataset.maxArchivos);
+        const total = archivos.reduce((suma, archivo) => suma + archivo.size, 0);
+        let mensaje = "";
+        if (archivos.length > maxArchivos) {
+          mensaje = `Elegiste ${archivos.length} archivos; el máximo es ${maxArchivos}.`;
+        } else if (total > maxBytes) {
+          mensaje = `Los archivos suman ${(total / 1048576).toFixed(1)} MB; el máximo es 4 MB en total.`;
+        }
+        const caja = form.querySelector("[data-analisis-limite]");
+        caja.hidden = !mensaje;
+        caja.textContent = mensaje;
+        if (mensaje) event.preventDefault();
+      }, true);
+    })();
+
     (function () {
       const fuente = document.getElementById("analisis-md");
       const status = document.querySelector("[data-analisis-status]");

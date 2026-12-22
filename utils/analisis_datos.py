@@ -27,6 +27,7 @@ MAX_ARCHIVOS = 5
 MAX_FILAS_MUESTRA = 30
 MAX_PROMPT_CHARS = 60000
 MUESTRA_TIPO = 200
+MAX_DESCOMPRIMIDO_BYTES = 50 * 1024 * 1024
 SEPARADORES = ",;\t|"
 PATRON_DURACION = re.compile(r"^\d{1,3}:\d{2}(:\d{2})?$")
 
@@ -43,6 +44,18 @@ SECCIONES = [
 ]
 SECCIONES_TEXTO = {"resumen", "respuesta_pregunta"}
 NS_WORD = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+
+
+def _validar_zip(contenido):
+    """Un .docx/.xlsx es un zip: se rechaza si descomprimido supera MAX_DESCOMPRIMIDO_BYTES,
+    para que un archivo chico no llene la memoria del servidor."""
+    try:
+        with zipfile.ZipFile(io.BytesIO(contenido)) as zf:
+            descomprimido = sum(info.file_size for info in zf.infolist())
+    except zipfile.BadZipFile as exc:
+        raise ValueError("el archivo está dañado o no es del formato esperado.") from exc
+    if descomprimido > MAX_DESCOMPRIMIDO_BYTES:
+        raise ValueError("el archivo descomprimido es demasiado grande para analizarlo.")
 
 
 def _texto_docx(contenido):
@@ -86,6 +99,7 @@ def _leer_uno(nombre, extension, contenido, resultado):
     if extension in EXT_TABLA_TEXTO:
         resultado["tablas"].append({"nombre": nombre, "df": _leer_csv(contenido)})
     elif extension in EXT_EXCEL:
+        _validar_zip(contenido)
         hojas = pd.read_excel(io.BytesIO(contenido), sheet_name=None)
         for hoja, df in hojas.items():
             if df.empty and not len(df.columns):
@@ -93,6 +107,7 @@ def _leer_uno(nombre, extension, contenido, resultado):
             df.columns = [str(col).strip() for col in df.columns]
             resultado["tablas"].append({"nombre": f"{nombre} · {hoja}", "df": df})
     elif extension == ".docx":
+        _validar_zip(contenido)
         texto = _texto_docx(contenido)
         if texto:
             resultado["textos"].append({"nombre": nombre, "texto": texto})
@@ -121,35 +136,60 @@ def leer_archivos(files):
 
     resultado = {"tablas": [], "textos": [], "avisos": []}
     total = 0
+    usados = {}
     for indice, archivo in enumerate(archivos):
         nombre = Path(archivo.filename).name
+        usados[nombre] = usados.get(nombre, 0) + 1
+        if usados[nombre] > 1:
+            nombre = f"{nombre} ({usados[nombre]})"
         if indice >= MAX_ARCHIVOS:
             resultado["avisos"].append(f"{nombre}: se omitió porque el máximo es {MAX_ARCHIVOS} archivos.")
             continue
         contenido = archivo.read()
-        total += len(contenido)
-        if total > MAX_TOTAL_BYTES:
+        if total + len(contenido) > MAX_TOTAL_BYTES:
             resultado["avisos"].append(f"{nombre}: se omitió porque se superó el límite de 4 MB en total.")
             continue
+        total += len(contenido)
         if not contenido:
             resultado["avisos"].append(f"{nombre}: el archivo está vacío.")
             continue
         try:
-            _leer_uno(nombre, Path(nombre).suffix.lower(), contenido, resultado)
+            _leer_uno(nombre, Path(archivo.filename).suffix.lower(), contenido, resultado)
         except Exception as exc:
             logger.warning("No se pudo leer %s", nombre, exc_info=True)
             resultado["avisos"].append(mensaje_error_publico(exc, f"{nombre}: no se pudo leer"))
     return resultado
 
 
+MILES_COMA = r"^-?\d{1,3}(,\d{3})+$"
+MILES_PUNTO = r"^-?\d{1,3}(\.\d{3}){2,}$"
+
+
 def _a_numero(serie):
-    """Convierte a número aceptando coma decimal («4,5») cuando el valor no trae punto."""
+    """Convierte a número entendiendo los formatos habituales:
+    «4,5» (coma decimal), «1.234,50» y «1,234.50» (el último separador es el decimal),
+    «1,234» cuando todos los valores con coma tienen grupos de 3 (miles) y «1.234.567»."""
     if pd.api.types.is_numeric_dtype(serie):
         return pd.to_numeric(serie, errors="coerce")
     texto = serie.astype(str).str.strip().str.replace(r"\s", "", regex=True)
-    sin_punto = ~texto.str.contains(".", regex=False)
-    texto = texto.where(~sin_punto, texto.str.replace(",", ".", regex=False))
-    return pd.to_numeric(texto, errors="coerce")
+    con_coma = texto.str.contains(",", regex=False)
+    con_punto = texto.str.contains(".", regex=False)
+    ambos = con_coma & con_punto
+    coma_decimal = ambos & (texto.str.rfind(",") > texto.str.rfind("."))
+    punto_decimal = ambos & ~coma_decimal
+    solo_coma = con_coma & ~con_punto
+    coma_es_miles = solo_coma.any() and texto[solo_coma].str.match(MILES_COMA).all()
+
+    resultado = texto.copy()
+    resultado = resultado.where(~coma_decimal, texto.str.replace(".", "", regex=False).str.replace(",", ".", regex=False))
+    resultado = resultado.where(~punto_decimal, texto.str.replace(",", "", regex=False))
+    if coma_es_miles:
+        resultado = resultado.where(~solo_coma, texto.str.replace(",", "", regex=False))
+    else:
+        resultado = resultado.where(~solo_coma, texto.str.replace(",", ".", regex=False))
+    miles_punto = con_punto & ~con_coma & texto.str.match(MILES_PUNTO)
+    resultado = resultado.where(~miles_punto, texto.str.replace(".", "", regex=False))
+    return pd.to_numeric(resultado, errors="coerce")
 
 
 def _a_fecha(serie):
@@ -175,6 +215,13 @@ def _formato_duracion(segundos):
     return f"{segundos // 3600}:{segundos % 3600 // 60:02d}:{segundos % 60:02d}"
 
 
+VALORES_SI_NO = {"true", "false", "verdadero", "falso", "sí", "si", "no"}
+
+
+def texto_normalizado(serie):
+    return serie.astype(str).str.strip().str.lower()
+
+
 def _redondear(valor):
     if valor is None or pd.isna(valor):
         return None
@@ -183,7 +230,7 @@ def _redondear(valor):
 
 def _perfil_columna(nombre, serie):
     no_vacios = serie.dropna()
-    if serie.dtype == object:
+    if serie.dtype == object or pd.api.types.is_string_dtype(serie):
         no_vacios = no_vacios[no_vacios.astype(str).str.strip() != ""]
     total = len(serie)
     vacios = total - len(no_vacios)
@@ -204,6 +251,9 @@ def _perfil_columna(nombre, serie):
         return col
 
     col["top"] = [[str(valor)[:80], int(cantidad)] for valor, cantidad in no_vacios.astype(str).value_counts().head(5).items()]
+    if pd.api.types.is_bool_dtype(no_vacios) or set(texto_normalizado(no_vacios)) <= VALORES_SI_NO:
+        col["tipo"] = "sí/no"
+        return col
     numeros = _a_numero(no_vacios).dropna()
     if len(numeros) >= 0.9 * len(no_vacios):
         col.update(

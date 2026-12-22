@@ -55,6 +55,29 @@ class AnalisisDatosRutaTests(unittest.TestCase):
         self.assertLessEqual(kwargs["timeout"], 50 - 12)
         self.assertEqual(kwargs["sistema"], ad.SISTEMA_ANALISTA)
 
+    def test_ia_sin_contenido_avisa_y_no_muestra_tarjeta_vacia(self):
+        with patch("tools.analisis_datos.generar_texto_ia", return_value="{}"):
+            html = self.post(self.csv())
+        self.assertNotIn("Copiar análisis", html)
+        self.assertIn("La IA respondió sin contenido", html)
+
+    def test_errores_de_ia_hablan_de_analisis(self):
+        import tools.analisis_datos as ad
+
+        def falla(*args, **kwargs):
+            raise ValueError("Gemini no devolvió texto para el informe.")
+
+        with patch.object(ad, "obtener_ia_config", return_value={"provider": "gemini"}), \
+                patch.dict(ad.GENERADORES, {"gemini": falla}):
+            with self.assertRaises(ValueError) as error:
+                ad.generar_texto_ia("p")
+        self.assertEqual(str(error.exception), "Gemini no devolvió texto para el análisis.")
+
+    def test_formulario_valida_tamano_en_el_navegador(self):
+        html = self.client.get("/analisis-datos").get_data(as_text=True)
+        self.assertIn(f'data-max-bytes="{4 * 1024 * 1024}"', html)
+        self.assertIn('data-max-archivos="5"', html)
+
     def test_aparece_en_navegacion(self):
         self.assertIn("/analisis-datos", self.client.get("/").get_data(as_text=True))
 
