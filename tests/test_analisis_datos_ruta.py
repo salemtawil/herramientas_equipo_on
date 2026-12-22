@@ -42,6 +42,19 @@ class AnalisisDatosRutaTests(unittest.TestCase):
     def test_post_sin_archivos_avisa(self):
         self.assertIn("Sube al menos un archivo", self.post({}))
 
+    def test_ia_con_timeout_menor_al_limite_de_vercel(self):
+        from unittest.mock import MagicMock
+
+        import tools.analisis_datos as ad
+
+        generador = MagicMock(return_value="{}")
+        with patch.object(ad, "obtener_ia_config", return_value={"provider": "gemini"}), \
+                patch.dict(ad.GENERADORES, {"gemini": generador}):
+            ad.generar_texto_ia("p", segundos_usados=12)
+        kwargs = generador.call_args.kwargs
+        self.assertLessEqual(kwargs["timeout"], 50 - 12)
+        self.assertEqual(kwargs["sistema"], ad.SISTEMA_ANALISTA)
+
     def test_aparece_en_navegacion(self):
         self.assertIn("/analisis-datos", self.client.get("/").get_data(as_text=True))
 

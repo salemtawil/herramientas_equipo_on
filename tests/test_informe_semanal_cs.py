@@ -135,6 +135,21 @@ class InformeSemanalCsTests(unittest.TestCase):
 
         self.assertEqual(post.call_args.kwargs["json"]["systemInstruction"]["parts"][0]["text"], "S")
 
+    def test_gemini_acepta_timeout(self):
+        class FakeResponse:
+            status_code = 200
+
+            def raise_for_status(self):
+                pass
+
+            def json(self):
+                return {"candidates": [{"content": {"parts": [{"text": "ok"}]}}]}
+
+        with patch("tools.informe_semanal_cs.requests.post", return_value=FakeResponse()) as post:
+            generate_weekly_report_gemini("p", {"gemini_api_key": "k", "gemini_model": "m"}, timeout=7)
+
+        self.assertEqual(post.call_args.kwargs["timeout"], 7)
+
     def test_extrae_texto_respuesta_gemini(self):
         data = {
             "candidates": [

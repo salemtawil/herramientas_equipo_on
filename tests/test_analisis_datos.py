@@ -151,5 +151,50 @@ class AnalisisPromptTests(unittest.TestCase):
         self.assertIn("## Perfil de los datos", md)
 
 
+class AnalisisRevisionTests(unittest.TestCase):
+    def test_csv_de_una_columna_no_se_parte(self):
+        df = leer_archivos([fs("u.csv", b"agente\nAna\nLuis\n")])["tablas"][0]["df"]
+        self.assertEqual(list(df.columns), ["agente"])
+        self.assertEqual(len(df), 2)
+
+    def test_csv_con_comillas_y_coma(self):
+        df = leer_archivos([fs("q.csv", b'a,b\n"1,5",2\n')])["tablas"][0]["df"]
+        self.assertEqual(list(df.columns), ["a", "b"])
+
+    def test_duraciones_no_son_fechas(self):
+        p = perfilar_tabla("t", pd.DataFrame({"Worktime": ["01:00:00", "07:45:10"]}))
+        col = p["detalle"][0]
+        self.assertEqual(col["tipo"], "duración")
+        self.assertEqual((col["min"], col["max"], col["suma"]), ("1:00:00", "7:45:10", "8:45:10"))
+
+    def test_deteccion_de_fecha_prueba_primero_una_muestra(self):
+        import utils.analisis_datos as ad
+        llamadas = []
+        original = ad._a_fecha
+
+        def espia(serie):
+            llamadas.append(len(serie))
+            return original(serie)
+
+        df = pd.DataFrame({"ticket": [f"TCK-{i}-abc" for i in range(1000)]})
+        with patch.object(ad, "_a_fecha", side_effect=espia):
+            perfilar_tabla("t", df)
+        self.assertEqual(llamadas, [200])
+
+    def test_tabla_ancha_respeta_tope_y_avisa(self):
+        df = pd.DataFrame({f"columna_{i}": ["valor de texto"] * 3 for i in range(300)})
+        avisos = []
+        p = construir_prompt([perfilar_tabla("ancha", df)], {"ancha": muestra_texto(df)}, [], avisos=avisos)
+        self.assertLessEqual(len(p), MAX_PROMPT_CHARS)
+        self.assertIn('"filas": 3', p)
+        self.assertIn("columna_299", p)
+        self.assertTrue(any("ancha" in a and "recort" in a for a in avisos))
+
+    def test_textos_recortados_generan_aviso(self):
+        avisos = []
+        construir_prompt([], {}, [{"nombre": "largo.pdf", "texto": "y" * 200000}], avisos=avisos)
+        self.assertTrue(any("recort" in a for a in avisos))
+
+
 if __name__ == "__main__":
     unittest.main()

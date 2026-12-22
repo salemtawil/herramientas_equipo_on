@@ -1,4 +1,5 @@
 import logging
+import time
 
 from flask import Blueprint, render_template, request
 
@@ -25,6 +26,9 @@ from utils.errores import mensaje_error_publico
 analisis_datos_bp = Blueprint("analisis_datos", __name__)
 logger = logging.getLogger(__name__)
 
+# Vercel corta la función a los 60 s: la IA recibe lo que queda hasta ~50 s, y como mínimo 10 s.
+LIMITE_SEGUNDOS = 50
+TIMEOUT_MINIMO_IA = 10
 SISTEMA_ANALISTA = "Eres un analista de datos senior. Respondes en español, con cifras exactas y sin inventar."
 GENERADORES = {
     "openai": generate_weekly_report_openai,
@@ -33,8 +37,9 @@ GENERADORES = {
 }
 
 
-def generar_texto_ia(prompt):
-    """Usa el mismo proveedor que el Informe semanal (WEEKLY_REPORT_AI_PROVIDER)."""
+def generar_texto_ia(prompt, segundos_usados=0):
+    """Usa el mismo proveedor que el Informe semanal (WEEKLY_REPORT_AI_PROVIDER), con un timeout
+    que deja terminar la página antes del corte de Vercel aunque la IA no responda."""
     config = obtener_ia_config()
     generador = GENERADORES.get(config["provider"])
     if not generador:
@@ -42,7 +47,8 @@ def generar_texto_ia(prompt):
             "IA sin configurar: define GEMINI_API_KEY (u OPENAI_API_KEY) para obtener el análisis. "
             "Abajo tienes el perfil calculado."
         )
-    return generador(prompt, config, sistema=SISTEMA_ANALISTA)
+    timeout = max(TIMEOUT_MINIMO_IA, LIMITE_SEGUNDOS - int(segundos_usados))
+    return generador(prompt, config, sistema=SISTEMA_ANALISTA, timeout=timeout)
 
 
 @analisis_datos_bp.route("/analisis-datos", methods=["GET", "POST"])
@@ -59,6 +65,7 @@ def index():
     }
 
     if request.method == "POST":
+        inicio = time.monotonic()
         contexto["pregunta"] = limpiar_texto(request.form.get("pregunta"))
         contexto["contexto_usuario"] = limpiar_texto(request.form.get("contexto"))
         try:
@@ -71,10 +78,17 @@ def index():
 
             if perfiles or lectura["textos"]:
                 prompt = construir_prompt(
-                    perfiles, muestras, lectura["textos"], contexto["pregunta"], contexto["contexto_usuario"]
+                    perfiles,
+                    muestras,
+                    lectura["textos"],
+                    contexto["pregunta"],
+                    contexto["contexto_usuario"],
+                    avisos=contexto["avisos"],
                 )
                 try:
-                    contexto["analisis"] = parsear_analisis(generar_texto_ia(prompt))
+                    contexto["analisis"] = parsear_analisis(
+                        generar_texto_ia(prompt, segundos_usados=time.monotonic() - inicio)
+                    )
                 except Exception as exc:
                     logger.exception("Error pidiendo el análisis a la IA")
                     contexto["advertencia"] = mensaje_error_publico(exc, "La IA no pudo hacer el análisis")

@@ -4,9 +4,11 @@ El servidor calcula las cifras con pandas y la IA solo las interpreta, así los 
 son exactos y el prompt queda chico aunque el CSV sea grande.
 """
 
+import csv
 import io
 import json
 import logging
+import re
 import warnings
 import zipfile
 from pathlib import Path
@@ -15,7 +17,6 @@ from xml.etree import ElementTree
 import pandas as pd
 
 from tools.informe_semanal_cs import decodificar_texto, extract_text_from_pdf
-from utils.archivos import _leer_csv_desde_bytes
 from utils.errores import mensaje_error_publico
 from utils.ia_chat import IARespuestaError, _parsear_contenido
 
@@ -25,6 +26,9 @@ MAX_TOTAL_BYTES = 4 * 1024 * 1024
 MAX_ARCHIVOS = 5
 MAX_FILAS_MUESTRA = 30
 MAX_PROMPT_CHARS = 60000
+MUESTRA_TIPO = 200
+SEPARADORES = ",;\t|"
+PATRON_DURACION = re.compile(r"^\d{1,3}:\d{2}(:\d{2})?$")
 
 EXT_TABLA_TEXTO = {".csv", ".tsv"}
 EXT_EXCEL = {".xlsx"}
@@ -56,9 +60,31 @@ def _texto_docx(contenido):
     return "\n".join(parrafos)
 
 
+def _leer_csv(contenido):
+    """Lee un CSV detectando solo separadores reales (, ; tab |). Sin separador es una sola columna:
+    el detector genérico de pandas parte «agente» en «ag» y «nt» usando la letra «e»."""
+    texto = decodificar_texto(contenido)
+    muestra = texto[:20000]
+    try:
+        separador = csv.Sniffer().sniff(muestra, delimiters=SEPARADORES).delimiter
+    except csv.Error:
+        primera = muestra.splitlines()[0] if muestra.strip() else ""
+        separador = next((s for s in SEPARADORES if s in primera), None)
+    if separador is None:
+        lineas = [linea for linea in texto.splitlines()]
+        while lineas and not lineas[-1].strip():
+            lineas.pop()
+        if not lineas:
+            raise ValueError("El archivo está vacío.")
+        return pd.DataFrame({lineas[0].strip(): lineas[1:]})
+    df = pd.read_csv(io.StringIO(texto), sep=separador, engine="python")
+    df.columns = [str(col).strip() for col in df.columns]
+    return df
+
+
 def _leer_uno(nombre, extension, contenido, resultado):
     if extension in EXT_TABLA_TEXTO:
-        resultado["tablas"].append({"nombre": nombre, "df": _leer_csv_desde_bytes(contenido)})
+        resultado["tablas"].append({"nombre": nombre, "df": _leer_csv(contenido)})
     elif extension in EXT_EXCEL:
         hojas = pd.read_excel(io.BytesIO(contenido), sheet_name=None)
         for hoja, df in hojas.items():
@@ -134,6 +160,21 @@ def _a_fecha(serie):
         return pd.to_datetime(serie.astype(str), errors="coerce", dayfirst=True)
 
 
+def _segundos_duracion(serie):
+    """«01:00:00» o «7:45» (h:mm) a segundos; None si algún valor no es una duración."""
+    texto = serie.astype(str).str.strip()
+    if not texto.str.match(PATRON_DURACION).all():
+        return None
+    texto = texto.where(texto.str.count(":") == 2, texto + ":00")
+    partes = texto.str.split(":", expand=True).astype(int)
+    return partes[0] * 3600 + partes[1] * 60 + partes[2]
+
+
+def _formato_duracion(segundos):
+    segundos = int(round(float(segundos)))
+    return f"{segundos // 3600}:{segundos % 3600 // 60:02d}:{segundos % 60:02d}"
+
+
 def _redondear(valor):
     if valor is None or pd.isna(valor):
         return None
@@ -174,8 +215,26 @@ def _perfil_columna(nombre, serie):
             suma=_redondear(numeros.sum()),
         )
         return col
-    fechas = _a_fecha(no_vacios).dropna()
-    if len(fechas) >= 0.9 * len(no_vacios):
+    texto = no_vacios.astype(str).str.strip()
+    if texto.head(MUESTRA_TIPO).str.match(PATRON_DURACION).mean() >= 0.9:
+        segundos = _segundos_duracion(no_vacios[texto.str.match(PATRON_DURACION)])
+        if segundos is not None and len(segundos) >= 0.9 * len(no_vacios):
+            col.update(
+                tipo="duración",
+                min=_formato_duracion(segundos.min()),
+                max=_formato_duracion(segundos.max()),
+                promedio=_formato_duracion(segundos.mean()),
+                mediana=_formato_duracion(segundos.median()),
+                suma=_formato_duracion(segundos.sum()),
+            )
+            return col
+    # Convertir fechas es lento en columnas de texto largas: primero se prueba una muestra.
+    muestra_fechas = _a_fecha(no_vacios.head(MUESTRA_TIPO)).dropna()
+    if len(muestra_fechas) >= 0.9 * min(len(no_vacios), MUESTRA_TIPO):
+        fechas = muestra_fechas if len(no_vacios) <= MUESTRA_TIPO else _a_fecha(no_vacios).dropna()
+    else:
+        fechas = muestra_fechas.iloc[:0]
+    if len(fechas) and len(fechas) >= 0.9 * len(no_vacios):
         col.update(tipo="fecha", min=fechas.min().strftime("%Y-%m-%d"), max=fechas.max().strftime("%Y-%m-%d"))
         return col
     col["tipo"] = "texto"
@@ -205,9 +264,31 @@ def _recortar(texto, limite):
     return texto[: max(limite - 40, 0)] + "\n[Texto truncado por límite operativo]"
 
 
-def construir_prompt(perfiles, muestras, textos, pregunta="", contexto=""):
-    """Prompt para la IA, nunca más largo que MAX_PROMPT_CHARS: recorta primero los textos,
-    luego las muestras y nunca los perfiles (son las cifras exactas)."""
+def _perfil_para_prompt(perfil, cupo, avisos):
+    """Perfil compacto (sin sangría, top 3). Si aun así no entra en el cupo, las últimas columnas
+    van solo con su nombre y se avisa."""
+    compacto = dict(perfil, detalle=[dict(c, top=c["top"][:3]) for c in perfil["detalle"]])
+    texto = json.dumps(compacto, ensure_ascii=False)
+    if len(texto) <= cupo:
+        return texto
+    detalle = []
+    for col in compacto["detalle"]:
+        prueba = json.dumps(dict(compacto, detalle=detalle + [col]), ensure_ascii=False)
+        if len(prueba) + 40 * (len(compacto["detalle"]) - len(detalle)) > cupo:
+            break
+        detalle.append(col)
+    resto = [c["nombre"] for c in compacto["detalle"][len(detalle):]]
+    avisos.append(
+        f"{perfil['nombre']}: el perfil se recortó para la IA; {len(resto)} columnas van solo con su nombre."
+    )
+    return json.dumps(dict(compacto, detalle=detalle, columnas_solo_nombre=resto), ensure_ascii=False)[:cupo]
+
+
+def construir_prompt(perfiles, muestras, textos, pregunta="", contexto="", avisos=None):
+    """Prompt para la IA, nunca más largo que MAX_PROMPT_CHARS. Los perfiles (cifras exactas) tienen
+    prioridad hasta el 70 % del tope; con lo que queda van las muestras y luego los textos.
+    Cada recorte se agrega a `avisos` para mostrarlo en la página."""
+    avisos = avisos if avisos is not None else []
     claves = ", ".join(f'"{clave}"' for clave, _ in SECCIONES)
     cabecera = [
         "Analiza los datos que subió el usuario y responde en español.",
@@ -219,21 +300,28 @@ def construir_prompt(perfiles, muestras, textos, pregunta="", contexto=""):
         '"respuesta_pregunta" va vacía si no hay pregunta.',
     ]
     if contexto:
-        cabecera.append(f"Contexto del usuario: {contexto}")
-    cabecera.append(f"Pregunta del usuario: {pregunta or '(ninguna)'}")
+        cabecera.append(f"Contexto del usuario: {contexto[:500]}")
+    cabecera.append(f"Pregunta del usuario: {(pregunta or '(ninguna)')[:2000]}")
     partes = ["\n".join(cabecera)]
     if perfiles:
-        partes.append("## Perfil calculado de cada tabla\n" + json.dumps(perfiles, ensure_ascii=False, indent=1))
+        cupo_perfil = int(MAX_PROMPT_CHARS * 0.7) // len(perfiles)
+        bloques = [_perfil_para_prompt(perfil, cupo_perfil, avisos) for perfil in perfiles]
+        partes.append("## Perfil calculado de cada tabla (JSON)\n" + "\n".join(bloques))
     base = "\n\n".join(partes)
 
-    disponible = MAX_PROMPT_CHARS - len(base) - 200
+    disponible = max(MAX_PROMPT_CHARS - len(base) - 200, 0)
     bloques_muestra = [f"## Muestra de «{nombre}»\n{texto}" for nombre, texto in muestras.items()]
     bloques_texto = [f"## Documento «{t['nombre']}»\n{t['texto']}" for t in textos]
+    total_muestras = len("\n\n".join(bloques_muestra))
+    total_textos = len("\n\n".join(bloques_texto))
 
-    cupo_muestras = min(sum(len(b) for b in bloques_muestra), max(disponible // 2, 0)) if bloques_texto else max(disponible, 0)
+    cupo_muestras = min(total_muestras, disponible // 2) if bloques_texto else disponible
     muestras_txt = _recortar("\n\n".join(bloques_muestra), cupo_muestras) if bloques_muestra else ""
-    cupo_textos = max(disponible - len(muestras_txt), 0)
-    textos_txt = _recortar("\n\n".join(bloques_texto), cupo_textos) if bloques_texto else ""
+    textos_txt = _recortar("\n\n".join(bloques_texto), disponible - len(muestras_txt)) if bloques_texto else ""
+    if bloques_muestra and len(muestras_txt) < total_muestras:
+        avisos.append("Las filas de muestra se recortaron para la IA; el perfil sigue completo.")
+    if bloques_texto and len(textos_txt) < total_textos:
+        avisos.append("El texto de los documentos se recortó para la IA por su largo.")
 
     prompt = "\n\n".join(p for p in (base, muestras_txt, textos_txt) if p)
     return prompt[:MAX_PROMPT_CHARS]

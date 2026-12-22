@@ -331,7 +331,7 @@ def obtener_estado_ia():
     }
 
 
-def generate_weekly_report_openai(prompt, config, sistema=SISTEMA_INFORME):
+def generate_weekly_report_openai(prompt, config, sistema=SISTEMA_INFORME, timeout=REQUEST_TIMEOUT):
     if not config["api_key"]:
         raise ValueError("Configura OPENAI_API_KEY para generar el informe con OpenAI.")
 
@@ -351,7 +351,7 @@ def generate_weekly_report_openai(prompt, config, sistema=SISTEMA_INFORME):
                 {"role": "user", "content": prompt},
             ],
         },
-        timeout=REQUEST_TIMEOUT,
+        timeout=timeout,
     )
     if response.status_code == 401:
         raise ValueError("OpenAI rechazó la API key. Revisa que OPENAI_API_KEY sea válida.")
@@ -369,7 +369,7 @@ def generate_weekly_report_openai(prompt, config, sistema=SISTEMA_INFORME):
     return texto
 
 
-def generate_weekly_report_gemini(prompt, config, sistema=SISTEMA_INFORME):
+def generate_weekly_report_gemini(prompt, config, sistema=SISTEMA_INFORME, timeout=REQUEST_TIMEOUT):
     if not config["gemini_api_key"]:
         raise ValueError("Configura GEMINI_API_KEY para generar el informe con Gemini.")
 
@@ -394,7 +394,7 @@ def generate_weekly_report_gemini(prompt, config, sistema=SISTEMA_INFORME):
                 }
             ],
         },
-        timeout=REQUEST_TIMEOUT,
+        timeout=timeout,
     )
 
     if response.status_code in {400, 401, 403}:
@@ -411,7 +411,7 @@ def generate_weekly_report_gemini(prompt, config, sistema=SISTEMA_INFORME):
     return texto
 
 
-def generate_weekly_report_ollama(prompt, config, sistema=SISTEMA_INFORME):
+def generate_weekly_report_ollama(prompt, config, sistema=SISTEMA_INFORME, timeout=REQUEST_TIMEOUT):
     response = requests.post(
         config["ollama_base_url"].rstrip("/") + "/api/generate",
         json={
@@ -421,7 +421,7 @@ def generate_weekly_report_ollama(prompt, config, sistema=SISTEMA_INFORME):
             ),
             "stream": False,
         },
-        timeout=REQUEST_TIMEOUT,
+        timeout=timeout,
     )
     response.raise_for_status()
     texto = limpiar_texto(response.json().get("response"))
