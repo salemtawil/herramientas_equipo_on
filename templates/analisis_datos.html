@@ -16,7 +16,8 @@
   </div>
 
   <form class="card" method="post" enctype="multipart/form-data" data-processing-message="Analizando los datos..."
-        data-analisis-form data-max-bytes="{{ max_bytes }}" data-max-archivos="{{ max_archivos }}">
+        data-analisis-form data-clasificar-url="{{ url_for('analisis_datos.clasificar') }}" data-max-bytes="{{ max_bytes }}" data-max-archivos="{{ max_archivos }}">
+    <input type="hidden" name="clasificacion" value="">
     <h2>Archivos a analizar</h2>
     <p class="small">Hasta {{ max_archivos }} archivos y 4 MB en total. Formatos: CSV, XLSX, DOCX, PDF y TXT.</p>
     <div class="row-2 top-space">
@@ -116,7 +117,7 @@
 
   {{ pagina.como_funciona([
     ("1", "Lectura", "Los CSV y Excel se tratan como tablas (cada hoja de Excel por separado); de Word, PDF y TXT se extrae el texto. Los .doc antiguos hay que guardarlos como .docx."),
-    ("2", "Cifras exactas", "El servidor calcula filas, vacíos, duplicados, mínimos, máximos, promedios y valores frecuentes. La IA recibe ese perfil, unas filas de muestra y todas las notas u observaciones; ella las agrupa por tema y el servidor cuenta cada tema."),
+    ("2", "Cifras exactas", "El servidor calcula filas, vacíos, duplicados, mínimos, máximos, promedios y valores frecuentes. La IA recibe ese perfil, unas filas de muestra y todas las notas u observaciones; ella las agrupa por tema, el servidor cuenta cada tema y la IA redacta con esos totales. Con notas puede tardar más de un minuto."),
     ("3", "IA", "Usa la misma IA que la Auditoría de chats (mismo modelo, respaldo y cupo diario). Si no está configurada o falla, igual ves el perfil calculado."),
     ("4", "Privacidad", "No se guarda nada: el análisis existe solo en esta página."),
   ]) }}
@@ -147,6 +148,37 @@
         caja.textContent = mensaje;
         if (mensaje) event.preventDefault();
       }, true);
+
+      // Dos peticiones: primero se clasifican las notas y luego se envía el formulario para redactar.
+      // Cada una tiene su propio tiempo en Vercel; juntas no cabían.
+      let turno = 0;
+      document.addEventListener("submit", async (event) => {
+        const form = event.target;
+        if (!(form instanceof HTMLFormElement) || !form.hasAttribute("data-analisis-form") || event.defaultPrevented) return;
+        event.preventDefault();
+        if (form.dataset.submitting === "true") return;
+        form.dataset.submitting = "true";
+        const actual = ++turno;
+        const paso = (texto) => { document.getElementById("global-processing-text").textContent = texto; };
+        const clasificacion = form.elements.clasificacion;
+        clasificacion.value = "";
+        paso("Paso 1 de 2: leyendo los archivos y clasificando las notas...");
+        let resultado;
+        try {
+          const respuesta = await fetch(form.dataset.clasificarUrl, { method: "POST", body: new FormData(form) });
+          if (!respuesta.ok) throw new Error(respuesta.status);
+          resultado = await respuesta.json();
+        } catch (e) {
+          resultado = { error: "La clasificación de las notas no terminó. Intenta de nuevo en unos minutos." };
+        }
+        // «Cancelar» (app.js) libera el formulario: ya no se envía.
+        if (form.dataset.submitting !== "true" || actual !== turno) return;
+        clasificacion.value = Object.keys(resultado).length ? JSON.stringify(resultado) : "";
+        paso("Paso 2 de 2: redactando el informe...");
+        // app.js deshabilita los controles al enviar, y deshabilitados no viajarían.
+        form.querySelectorAll("[data-guard-disabled]").forEach((el) => { el.disabled = false; });
+        form.submit();
+      });
     })();
 
     (function () {

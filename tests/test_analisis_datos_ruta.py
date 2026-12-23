@@ -234,6 +234,62 @@ class InformeEjecutivoTests(unittest.TestCase):
         self.assertIn("no alcanzó a redactar", html)
         self.assertNotIn("Ver informe ejecutivo", html)
 
+    def con_reloj(self, segundos_por_llamada):
+        """IA simulada que tarda; anota el tiempo máximo que recibe cada llamada."""
+        reloj, tiempos = [0.0], []
+
+        def completar(mensajes, cfg, timeout):
+            tiempos.append(timeout)
+            if segundos_por_llamada > timeout:
+                reloj[0] += timeout
+                raise IATemporalError("no respondió a tiempo")
+            reloj[0] += segundos_por_llamada
+            return self.CLASIFICACION if "Clasifica por tema" in mensajes[1]["content"] else self.TEXTO
+
+        for objetivo in (patch.object(ad, "obtener_config_ia", return_value=dict(CONFIG_IA, model_respaldo="")),
+                         patch.object(ad, "completar_json", side_effect=completar),
+                         patch.object(ad.time, "monotonic", side_effect=lambda: reloj[0])):
+            objetivo.start()
+            self.addCleanup(objetivo.stop)
+        return tiempos
+
+    def archivo(self, **campos):
+        return dict(campos, archivos=[(io.BytesIO(self.ARCHIVO.encode()), "c.csv")])
+
+    def clasificar(self, **campos):
+        return self.client.post("/analisis-datos/clasificar", data=self.archivo(**campos), content_type="multipart/form-data")
+
+    def test_cada_paso_tiene_su_propio_tiempo(self):
+        """Caso real: clasificar se comía los 50 s y a la redacción no le alcanzaba."""
+        tiempos = self.con_reloj(35)
+        paso1 = self.clasificar()
+        self.assertEqual(paso1.status_code, 200)
+        html = AnalisisDatosRutaTests.post(self, self.archivo(clasificacion=paso1.get_data(as_text=True)))
+        self.assertEqual(tiempos, [50, 50])
+        self.assertIn("1 (50,0 %) está en espera", html)
+        self.assertIn("Ver informe ejecutivo", html)
+        self.assertNotIn("no alcanzó a redactar", html)
+
+    def test_clasificar_sin_notas_no_gasta_ia(self):
+        self.ARCHIVO = "agente,nota\nAna,5\nLuis,3\n"
+        with patch.object(ad, "generar_analisis_ia") as ia:
+            self.assertEqual(self.clasificar().get_json(), {})
+        ia.assert_not_called()
+
+    def test_si_falla_el_primer_paso_se_ve_el_motivo_y_el_perfil(self):
+        with patch.object(ad, "generar_analisis_ia", side_effect=ValueError("Límite diario de la IA alcanzado")) as ia:
+            paso1 = self.clasificar().get_data(as_text=True)
+            html = AnalisisDatosRutaTests.post(self, self.archivo(clasificacion=paso1))
+        self.assertEqual(ia.call_count, 1)  # el segundo paso no repite la consulta que ya falló
+        self.assertIn("Límite diario", html)
+        self.assertIn("contesto", html)
+
+    def test_clasificacion_rara_del_navegador_no_rompe(self):
+        for valor in ("no es json", "[]", '{"respuesta": 5, "extra": "x"}', "[" * 5000):
+            with patch.object(ad, "generar_analisis_ia", side_effect=[self.CLASIFICACION, self.TEXTO]):
+                html = AnalisisDatosRutaTests.post(self, self.archivo(clasificacion=valor))
+            self.assertIn("está en espera", html)
+
     def test_indicador_sin_porcentaje(self):
         analisis = {"resumen": "R", "indicadores": [{"etiqueta": "Interesados", "cantidad": 4, "pct": None}]}
         html = self.informe(datos(analisis)).get_data(as_text=True)
@@ -278,6 +334,22 @@ class AnalisisDatosIATests(unittest.TestCase):
                 patch.object(ad, "completar_json", side_effect=completar):
             self.assertEqual(ad.generar_analisis_ia("p"), {"resumen": "del respaldo"})
         self.assertEqual(modelos, ["principal", "respaldo"])
+
+    def test_si_el_principal_se_cuelga_queda_tiempo_para_el_respaldo(self):
+        reloj, usados = [0.0], []
+
+        def completar(mensajes, cfg, timeout):
+            usados.append((cfg["model"], timeout))
+            if cfg["model"] == "principal":
+                reloj[0] += timeout
+                raise IATemporalError("no respondió a tiempo")
+            return {"resumen": "del respaldo"}
+
+        with patch.object(ad, "obtener_config_ia", return_value=CONFIG_IA), \
+                patch.object(ad, "completar_json", side_effect=completar), \
+                patch.object(ad.time, "monotonic", side_effect=lambda: reloj[0]):
+            self.assertEqual(ad.generar_analisis_ia("p"), {"resumen": "del respaldo"})
+        self.assertEqual(usados, [("principal", 30), ("respaldo", 20)])
 
     def test_saturado_da_mensaje_para_reintentar_a_mano(self):
         error_temporal = IATemporalError("se reintentará en 30 s.")

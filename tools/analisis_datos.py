@@ -5,7 +5,7 @@ import time
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from flask import Blueprint, redirect, render_template, request, url_for
+from flask import Blueprint, jsonify, redirect, render_template, request, url_for
 
 from tools.informe_semanal_cs import limpiar_texto
 from utils.analisis_datos import (
@@ -39,8 +39,10 @@ logger = logging.getLogger(__name__)
 # Vercel corta la función a los 60 s: la IA recibe lo que queda hasta ~50 s, y como mínimo 10 s.
 LIMITE_SEGUNDOS = 50
 TIMEOUT_MINIMO_IA = 10
+PARTE_MODELO_PRINCIPAL = 0.6
 # La segunda pasada por notas sin clasificar solo se hace si después queda tiempo para redactar.
 RESERVA_REDACCION = 20
+MAX_CLASIFICACION_CHARS = 1_000_000
 # Igual que la Auditoría de chats (tools/auditoria_chats.py: RAZONAMIENTO_DEFECTO).
 RAZONAMIENTO_DEFECTO = "low"
 SISTEMA_ANALISTA = "Eres un analista de datos senior. Respondes en español, con cifras exactas y sin inventar."
@@ -88,6 +90,9 @@ def generar_analisis_ia(prompt, segundos_usados=0):
     inicio = time.monotonic()
     for indice, modelo in enumerate(modelos):
         restante = LIMITE_SEGUNDOS - segundos_usados - (time.monotonic() - inicio)
+        if indice + 1 < len(modelos):
+            # Si el principal se cuelga, que al de respaldo le quede tiempo.
+            restante *= PARTE_MODELO_PRINCIPAL
         try:
             return completar_json(mensajes, dict(config, model=modelo), timeout=max(TIMEOUT_MINIMO_IA, int(restante)))
         except IARateLimitError as exc:
@@ -101,20 +106,66 @@ def generar_analisis_ia(prompt, segundos_usados=0):
     raise ValueError("La IA no pudo hacer el análisis.")
 
 
-def _clasificar_notas(indice, pregunta, contexto, avisos, transcurrido):
-    """Primer paso: la IA dice el tema de cada nota y el servidor cuenta. Devuelve None si no hay notas."""
+def _pedir_clasificacion(indice, prompt, transcurrido, reserva=0):
+    """La IA dice el tema de cada nota y, en una segunda pasada si queda tiempo, el de las que dejó fuera.
+    `reserva` son los segundos que hay que guardar para redactar en la misma petición."""
+    respuesta = generar_analisis_ia(prompt, segundos_usados=transcurrido())
+    extra = None
+    pendientes = indice.prompt_pendientes(respuesta)
+    if pendientes and LIMITE_SEGUNDOS - transcurrido() >= reserva + TIMEOUT_MINIMO_IA:
+        try:
+            extra = generar_analisis_ia(pendientes, segundos_usados=transcurrido() + reserva)
+        except Exception:
+            logger.warning("No se pudieron clasificar las notas pendientes; se citan textuales", exc_info=True)
+    return {"respuesta": respuesta, "extra": extra}
+
+
+def _leer_clasificacion(texto):
+    """Lo que devolvió /clasificar y reenvía el navegador; {} si no llegó o no sirve."""
+    try:
+        datos = json.loads(texto) if texto and len(texto) <= MAX_CLASIFICACION_CHARS else {}
+    except (ValueError, RecursionError):
+        return {}
+    if not isinstance(datos, dict):
+        return {}
+    if isinstance(datos.get("error"), str) and datos["error"].strip():
+        return {"error": limpiar_texto(datos["error"])[:300]}
+    if not isinstance(datos.get("respuesta"), dict):
+        return {}
+    extra = datos.get("extra")
+    return {"respuesta": datos["respuesta"], "extra": extra if isinstance(extra, dict) else None}
+
+
+def _clasificar_notas(indice, pregunta, contexto, avisos, transcurrido, clasificacion):
+    """Notas contadas por el servidor a partir de la clasificación de la IA. Devuelve None si no hay notas."""
     if not indice.tiene_notas:
         return None
     avisos.extend(indice.avisos)
-    respuesta = generar_analisis_ia(indice.prompt_notas(pregunta, contexto, avisos), segundos_usados=transcurrido())
-    extra = None
-    pendientes = indice.prompt_pendientes(respuesta)
-    if pendientes and LIMITE_SEGUNDOS - transcurrido() >= RESERVA_REDACCION + TIMEOUT_MINIMO_IA:
-        try:
-            extra = generar_analisis_ia(pendientes, segundos_usados=transcurrido() + RESERVA_REDACCION)
-        except Exception:
-            logger.warning("No se pudieron clasificar las notas pendientes; se citan textuales", exc_info=True)
-    return indice.resolver(respuesta, extra)
+    # También numera las notas (N1, N2...): los mismos archivos dan los mismos números en los dos pasos.
+    prompt = indice.prompt_notas(pregunta, contexto, avisos)
+    if clasificacion.get("error"):
+        raise ValueError(clasificacion["error"])
+    if not clasificacion:  # sin JavaScript todo va en una sola petición
+        clasificacion = _pedir_clasificacion(indice, prompt, transcurrido, RESERVA_REDACCION)
+    return indice.resolver(clasificacion["respuesta"], clasificacion["extra"])
+
+
+@analisis_datos_bp.route("/analisis-datos/clasificar", methods=["POST"])
+def clasificar():
+    """Primer paso, en su propia petición: así la clasificación no le quita tiempo a la redacción
+    (Vercel corta cada petición a los 60 s). Sin notas devuelve {} y no gasta IA."""
+    inicio = time.monotonic()
+    try:
+        lectura = leer_archivos(request.files.getlist("archivos"))
+        perfiles = [perfilar_tabla(t["nombre"], t["df"]) for t in lectura["tablas"]]
+        indice = IndiceDatos(lectura["tablas"], perfiles)
+        if not indice.tiene_notas or not _config_ia()["activa"]:
+            return jsonify({})
+        prompt = indice.prompt_notas(limpiar_texto(request.form.get("pregunta")), limpiar_texto(request.form.get("contexto")))
+        return jsonify(_pedir_clasificacion(indice, prompt, lambda: time.monotonic() - inicio))
+    except Exception as exc:
+        logger.exception("Error clasificando las notas")
+        return jsonify({"error": mensaje_error_publico(exc, "La IA no pudo clasificar las notas")})
 
 
 @analisis_datos_bp.route("/analisis-datos", methods=["GET", "POST"])
@@ -154,7 +205,8 @@ def index():
 
                 try:
                     resultado = _clasificar_notas(
-                        indice, contexto["pregunta"], contexto["contexto_usuario"], contexto["avisos"], transcurrido
+                        indice, contexto["pregunta"], contexto["contexto_usuario"], contexto["avisos"], transcurrido,
+                        _leer_clasificacion(request.form.get("clasificacion")),
                     )
                     prompt = construir_prompt(
                         perfiles,
