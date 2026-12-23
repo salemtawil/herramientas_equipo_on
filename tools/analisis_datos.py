@@ -1,5 +1,6 @@
 import json
 import logging
+import re
 import time
 from datetime import datetime
 from zoneinfo import ZoneInfo
@@ -9,6 +10,7 @@ from flask import Blueprint, redirect, render_template, request, url_for
 from tools.informe_semanal_cs import limpiar_texto
 from utils.analisis_datos import (
     MAX_ARCHIVOS,
+    MAX_FILAS_MUESTRA,
     MAX_TOTAL_BYTES,
     SECCIONES,
     analisis_a_markdown,
@@ -18,6 +20,7 @@ from utils.analisis_datos import (
     parsear_analisis,
     perfilar_tabla,
 )
+from utils.analisis_notas import IndiceDatos, aplicar_cifras, formato_pct
 from utils.chatwoot_reportes import _timezone
 from utils.errores import mensaje_error_publico
 from utils.ia_chat import (
@@ -105,6 +108,7 @@ def index():
         "analisis": None,
         "perfiles": [],
         "markdown": "",
+        "nombre_md": "",
         "datos_informe": "",
         "procesado": False,
     }
@@ -117,7 +121,10 @@ def index():
             lectura = leer_archivos(request.files.getlist("archivos"))
             contexto["avisos"] = lectura["avisos"]
             perfiles = [perfilar_tabla(t["nombre"], t["df"]) for t in lectura["tablas"]]
-            muestras = {t["nombre"]: muestra_texto(t["df"]) for t in lectura["tablas"]}
+            indice = IndiceDatos(lectura["tablas"], perfiles)
+            # Con notas, el espacio del prompt rinde más en ellas que en filas de muestra.
+            filas_muestra = 10 if indice.tiene_notas else MAX_FILAS_MUESTRA
+            muestras = {t["nombre"]: muestra_texto(t["df"], filas_muestra) for t in lectura["tablas"]}
             contexto["perfiles"] = perfiles
             contexto["procesado"] = True
 
@@ -129,11 +136,13 @@ def index():
                     contexto["pregunta"],
                     contexto["contexto_usuario"],
                     avisos=contexto["avisos"],
+                    indice=indice,
                 )
                 try:
-                    analisis = parsear_analisis(
-                        generar_analisis_ia(prompt, segundos_usados=time.monotonic() - inicio)
-                    )
+                    respuesta = generar_analisis_ia(prompt, segundos_usados=time.monotonic() - inicio)
+                    calculado = indice.resolver(respuesta)
+                    analisis = aplicar_cifras(parsear_analisis(respuesta), calculado.pop("cifras"))
+                    analisis.update(calculado)
                     if any(analisis.values()):
                         contexto["analisis"] = analisis
                     else:
@@ -146,14 +155,16 @@ def index():
             else:
                 contexto["advertencia"] = "No se pudo leer ningún archivo. Revisa los avisos."
             contexto["markdown"] = analisis_a_markdown(contexto["analisis"], perfiles)
+            archivos = [t["nombre"].split(" · ")[0] for t in lectura["tablas"]] + [
+                t["nombre"] for t in lectura["textos"]
+            ]
+            archivos = list(dict.fromkeys(archivos))
+            contexto["nombre_md"] = nombre_informe(archivos, _ahora(), "Análisis de datos") + ".md"
             if contexto["analisis"]:
-                archivos = [t["nombre"].split(" · ")[0] for t in lectura["tablas"]] + [
-                    t["nombre"] for t in lectura["textos"]
-                ]
                 contexto["datos_informe"] = datos_informe(
                     contexto["analisis"],
                     perfiles,
-                    list(dict.fromkeys(archivos)),
+                    archivos,
                     contexto["pregunta"],
                     contexto["contexto_usuario"],
                 )
@@ -163,6 +174,7 @@ def index():
 
     return render_template(
         "analisis_datos.html",
+        formato_pct=formato_pct,
         secciones=SECCIONES,
         max_archivos=MAX_ARCHIVOS,
         max_bytes=MAX_TOTAL_BYTES,
@@ -175,7 +187,8 @@ def index():
 # El análisis no se guarda: la página de resultados envía este JSON por POST y el informe lo
 # muestra. Como el contenido llega del navegador, se valida y se sanea antes de mostrarlo.
 MAX_INFORME_BYTES = 2 * 1024 * 1024
-CLAVES_COLUMNA = ("nombre", "tipo", "vacios", "vacios_pct", "unicos", "min", "max", "promedio", "mediana", "suma")
+MAX_VALORES_ANEXO = 5
+SI_NO = {"true": "Sí", "false": "No"}
 ERROR_INFORME = "El informe no tiene un análisis válido. Vuelve a la herramienta y genera el análisis de nuevo."
 
 
@@ -184,6 +197,20 @@ def datos_informe(analisis, perfiles, archivos, pregunta, contexto):
         {"analisis": analisis, "perfiles": perfiles, "archivos": archivos, "pregunta": pregunta, "contexto": contexto},
         ensure_ascii=False,
     )
+
+
+def _ahora():
+    return datetime.now(ZoneInfo(_timezone()))
+
+
+def nombre_informe(archivos, ahora, prefijo="Informe ejecutivo"):
+    """Nombre único para la descarga: archivo analizado más fecha y hora con segundos, sin los
+    caracteres que Windows no admite."""
+    base = re.sub(r"\.\w{1,5}$", "", archivos[0]) if archivos else ""
+    base = " ".join(re.sub(r'[\\/:*?"<>|\x00-\x1f]', " ", base).split())[:70].strip(" .") or "Análisis de datos"
+    if len(archivos) > 1:
+        base += f" y {len(archivos) - 1} más"
+    return f"{prefijo} - {base} - {ahora:%Y-%m-%d %H.%M.%S}"
 
 
 def _entero(valor):
@@ -197,20 +224,91 @@ def _texto(valor, limite=500):
     return str(valor if valor is not None else "")[:limite]
 
 
+def _dicts(valor):
+    return [x for x in valor if isinstance(x, dict)] if isinstance(valor, list) else []
+
+
+def _porcentaje(valor):
+    try:
+        return formato_pct(min(max(float(valor), 0), 100))
+    except (TypeError, ValueError):
+        return formato_pct(0)
+
+
+def _sanear_columna(col, filas):
+    vacios = min(_entero(col.get("vacios")), filas)
+    con_dato = filas - vacios
+    unicos = _entero(col.get("unicos"))
+    # Solo se listan los valores cuando se repiten; en nombres o teléfonos no dicen nada.
+    top = col.get("top") if isinstance(col.get("top"), list) and unicos * 2 <= con_dato else []
+    valores = [
+        f"{SI_NO.get(_texto(par[0]).lower(), _texto(par[0], 60))} ({_entero(par[1])})"
+        for par in top[:MAX_VALORES_ANEXO]
+        if isinstance(par, list) and len(par) == 2
+    ]
+    return {
+        "nombre": _texto(col.get("nombre"), 200),
+        "vacios": vacios,
+        "con_dato": con_dato,
+        "con_dato_pct": _porcentaje(con_dato * 100 / filas if filas else 0),
+        "unicos": unicos,
+        "valores": " · ".join(valores),
+    }
+
+
 def _sanear_perfil(perfil):
+    """Lo que se muestra en el anexo: sin columnas vacías ni mínimos, máximos o promedios."""
     if not isinstance(perfil, dict):
         return None
-    detalle = []
-    for col in perfil.get("detalle") or []:
-        if isinstance(col, dict):
-            detalle.append({clave: col.get(clave) for clave in CLAVES_COLUMNA})
+    filas = _entero(perfil.get("filas"))
+    detalle = [_sanear_columna(c, filas) for c in _dicts(perfil.get("detalle")) if c.get("tipo") != "vacía"]
     return {
         "nombre": _texto(perfil.get("nombre")) or "Tabla",
-        "filas": _entero(perfil.get("filas")),
-        "columnas": _entero(perfil.get("columnas")),
+        "filas": filas,
+        "columnas": len(detalle),
         "duplicados": _entero(perfil.get("duplicados")),
         "detalle": detalle,
     }
+
+
+def _sanear_notas(notas):
+    grupos = []
+    for grupo in _dicts(notas):
+        temas = [
+            {
+                "tema": _texto(t.get("tema"), 200),
+                "detalle": _texto(t.get("detalle"), 1500),
+                "cantidad": _entero(t.get("cantidad")),
+                "pct": _porcentaje(t.get("pct")),
+            }
+            for t in _dicts(grupo.get("temas"))
+        ]
+        if not temas:
+            continue
+        base = _entero(grupo.get("base"))
+        resto = [
+            {"tema": etiqueta, "detalle": "", "cantidad": cantidad, "pct": _porcentaje(cantidad * 100 / base if base else 0)}
+            for etiqueta, cantidad in (
+                ("Otras notas", _entero(grupo.get("otras"))),
+                ("Sin nota registrada", _entero(grupo.get("sin_nota"))),
+            )
+            if cantidad
+        ]
+        grupos.append({
+            "titulo": _texto(grupo.get("titulo"), 200),
+            "criterio": _texto(grupo.get("criterio"), 200),
+            "base": base,
+            "temas": temas + resto,
+        })
+    return grupos
+
+
+def _sanear_indicadores(indicadores):
+    return [
+        (_texto(i.get("etiqueta"), 80), f"{_entero(i.get('cantidad'))} ({_porcentaje(i.get('pct'))})")
+        for i in _dicts(indicadores)
+        if i.get("etiqueta")
+    ]
 
 
 def leer_datos_informe(texto):
@@ -234,6 +332,9 @@ def leer_datos_informe(texto):
     archivos = [_texto(a, 200) for a in (datos.get("archivos") or []) if isinstance(a, str)]
     return {
         "analisis": analisis,
+        "notas": _sanear_notas(datos["analisis"].get("notas")),
+        "indicadores": _sanear_indicadores(datos["analisis"].get("indicadores")),
+        "alcance_notas": _texto(datos["analisis"].get("alcance_notas"), 1000),
         "perfiles": perfiles,
         "archivos": archivos,
         "pregunta": _texto(datos.get("pregunta"), 2000),
@@ -243,8 +344,10 @@ def leer_datos_informe(texto):
 
 def _kpis_informe(datos):
     perfiles = datos["perfiles"]
+    if datos["indicadores"]:
+        return [("Registros", sum(p["filas"] for p in perfiles))] + datos["indicadores"]
     celdas = sum(p["filas"] * p["columnas"] for p in perfiles)
-    vacias = sum(_entero(c.get("vacios")) for p in perfiles for c in p["detalle"])
+    vacias = sum(c["vacios"] for p in perfiles for c in p["detalle"])
     kpis = [
         ("Archivos", len(datos["archivos"])),
         ("Tablas", len(perfiles)),
@@ -252,7 +355,7 @@ def _kpis_informe(datos):
         ("Filas duplicadas", sum(p["duplicados"] for p in perfiles)),
     ]
     if celdas:
-        kpis.append(("Celdas vacías", f"{vacias * 100 / celdas:.1f}%"))
+        kpis.append(("Celdas vacías", _porcentaje(vacias * 100 / celdas)))
     return kpis
 
 
@@ -267,6 +370,7 @@ def informe():
 
     from tools.auditoria_chats import _logo_informe
 
+    ahora = _ahora()
     analisis = datos["analisis"]
     conclusion = analisis.get("conclusion_ejecutiva") or analisis.get("resumen") or ""
     return render_template(
@@ -276,6 +380,7 @@ def informe():
         analisis=analisis,
         conclusion=conclusion,
         kpis=_kpis_informe(datos),
-        generado=datetime.now(ZoneInfo(_timezone())).strftime("%d/%m/%Y %H:%M"),
+        generado=ahora.strftime("%d/%m/%Y %H:%M"),
+        nombre_archivo=nombre_informe(datos["archivos"], ahora),
         logo=_logo_informe(),
     )

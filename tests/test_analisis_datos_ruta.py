@@ -1,6 +1,7 @@
 import io
 import json
 import unittest
+from datetime import datetime, timedelta
 from unittest.mock import patch
 
 from app import app
@@ -113,7 +114,7 @@ class InformeEjecutivoTests(unittest.TestCase):
         self.assertEqual(r.status_code, 200)
         for texto in ("Conclusión para gerencia", "Descargar PDF", "Indicadores clave", "a.csv", "Ana lidera", "Chats de diciembre"):
             self.assertIn(texto, html)
-        self.assertIn("25.0%", html)  # 1 vacío de 4 celdas
+        self.assertIn("25,0 %", html)  # 1 vacío de 4 celdas
 
     def test_informe_usa_resumen_si_falta_conclusion(self):
         html = self.informe(datos({"resumen": "Solo resumen"})).get_data(as_text=True)
@@ -133,6 +134,61 @@ class InformeEjecutivoTests(unittest.TestCase):
         perfiles = [{"nombre": "x", "detalle": [{"nombre": "c"}, "basura"]}, "otro", {"filas": "mucho"}]
         r = self.informe(datos({"resumen": "R"}, perfiles=perfiles))
         self.assertEqual(r.status_code, 200)
+
+    def test_informe_sin_columnas_vacias_ni_min_max_promedio(self):
+        vacia = dict(PERFIL["detalle"][0], nombre="Columna fantasma", tipo="vacía", vacios=2, vacios_pct=100.0, unicos=0, top=[])
+        perfil = dict(PERFIL, columnas=3, detalle=PERFIL["detalle"] + [vacia])
+        html = self.informe(datos({"resumen": "R"}, perfiles=[perfil])).get_data(as_text=True)
+        for texto in ("Columna fantasma", "Mín", "Máx", "Promedio"):
+            self.assertNotIn(texto, html)
+        self.assertIn("agente", html)
+        self.assertIn("25,0 %", html)  # la columna vacía tampoco infla las celdas vacías
+
+    def test_informe_muestra_notas_e_indicadores(self):
+        analisis = {
+            "resumen": "R", "alcance_notas": "Alcance de prueba",
+            "indicadores": [{"etiqueta": "Contestaron", "cantidad": 24, "pct": 24.0}],
+            "notas": [{"titulo": "Usuarios que contestaron", "criterio": "Contestó: Sí", "base": 24, "otras": 4, "sin_nota": 3,
+                       "temas": [{"tema": "Sin cuenta activa", "detalle": "En lista de espera", "cantidad": 10, "pct": 41.7}]}],
+        }
+        html = self.informe(datos(analisis)).get_data(as_text=True)
+        for texto in ("Usuarios que contestaron", "Sin cuenta activa", "41,7 %", "En lista de espera", "Contestaron",
+                      "Otras notas", "Sin nota registrada", "Alcance de prueba"):
+            self.assertIn(texto, html)
+
+    def test_informe_notas_manipuladas_no_falla(self):
+        for notas in ("x", [1, {"temas": 3}, {"base": "x", "temas": [{"pct": "x"}, 4]}], {"a": 1}):
+            r = self.informe(datos({"resumen": "R", "notas": notas, "indicadores": notas}))
+            self.assertEqual(r.status_code, 200)
+
+    def test_anexo_muestra_si_no_en_espanol(self):
+        col = dict(PERFIL["detalle"][0], nombre="Contesto", tipo="sí/no", unicos=2, top=[["False", 149], ["True", 24]])
+        html = self.informe(datos({"resumen": "R"}, perfiles=[dict(PERFIL, filas=173, detalle=[col])])).get_data(as_text=True)
+        self.assertIn("No (149) · Sí (24)", html)
+
+    def test_nombre_de_archivo_unico_y_valido(self):
+        ahora = datetime(2026, 12, 22, 20, 22, 5)
+        nombre = ad.nombre_informe(["seguimiento: feedback 22/12.csv"], ahora)
+        self.assertEqual(nombre, "Informe ejecutivo - seguimiento feedback 22 12 - 2026-12-22 20.22.05")
+        self.assertNotEqual(nombre, ad.nombre_informe(["seguimiento: feedback 22/12.csv"], ahora + timedelta(seconds=1)))
+        self.assertIn("a y 2 más", ad.nombre_informe(["a.csv", "b.csv", "c.csv"], ahora))
+        self.assertLess(len(ad.nombre_informe(["x" * 300 + ".csv"], ahora)), 130)
+        # El navegador usa el título de la página como nombre del PDF.
+        html = self.informe(datos({"resumen": "R"})).get_data(as_text=True)
+        self.assertRegex(html, r"<title>Informe ejecutivo - a - \d{4}-\d\d-\d\d \d\d\.\d\d\.\d\d</title>")
+
+    def test_flujo_completo_cuenta_las_notas(self):
+        filas = "".join(f"u{i},Sí,En lista de espera\n" for i in range(3)) + "u9,Sí,Cortó la llamada\n" + "".join(f"x{i},No,No contesta\n" for i in range(6))
+        archivo = {"archivos": [(io.BytesIO(("usuario,contesto,notas\n" + filas).encode("utf-8")), "c.csv")]}
+        respuesta = {"conclusion_ejecutiva": "[[T1]] están en espera", "notas": [{
+            "titulo": "Usuarios que contestaron", "columna": "contesto", "valor": "Sí",
+            "temas": [{"id": "T1", "tema": "Lista de espera", "detalle": "Sin cuenta", "notas": ["N1"]}]}]}
+        with patch("tools.analisis_datos.generar_analisis_ia", return_value=respuesta) as ia:
+            html = AnalisisDatosRutaTests.post(self, archivo)
+        self.assertIn("En lista de espera", ia.call_args.args[0])
+        self.assertIn("3 (75,0 %) están en espera", html)
+        self.assertIn("Lista de espera", html)
+        self.assertIn("**Lista de espera**: 3 (75,0 %)", html)  # también en el .md
 
     def test_get_informe_redirige(self):
         r = self.client.get("/analisis-datos/informe")

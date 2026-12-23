@@ -3,7 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Informe ejecutivo · {{ (datos.contexto if datos else "") or "Análisis de datos" }}</title>
+  {# El navegador propone el título como nombre del PDF: por eso lleva archivo, fecha y hora. #}
+  <title>{{ nombre_archivo or "Informe ejecutivo" }}</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='auditoria_informe.css', v=asset_version('auditoria_informe.css')) }}">
 </head>
 <body class="informe">
@@ -16,7 +17,8 @@
     <p class="estado estado--no_aprobado">{{ error }}</p>
   </section>
 {% else %}
-{% macro valor(v) %}{{ v if v is not none and v != "" else "—" }}{% endmacro %}
+{# «Titular: desarrollo» se muestra con el titular en negrita. #}
+{% macro punto(texto) %}{% set partes = texto.split(": ", 1) %}{% if partes|length == 2 and partes[0]|length <= 100 %}<strong>{{ partes[0] }}:</strong> {{ partes[1] }}{% else %}{{ texto }}{% endif %}{% endmacro %}
 
 <nav class="informe-barra" aria-label="Acciones del informe">
   <button type="button" data-ac-imprimir>Descargar PDF</button>
@@ -43,7 +45,7 @@
 {% else %}
 <section class="seccion">
   <h2>Conclusión ejecutiva</h2>
-  <p>{{ conclusion }}</p>
+  <p style="white-space: pre-line">{{ conclusion }}</p>
   {% if analisis.respuesta_pregunta %}
     <h3>Respuesta a la pregunta</h3>
     <p>{{ analisis.respuesta_pregunta }}</p>
@@ -62,10 +64,34 @@
 </section>
 {% endif %}
 
+{% if datos.notas %}
+<section class="seccion">
+  <h2>Principales hallazgos de las notas</h2>
+  {% for grupo in datos.notas %}
+    <h3{% if not loop.first %} style="margin-top: 1.5rem"{% endif %}>{{ grupo.titulo }}</h3>
+    <p class="nota">Base: {{ grupo.base }} registros ({{ grupo.criterio }})</p>
+    <table class="tabla">
+      <thead><tr><th>Tema</th><th>Registros</th><th>%</th><th>Qué informan los usuarios</th></tr></thead>
+      <tbody>
+        {% for tema in grupo.temas %}
+          <tr>
+            <td><strong>{{ tema.tema }}</strong></td>
+            <td>{{ tema.cantidad }}</td>
+            <td style="white-space: nowrap">{{ tema.pct }}</td>
+            <td>{{ tema.detalle or "—" }}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% endfor %}
+  {% if datos.alcance_notas %}<p class="nota">{{ datos.alcance_notas }}</p>{% endif %}
+</section>
+{% endif %}
+
 {% for clave, titulo in [("hallazgos", "Hallazgos principales"), ("calidad_datos", "Riesgos y calidad de los datos"), ("conclusiones", "Conclusiones"), ("recomendaciones", "Recomendaciones")] if analisis[clave] %}
 <section class="seccion">
   <h2>{{ titulo }}</h2>
-  <ul>{% for item in analisis[clave] %}<li>{{ item }}</li>{% endfor %}</ul>
+  <ul>{% for item in analisis[clave] %}<li>{{ punto(item) }}</li>{% endfor %}</ul>
 </section>
 {% endfor %}
 
@@ -76,17 +102,14 @@
     <h3>{{ perfil.nombre }}</h3>
     <p class="nota">{{ perfil.filas }} filas · {{ perfil.columnas }} columnas · {{ perfil.duplicados }} filas duplicadas</p>
     <table class="tabla">
-      <thead><tr><th>Columna</th><th>Tipo</th><th>Vacíos</th><th>Únicos</th><th>Mín</th><th>Máx</th><th>Promedio</th></tr></thead>
+      <thead><tr><th>Columna</th><th>Con dato</th><th>Valores distintos</th><th>Valores principales</th></tr></thead>
       <tbody>
         {% for col in perfil.detalle %}
           <tr>
-            <td>{{ valor(col.nombre) }}</td>
-            <td>{{ valor(col.tipo) }}</td>
-            <td>{{ valor(col.vacios) }}{% if col.vacios_pct is not none %} ({{ col.vacios_pct }}%){% endif %}</td>
-            <td>{{ valor(col.unicos) }}</td>
-            <td>{{ valor(col.min) }}</td>
-            <td>{{ valor(col.max) }}</td>
-            <td>{{ valor(col.promedio) }}</td>
+            <td>{{ col.nombre or "—" }}</td>
+            <td style="white-space: nowrap">{{ col.con_dato }} ({{ col.con_dato_pct }})</td>
+            <td>{{ col.unicos }}</td>
+            <td>{{ col.valores or "—" }}</td>
           </tr>
         {% endfor %}
       </tbody>

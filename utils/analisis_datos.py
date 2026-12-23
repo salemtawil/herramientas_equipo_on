@@ -17,6 +17,7 @@ from xml.etree import ElementTree
 import pandas as pd
 
 from tools.informe_semanal_cs import decodificar_texto, extract_text_from_pdf
+from utils.analisis_notas import formato_pct
 from utils.errores import mensaje_error_publico
 from utils.ia_chat import IARespuestaError, _parsear_contenido
 
@@ -305,7 +306,7 @@ def perfilar_tabla(nombre, df):
 
 def muestra_texto(df, max_filas=MAX_FILAS_MUESTRA):
     """Primeras filas como CSV, con celdas recortadas a 200 caracteres."""
-    muestra = df.head(max_filas).astype(str).apply(lambda s: s.str.slice(0, 200))
+    muestra = df.dropna(axis=1, how="all").head(max_filas).astype(str).apply(lambda s: s.str.slice(0, 200))
     return muestra.to_csv(index=False)
 
 
@@ -316,9 +317,10 @@ def _recortar(texto, limite):
 
 
 def _perfil_para_prompt(perfil, cupo, avisos):
-    """Perfil compacto (sin sangría, top 3). Si aun así no entra en el cupo, las últimas columnas
+    """Perfil compacto (sin sangría, top 3) y sin las columnas vacías. Si aun así no entra en el cupo, las últimas columnas
     van solo con su nombre y se avisa."""
-    compacto = dict(perfil, detalle=[dict(c, top=c["top"][:3]) for c in perfil["detalle"]])
+    detalle = [dict(c, top=c["top"][:3]) for c in perfil["detalle"] if c["tipo"] != "vacía"]
+    compacto = dict(perfil, columnas=len(detalle), detalle=detalle)
     texto = json.dumps(compacto, ensure_ascii=False)
     if len(texto) <= cupo:
         return texto
@@ -335,23 +337,64 @@ def _perfil_para_prompt(perfil, cupo, avisos):
     return json.dumps(dict(compacto, detalle=detalle, columnas_solo_nombre=resto), ensure_ascii=False)[:cupo]
 
 
-def construir_prompt(perfiles, muestras, textos, pregunta="", contexto="", avisos=None):
+INSTRUCCIONES_TONO = [
+    "El informe lo lee una gerencia exigente: cada afirmación lleva su cifra y explica qué significa y qué implica.",
+    "Cuida el tono con el equipo. Los agentes sí hacen la gestión: si un usuario no contesta, corta o no responde, "
+    "descríbelo como baja receptividad o disponibilidad de los usuarios, nunca como baja efectividad, bajo desempeño "
+    "o falla de los agentes. No señales ni califiques a agentes por su nombre; si comparas, hazlo de forma neutral. "
+    "Orienta las recomendaciones al proceso (horarios, canales, mensajes, datos), no a corregir personas.",
+]
+INSTRUCCIONES_INDICADORES = (
+    '"indicadores": lista de 3 a 5 objetos {"etiqueta", "columna", "valor"} con los conteos más útiles para gerencia, '
+    "por ejemplo cuántos contestaron. Usa el nombre exacto de una columna y uno de sus valores; la app calcula la cifra."
+)
+INSTRUCCIONES_NOTAS = [
+    "Las notas son lo que anotó quien atendió a cada usuario: léelas todas, son lo más importante del informe. "
+    "Cada línea es: identificador ×cantidad de registros [datos del registro] nota.",
+    '"notas": lista de grupos {"titulo", "columna", "valor", "temas"}. El primer grupo son los usuarios que sí '
+    "contestaron o fueron contactados, si una columna lo indica (columna y valor exactos). Agrega otro grupo si aporta, y uno "
+    'final con columna y valor vacíos para situaciones adicionales (idioma, números inexistentes, errores de mensajería, '
+    "notas que contradicen las casillas) si las hay.",
+    'Cada tema es {"id": "T1", "tema", "detalle", "notas": ["N1", "N7"]}, con id único en todo el informe. Usa de 3 a 8 '
+    "temas concretos por grupo y pon cada nota en un solo tema del grupo. "
+    '"detalle" son 2 o 3 frases con lo que dijeron los usuarios: motivos, sugerencias, dudas y oportunidades, sin nombres '
+    "ni teléfonos.",
+    "No cuentes las notas: la app calcula cantidad y porcentaje de cada tema. Para citar la cifra de un tema en cualquier "
+    "texto escribe su marca, por ejemplo «[[T1]] de los usuarios que contestaron no tienen cuenta activa»; la app la "
+    "cambia por «10 (41,7 %)». Cita así los temas principales en conclusion_ejecutiva, hallazgos y conclusiones.",
+]
+
+
+def construir_prompt(perfiles, muestras, textos, pregunta="", contexto="", avisos=None, indice=None):
     """Prompt para la IA, nunca más largo que MAX_PROMPT_CHARS. Los perfiles (cifras exactas) tienen
-    prioridad hasta el 70 % del tope; con lo que queda van las muestras y luego los textos.
+    prioridad hasta el 70 % del tope; con lo que queda van los cruces, las notas (`indice`, un
+    IndiceDatos), las muestras y luego los textos.
     Cada recorte se agrega a `avisos` para mostrarlo en la página."""
     avisos = avisos if avisos is not None else []
-    claves = ", ".join(f'"{clave}"' for clave, _ in SECCIONES)
+    con_notas = bool(indice and indice.tiene_notas)
+    con_categorias = bool(indice and indice.tiene_categorias)
+    extras = ["indicadores"] * con_categorias + ["notas"] * con_notas
+    claves = ", ".join(f'"{clave}"' for clave in [c for c, _ in SECCIONES] + extras)
     cabecera = [
         "Analiza los datos que subió el usuario y responde en español.",
         f"Responde SOLO un objeto JSON con las claves {claves}.",
-        '"resumen", "conclusion_ejecutiva" y "respuesta_pregunta" son textos; las demás son listas de frases cortas.',
-        '"conclusion_ejecutiva" es un párrafo de 4 a 6 frases para gerencia, sin tecnicismos, '
-        "con las cifras clave y qué conviene decidir.",
+        '"resumen", "conclusion_ejecutiva" y "respuesta_pregunta" son textos; las demás son listas de textos.',
+        '"conclusion_ejecutiva" son 6 a 9 frases para gerencia, sin tecnicismos: qué se hizo, las cifras clave, '
+        "qué las explica, qué oportunidades hay y qué conviene decidir.",
+        "Cada elemento de hallazgos (5 a 8), conclusiones (3 a 5) y recomendaciones (4 a 6) empieza con un titular "
+        "breve y dos puntos, seguido de 2 o 3 frases desarrolladas: el dato, su explicación y su implicación.",
+        "Cada recomendación dice la acción concreta, a qué grupo de usuarios o proceso apunta y qué se espera lograr.",
+        *INSTRUCCIONES_TONO,
         "No inventes cifras: usa las del perfil calculado, que son exactas, y cita los números.",
         "En hallazgos busca patrones, comparaciones, extremos y tendencias.",
-        "En calidad_datos señala vacíos, duplicados, valores raros o columnas inconsistentes.",
+        "En calidad_datos señala duplicados, valores raros, inconsistencias y vacíos relevantes. No menciones "
+        "columnas totalmente vacías.",
         '"respuesta_pregunta" va vacía si no hay pregunta.',
     ]
+    if con_categorias:
+        cabecera.append(INSTRUCCIONES_INDICADORES)
+    if con_notas:
+        cabecera.extend(INSTRUCCIONES_NOTAS)
     if contexto:
         cabecera.append(f"Contexto del usuario: {contexto[:500]}")
     cabecera.append(f"Pregunta del usuario: {(pregunta or '(ninguna)')[:2000]}")
@@ -360,6 +403,13 @@ def construir_prompt(perfiles, muestras, textos, pregunta="", contexto="", aviso
         cupo_perfil = int(MAX_PROMPT_CHARS * 0.7) // len(perfiles)
         bloques = [_perfil_para_prompt(perfil, cupo_perfil, avisos) for perfil in perfiles]
         partes.append("## Perfil calculado de cada tabla (JSON)\n" + "\n".join(bloques))
+    if con_categorias:
+        cruces = indice.bloque_cruces(int(MAX_PROMPT_CHARS * 0.1))
+        if cruces:
+            partes.append("## Cruces exactos entre columnas (cantidad de registros)\n" + cruces)
+    if con_notas:
+        libre = max(MAX_PROMPT_CHARS - len("\n\n".join(partes)) - 400, 0)
+        partes.append(indice.bloque_notas(int(libre * (0.6 if textos else 0.9)), avisos))
     base = "\n\n".join(partes)
 
     disponible = max(MAX_PROMPT_CHARS - len(base) - 200, 0)
@@ -380,8 +430,15 @@ def construir_prompt(perfiles, muestras, textos, pregunta="", contexto="", aviso
     return prompt[:MAX_PROMPT_CHARS]
 
 
+def _frase(valor):
+    """La IA a veces devuelve {"titulo": ..., "detalle": ...} en vez de un texto."""
+    if isinstance(valor, dict):
+        return ": ".join(str(v).strip() for v in valor.values() if isinstance(v, (str, int, float)) and str(v).strip())
+    return str(valor).strip()
+
+
 def parsear_analisis(texto):
-    """Normaliza la respuesta de la IA (dict ya parseado o texto) a las seis secciones;
+    """Normaliza la respuesta de la IA (dict ya parseado o texto) a las secciones de SECCIONES;
     si el texto no es JSON, {"texto_libre": texto}."""
     if isinstance(texto, dict):
         data = texto
@@ -396,7 +453,7 @@ def parsear_analisis(texto):
         if clave in SECCIONES_TEXTO:
             analisis[clave] = str(valor or "").strip() if not isinstance(valor, list) else "\n".join(map(str, valor))
         elif isinstance(valor, list):
-            analisis[clave] = [str(x).strip() for x in valor if str(x).strip()]
+            analisis[clave] = [x for x in map(_frase, valor) if x]
         else:
             analisis[clave] = [str(valor).strip()] if valor else []
     return analisis
@@ -406,12 +463,35 @@ def _celda_md(valor):
     return "" if valor is None else str(valor).replace("|", "\\|")
 
 
+def _notas_md(analisis):
+    lineas = []
+    if analisis.get("indicadores"):
+        lineas += ["## Indicadores clave", ""]
+        lineas += [f"- {i['etiqueta']}: {i['cantidad']} ({formato_pct(i['pct'])})" for i in analisis["indicadores"]]
+        lineas.append("")
+    if analisis.get("notas"):
+        lineas += ["## Principales hallazgos de las notas", ""]
+        for grupo in analisis["notas"]:
+            lineas += [f"### {grupo['titulo']}", "", f"Base: {grupo['base']} registros ({grupo['criterio']})", ""]
+            for tema in grupo["temas"]:
+                lineas.append(f"- **{tema['tema']}**: {tema['cantidad']} ({formato_pct(tema['pct'])}). {tema['detalle']}".rstrip())
+            for etiqueta, clave in (("Otras notas", "otras"), ("Sin nota registrada", "sin_nota")):
+                if grupo[clave]:
+                    lineas.append(f"- {etiqueta}: {grupo[clave]}")
+            lineas.append("")
+        if analisis.get("alcance_notas"):
+            lineas += [analisis["alcance_notas"], ""]
+    return lineas
+
+
 def analisis_a_markdown(analisis, perfiles):
     lineas = ["# Análisis de datos", ""]
     if analisis and analisis.get("texto_libre"):
         lineas += [analisis["texto_libre"], ""]
     elif analisis:
         for clave, titulo in SECCIONES:
+            if clave == "hallazgos":
+                lineas += _notas_md(analisis)
             valor = analisis.get(clave)
             if not valor:
                 continue
