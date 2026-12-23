@@ -136,6 +136,15 @@ class AnalisisPromptTests(unittest.TestCase):
         self.assertEqual(a["hallazgos"], ["h1"])
         self.assertEqual(a["conclusiones"], [])
 
+    def test_prompt_pide_conclusion_ejecutiva(self):
+        p = construir_prompt([self.perfil], {}, [])
+        self.assertIn("conclusion_ejecutiva", p)
+        self.assertIn("gerencia", p)
+
+    def test_parsear_conclusion_es_texto(self):
+        a = parsear_analisis({"conclusion_ejecutiva": ["a", "b"]})
+        self.assertEqual(a["conclusion_ejecutiva"], "a\nb")
+
     def test_parsear_dict_del_conector(self):
         a = parsear_analisis({"resumen": "R", "conclusiones": "una sola"})
         self.assertEqual(a["resumen"], "R")

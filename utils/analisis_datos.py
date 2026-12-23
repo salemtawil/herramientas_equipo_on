@@ -36,13 +36,14 @@ EXT_EXCEL = {".xlsx"}
 EXT_TEXTO = {".txt", ".md", ".json", ".log"}
 SECCIONES = [
     ("resumen", "Resumen"),
+    ("conclusion_ejecutiva", "Conclusión ejecutiva"),
     ("respuesta_pregunta", "Respuesta a tu pregunta"),
     ("hallazgos", "Hallazgos clave"),
     ("calidad_datos", "Calidad de los datos"),
     ("conclusiones", "Conclusiones"),
     ("recomendaciones", "Recomendaciones"),
 ]
-SECCIONES_TEXTO = {"resumen", "respuesta_pregunta"}
+SECCIONES_TEXTO = {"resumen", "conclusion_ejecutiva", "respuesta_pregunta"}
 NS_WORD = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 
 
@@ -343,7 +344,9 @@ def construir_prompt(perfiles, muestras, textos, pregunta="", contexto="", aviso
     cabecera = [
         "Analiza los datos que subió el usuario y responde en español.",
         f"Responde SOLO un objeto JSON con las claves {claves}.",
-        '"resumen" y "respuesta_pregunta" son textos; las demás son listas de frases cortas.',
+        '"resumen", "conclusion_ejecutiva" y "respuesta_pregunta" son textos; las demás son listas de frases cortas.',
+        '"conclusion_ejecutiva" es un párrafo de 4 a 6 frases para gerencia, sin tecnicismos, '
+        "con las cifras clave y qué conviene decidir.",
         "No inventes cifras: usa las del perfil calculado, que son exactas, y cita los números.",
         "En hallazgos busca patrones, comparaciones, extremos y tendencias.",
         "En calidad_datos señala vacíos, duplicados, valores raros o columnas inconsistentes.",
