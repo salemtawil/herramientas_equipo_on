@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Informe ejecutivo · {{ (datos.contexto if datos else "") or "Análisis de datos" }}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='auditoria_informe.css', v=asset_version('auditoria_informe.css')) }}">
+</head>
+<body class="informe">
+{% if error %}
+  <nav class="informe-barra" aria-label="Acciones del informe">
+    <a href="{{ url_for('analisis_datos.index') }}">← Volver a Análisis de datos</a>
+  </nav>
+  <section class="seccion">
+    <h1>Informe ejecutivo</h1>
+    <p class="estado estado--no_aprobado">{{ error }}</p>
+  </section>
+{% else %}
+{% macro valor(v) %}{{ v if v is not none and v != "" else "—" }}{% endmacro %}
+
+<nav class="informe-barra" aria-label="Acciones del informe">
+  <button type="button" data-ac-imprimir>Descargar PDF</button>
+  <span>En la ventana de impresión elige «Guardar como PDF». Este informe no se guarda: descárgalo antes de cerrar la pestaña.</span>
+</nav>
+
+<header class="portada portada--compacta">
+  <img class="portada__logo" src="{{ url_for('static', filename=logo) }}" alt="Compinche">
+  <p class="portada__marca">Compinche · Customer Service</p>
+  <h1>Informe ejecutivo</h1>
+  <p class="portada__periodo">{{ datos.contexto or "Análisis de datos" }}</p>
+  <dl class="portada__datos">
+    <div><dt>Archivos</dt><dd>{{ datos.archivos|join(", ") or "—" }}</dd></div>
+    {% if datos.pregunta %}<div><dt>Pregunta</dt><dd>{{ datos.pregunta }}</dd></div>{% endif %}
+    <div><dt>Generado</dt><dd>{{ generado }}</dd></div>
+  </dl>
+</header>
+
+{% if analisis.texto_libre %}
+<section class="seccion">
+  <h2>Análisis</h2>
+  <p style="white-space: pre-wrap">{{ analisis.texto_libre }}</p>
+</section>
+{% else %}
+<section class="seccion">
+  <h2>Conclusión ejecutiva</h2>
+  <p>{{ conclusion }}</p>
+  {% if analisis.respuesta_pregunta %}
+    <h3>Respuesta a la pregunta</h3>
+    <p>{{ analisis.respuesta_pregunta }}</p>
+  {% endif %}
+</section>
+{% endif %}
+
+{% if kpis %}
+<section class="seccion">
+  <h2>Indicadores clave</h2>
+  <div class="kpis">
+    {% for etiqueta, numero in kpis %}
+      <div class="kpi"><span class="kpi__valor">{{ numero }}</span><span class="kpi__etiqueta">{{ etiqueta }}</span></div>
+    {% endfor %}
+  </div>
+</section>
+{% endif %}
+
+{% for clave, titulo in [("hallazgos", "Hallazgos principales"), ("calidad_datos", "Riesgos y calidad de los datos"), ("conclusiones", "Conclusiones"), ("recomendaciones", "Recomendaciones")] if analisis[clave] %}
+<section class="seccion">
+  <h2>{{ titulo }}</h2>
+  <ul>{% for item in analisis[clave] %}<li>{{ item }}</li>{% endfor %}</ul>
+</section>
+{% endfor %}
+
+{% if datos.perfiles %}
+<section class="seccion">
+  <h2>Anexo: perfil de los datos</h2>
+  {% for perfil in datos.perfiles %}
+    <h3>{{ perfil.nombre }}</h3>
+    <p class="nota">{{ perfil.filas }} filas · {{ perfil.columnas }} columnas · {{ perfil.duplicados }} filas duplicadas</p>
+    <table class="tabla">
+      <thead><tr><th>Columna</th><th>Tipo</th><th>Vacíos</th><th>Únicos</th><th>Mín</th><th>Máx</th><th>Promedio</th></tr></thead>
+      <tbody>
+        {% for col in perfil.detalle %}
+          <tr>
+            <td>{{ valor(col.nombre) }}</td>
+            <td>{{ valor(col.tipo) }}</td>
+            <td>{{ valor(col.vacios) }}{% if col.vacios_pct is not none %} ({{ col.vacios_pct }}%){% endif %}</td>
+            <td>{{ valor(col.unicos) }}</td>
+            <td>{{ valor(col.min) }}</td>
+            <td>{{ valor(col.max) }}</td>
+            <td>{{ valor(col.promedio) }}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% endfor %}
+</section>
+{% endif %}
+
+<p class="nota">Cifras calculadas por la app a partir de los archivos subidos; la redacción es de la IA. Revisar antes de tomar decisiones.</p>
+
+<script src="{{ url_for('static', filename='auditoria_chats.js', v=asset_version('auditoria_chats.js')) }}" defer></script>
+{% endif %}
+</body>
+</html>

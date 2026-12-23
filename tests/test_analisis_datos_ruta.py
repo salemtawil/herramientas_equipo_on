@@ -1,4 +1,5 @@
 import io
+import json
 import unittest
 from unittest.mock import patch
 
@@ -67,6 +68,76 @@ class AnalisisDatosRutaTests(unittest.TestCase):
 
     def test_aparece_en_navegacion(self):
         self.assertIn("/analisis-datos", self.client.get("/").get_data(as_text=True))
+
+
+PERFIL = {
+    "nombre": "a.csv", "filas": 2, "columnas": 2, "duplicados": 0,
+    "detalle": [
+        {"nombre": "agente", "tipo": "texto", "vacios": 0, "vacios_pct": 0.0, "unicos": 2, "min": None,
+         "max": None, "promedio": None, "mediana": None, "suma": None, "top": [["Ana", 1]]},
+        {"nombre": "nota", "tipo": "número", "vacios": 1, "vacios_pct": 50.0, "unicos": 1, "min": 5.0,
+         "max": 5.0, "promedio": 5.0, "mediana": 5.0, "suma": 5.0, "top": [["5", 1]]},
+    ],
+}
+
+
+def datos(analisis, perfiles=None, archivos=("a.csv",)):
+    return json.dumps({
+        "analisis": analisis, "perfiles": [PERFIL] if perfiles is None else perfiles,
+        "archivos": list(archivos), "pregunta": "¿Quién lidera?", "contexto": "Chats de diciembre",
+    })
+
+
+class InformeEjecutivoTests(unittest.TestCase):
+    def setUp(self):
+        self.client = app.test_client()
+
+    def informe(self, valor):
+        return self.client.post("/analisis-datos/informe", data={"datos": valor})
+
+    def test_resultado_trae_boton_de_informe(self):
+        with patch("tools.analisis_datos.generar_analisis_ia", return_value={"resumen": "R", "conclusion_ejecutiva": "C"}):
+            html = AnalisisDatosRutaTests.post(self, AnalisisDatosRutaTests.csv(self))
+        self.assertIn('action="/analisis-datos/informe"', html)
+        self.assertIn('name="datos"', html)
+        self.assertIn("Ver informe ejecutivo", html)
+
+    def test_sin_analisis_no_hay_boton(self):
+        with patch("tools.analisis_datos.generar_analisis_ia", side_effect=ValueError("falló")):
+            html = AnalisisDatosRutaTests.post(self, AnalisisDatosRutaTests.csv(self))
+        self.assertNotIn("Ver informe ejecutivo", html)
+
+    def test_informe_muestra_conclusion_y_kpis(self):
+        r = self.informe(datos({"resumen": "R", "conclusion_ejecutiva": "Conclusión para gerencia", "hallazgos": ["Ana lidera"]}))
+        html = r.get_data(as_text=True)
+        self.assertEqual(r.status_code, 200)
+        for texto in ("Conclusión para gerencia", "Descargar PDF", "Indicadores clave", "a.csv", "Ana lidera", "Chats de diciembre"):
+            self.assertIn(texto, html)
+        self.assertIn("25.0%", html)  # 1 vacío de 4 celdas
+
+    def test_informe_usa_resumen_si_falta_conclusion(self):
+        html = self.informe(datos({"resumen": "Solo resumen"})).get_data(as_text=True)
+        self.assertIn("Solo resumen", html)
+
+    def test_informe_con_texto_libre(self):
+        html = self.informe(datos({"texto_libre": "La IA escribió prosa"})).get_data(as_text=True)
+        self.assertIn("La IA escribió prosa", html)
+
+    def test_informe_json_invalido_da_400(self):
+        for valor in ("no json", '{"analisis": {}}', "", "[1, 2]"):
+            r = self.informe(valor)
+            self.assertEqual(r.status_code, 400, valor)
+            self.assertIn("no tiene un análisis válido", r.get_data(as_text=True))
+
+    def test_informe_perfil_manipulado_no_falla(self):
+        perfiles = [{"nombre": "x", "detalle": [{"nombre": "c"}, "basura"]}, "otro", {"filas": "mucho"}]
+        r = self.informe(datos({"resumen": "R"}, perfiles=perfiles))
+        self.assertEqual(r.status_code, 200)
+
+    def test_get_informe_redirige(self):
+        r = self.client.get("/analisis-datos/informe")
+        self.assertEqual(r.status_code, 302)
+        self.assertTrue(r.headers["Location"].endswith("/analisis-datos"))
 
 
 class AnalisisDatosIATests(unittest.TestCase):

@@ -47,6 +47,12 @@
         <div class="acciones-barra">
           <button type="button" class="btn secondary" data-copy-analisis>Copiar análisis</button>
           <button type="button" class="btn secondary" data-download-analisis>Descargar .md</button>
+          {% if datos_informe %}
+            <form method="post" action="{{ url_for('analisis_datos.informe') }}" target="_blank">
+              <input type="hidden" name="datos" value="{{ datos_informe }}">
+              <button type="submit">Ver informe ejecutivo</button>
+            </form>
+          {% endif %}
           <span class="small" data-analisis-status aria-live="polite"></span>
         </div>
       </div>

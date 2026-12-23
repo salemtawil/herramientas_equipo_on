@@ -1,7 +1,10 @@
+import json
 import logging
 import time
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
-from flask import Blueprint, render_template, request
+from flask import Blueprint, redirect, render_template, request, url_for
 
 from tools.informe_semanal_cs import limpiar_texto
 from utils.analisis_datos import (
@@ -15,6 +18,7 @@ from utils.analisis_datos import (
     parsear_analisis,
     perfilar_tabla,
 )
+from utils.chatwoot_reportes import _timezone
 from utils.errores import mensaje_error_publico
 from utils.ia_chat import (
     IAConfigError,
@@ -101,6 +105,7 @@ def index():
         "analisis": None,
         "perfiles": [],
         "markdown": "",
+        "datos_informe": "",
         "procesado": False,
     }
 
@@ -141,6 +146,17 @@ def index():
             else:
                 contexto["advertencia"] = "No se pudo leer ningún archivo. Revisa los avisos."
             contexto["markdown"] = analisis_a_markdown(contexto["analisis"], perfiles)
+            if contexto["analisis"]:
+                archivos = [t["nombre"].split(" · ")[0] for t in lectura["tablas"]] + [
+                    t["nombre"] for t in lectura["textos"]
+                ]
+                contexto["datos_informe"] = datos_informe(
+                    contexto["analisis"],
+                    perfiles,
+                    list(dict.fromkeys(archivos)),
+                    contexto["pregunta"],
+                    contexto["contexto_usuario"],
+                )
         except Exception as exc:
             logger.exception("Error en Análisis de datos")
             contexto["advertencia"] = mensaje_error_publico(exc, "No se pudo analizar")
@@ -152,4 +168,114 @@ def index():
         max_bytes=MAX_TOTAL_BYTES,
         estado_ia=estado_ia(),
         **contexto,
+    )
+
+
+# --- Informe ejecutivo (imprimible a PDF) ---------------------------------------------------
+# El análisis no se guarda: la página de resultados envía este JSON por POST y el informe lo
+# muestra. Como el contenido llega del navegador, se valida y se sanea antes de mostrarlo.
+MAX_INFORME_BYTES = 2 * 1024 * 1024
+CLAVES_COLUMNA = ("nombre", "tipo", "vacios", "vacios_pct", "unicos", "min", "max", "promedio", "mediana", "suma")
+ERROR_INFORME = "El informe no tiene un análisis válido. Vuelve a la herramienta y genera el análisis de nuevo."
+
+
+def datos_informe(analisis, perfiles, archivos, pregunta, contexto):
+    return json.dumps(
+        {"analisis": analisis, "perfiles": perfiles, "archivos": archivos, "pregunta": pregunta, "contexto": contexto},
+        ensure_ascii=False,
+    )
+
+
+def _entero(valor):
+    try:
+        return max(int(valor), 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _texto(valor, limite=500):
+    return str(valor if valor is not None else "")[:limite]
+
+
+def _sanear_perfil(perfil):
+    if not isinstance(perfil, dict):
+        return None
+    detalle = []
+    for col in perfil.get("detalle") or []:
+        if isinstance(col, dict):
+            detalle.append({clave: col.get(clave) for clave in CLAVES_COLUMNA})
+    return {
+        "nombre": _texto(perfil.get("nombre")) or "Tabla",
+        "filas": _entero(perfil.get("filas")),
+        "columnas": _entero(perfil.get("columnas")),
+        "duplicados": _entero(perfil.get("duplicados")),
+        "detalle": detalle,
+    }
+
+
+def leer_datos_informe(texto):
+    """Valida el JSON enviado desde la página de resultados. Lanza ValueError si no sirve."""
+    if not texto or len(texto) > MAX_INFORME_BYTES:
+        raise ValueError(ERROR_INFORME)
+    try:
+        datos = json.loads(texto)
+    except ValueError as exc:
+        raise ValueError(ERROR_INFORME) from exc
+    if not isinstance(datos, dict) or not isinstance(datos.get("analisis"), dict):
+        raise ValueError(ERROR_INFORME)
+    texto_libre = datos["analisis"].get("texto_libre")
+    if isinstance(texto_libre, str) and texto_libre.strip():
+        analisis = {"texto_libre": texto_libre.strip()[:50000]}
+    else:
+        analisis = parsear_analisis(datos["analisis"])
+    if not any(analisis.values()):
+        raise ValueError(ERROR_INFORME)
+    perfiles = [p for p in map(_sanear_perfil, datos.get("perfiles") or []) if p]
+    archivos = [_texto(a, 200) for a in (datos.get("archivos") or []) if isinstance(a, str)]
+    return {
+        "analisis": analisis,
+        "perfiles": perfiles,
+        "archivos": archivos,
+        "pregunta": _texto(datos.get("pregunta"), 2000),
+        "contexto": _texto(datos.get("contexto"), 500),
+    }
+
+
+def _kpis_informe(datos):
+    perfiles = datos["perfiles"]
+    celdas = sum(p["filas"] * p["columnas"] for p in perfiles)
+    vacias = sum(_entero(c.get("vacios")) for p in perfiles for c in p["detalle"])
+    kpis = [
+        ("Archivos", len(datos["archivos"])),
+        ("Tablas", len(perfiles)),
+        ("Filas", sum(p["filas"] for p in perfiles)),
+        ("Filas duplicadas", sum(p["duplicados"] for p in perfiles)),
+    ]
+    if celdas:
+        kpis.append(("Celdas vacías", f"{vacias * 100 / celdas:.1f}%"))
+    return kpis
+
+
+@analisis_datos_bp.route("/analisis-datos/informe", methods=["GET", "POST"])
+def informe():
+    if request.method == "GET":
+        return redirect(url_for("analisis_datos.index"))
+    try:
+        datos = leer_datos_informe(request.form.get("datos", ""))
+    except ValueError as exc:
+        return render_template("analisis_datos_informe.html", error=str(exc)), 400
+
+    from tools.auditoria_chats import _logo_informe
+
+    analisis = datos["analisis"]
+    conclusion = analisis.get("conclusion_ejecutiva") or analisis.get("resumen") or ""
+    return render_template(
+        "analisis_datos_informe.html",
+        error="",
+        datos=datos,
+        analisis=analisis,
+        conclusion=conclusion,
+        kpis=_kpis_informe(datos),
+        generado=datetime.now(ZoneInfo(_timezone())).strftime("%d/%m/%Y %H:%M"),
+        logo=_logo_informe(),
     )
