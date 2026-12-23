@@ -796,3 +796,33 @@ li {
 .informe--datos h3 + .nota {
   break-after: avoid;
 }
+
+.informe--datos .desglose {
+  margin-top: 14px;
+}
+
+.informe--datos .desglose h4 {
+  margin: 0 0 6px;
+  break-after: avoid;
+}
+
+.informe--datos .desglose h4 span {
+  margin-left: 6px;
+  color: var(--suave);
+  font-weight: 400;
+}
+
+.informe--datos .desglose ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 4px 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.informe--datos .desglose li {
+  margin: 0;
+  break-inside: avoid;
+}

@@ -2,6 +2,7 @@ import json
 import logging
 import re
 import time
+from collections import Counter
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -448,18 +449,28 @@ def _sanear_perfil(perfil):
     }
 
 
+def _sanear_numeros(numeros):
+    """Teléfonos del tema; los repetidos salen una vez, con la cantidad."""
+    numeros = [n[:40] for n in numeros if isinstance(n, str) and n.strip()] if isinstance(numeros, list) else []
+    lista = [f"{numero} (×{veces})" if veces > 1 else numero for numero, veces in Counter(numeros).items()]
+    return lista, len(numeros)
+
+
 def _sanear_notas(notas):
     grupos = []
     for grupo in _dicts(notas):
-        temas = [
-            {
+        temas = []
+        for t in _dicts(grupo.get("temas")):
+            cantidad = _entero(t.get("cantidad"))
+            numeros, con_numero = _sanear_numeros(t.get("numeros"))
+            temas.append({
                 "tema": _texto(t.get("tema"), 200),
                 "detalle": _texto(t.get("detalle"), 1500),
-                "cantidad": _entero(t.get("cantidad")),
+                "cantidad": cantidad,
                 "pct": _porcentaje(t.get("pct")),
-            }
-            for t in _dicts(grupo.get("temas"))
-        ]
+                "numeros": numeros,
+                "sin_numero": max(cantidad - con_numero, 0),
+            })
         if not temas:
             continue
         grupos.append({
@@ -467,6 +478,7 @@ def _sanear_notas(notas):
             "criterio": _texto(grupo.get("criterio"), 200),
             "base": _entero(grupo.get("base")),
             "temas": temas,
+            "con_numeros": any(t["numeros"] for t in temas),
         })
     return grupos
 

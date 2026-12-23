@@ -173,7 +173,7 @@ class NotasCifrasTests(unittest.TestCase):
         prompt = self.ind.prompt_pendientes(respuesta)
         self.assertIn("Olvidó la contraseña", prompt)
         self.assertIn("Sin cuenta", prompt)  # los temas que ya existen, para reutilizarlos
-        self.assertNotIn("lista de espera", prompt)
+        self.assertNotIn("Está en lista de espera", prompt)
         extra = {"temas": [
             {"grupo": 1, "id": "", "tema": "Recuperar acceso", "detalle": "x", "notas": ids_con(self.ind, "contraseña") + ids_con(self.ind, "enlace")},
             {"grupo": 1, "id": "T1", "notas": ids_con(self.ind, "interesa")},
@@ -257,6 +257,36 @@ class NotasCifrasTests(unittest.TestCase):
                                       "notas": ids_con(self.ind, "inglés")}])["notas"][0]
         tema = next(t for t in grupo["temas"] if t["cantidad"] == 1)
         self.assertEqual((tema["tema"], tema["detalle"]), ("Pendiente de segunda llamada por idioma", "Hay diferencia de idioma"))
+
+    def test_cada_tema_lleva_sus_numeros_y_no_van_a_la_ia(self):
+        df = tabla_contactos()
+        df["Teléfono"] = [f"+6140000{i:04d}" for i in range(100)]
+        df.loc[1, "Teléfono"] = None
+        ind, perfil = indice(df)
+        clasificar = ind.prompt_notas()
+        r = ind.resolver({"notas": [{"titulo": "Contestaron", "columna": "Contestó", "valor": "Sí", "temas": [
+            {"id": "T1", "tema": "En espera", "notas": ids_con(ind, "espera")}]}]})
+        temas = {t["tema"]: t for t in r["notas"][0]["temas"]}
+        self.assertEqual(temas["En espera"]["numeros"], ["+61400000000"] + [f"+6140000{i:04d}" for i in range(2, 10)])
+        self.assertEqual(temas["Situaciones puntuales"]["numeros"][0], "+61400000010")
+        self.assertEqual(len(temas["Sin nota escrita en el archivo"]["numeros"]), 4)
+        redactar = construir_prompt([perfil], {}, [], indice=ind, resultado=r)
+        self.assertNotIn("+61400000002", clasificar + redactar)
+
+    def test_columna_de_telefono(self):
+        def numeros(**columnas):
+            return indice(pd.DataFrame(dict(columnas, Nota=["Cortó la llamada", "No contesta"])))[0].tablas[0]["numeros"]
+
+        self.assertEqual(numeros(Celular=[61400000001.0, None]), ["61400000001", ""])
+        self.assertEqual(numeros(**{"Número": ["0412 345-678", "0412 345-679"]}), ["0412 345-678", "0412 345-679"])
+        self.assertEqual(numeros(**{"Número de ticket": ["12", "13"]}), ["", ""])
+        self.assertEqual(numeros(**{"# Chat": ["1234567890", "1234567891"]}), ["", ""])
+        self.assertEqual(numeros(Cliente=["+13050000001", "+13050000002"]), ["+13050000001", "+13050000002"])
+
+    def test_pide_separar_motivos_distintos(self):
+        prompt = self.ind.prompt_notas()
+        self.assertIn("cuenta de Flex cerrada", prompt)
+        self.assertIn("el motivo más concreto", prompt)
 
     def test_formato_pct(self):
         self.assertEqual(formato_pct(41.7), "41,7 %")

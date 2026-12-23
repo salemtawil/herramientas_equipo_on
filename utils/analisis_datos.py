@@ -17,7 +17,13 @@ from xml.etree import ElementTree
 import pandas as pd
 
 from tools.informe_semanal_cs import decodificar_texto, extract_text_from_pdf
-from utils.analisis_notas import PATRON_COLUMNA_PERSONA, cuidar_idioma, formato_pct
+from utils.analisis_notas import (
+    PATRON_COLUMNA_PERSONA,
+    PATRON_COLUMNA_TELEFONO,
+    PATRON_NUMERO_INTERNACIONAL,
+    cuidar_idioma,
+    formato_pct,
+)
 from utils.errores import mensaje_error_publico
 from utils.ia_chat import IARespuestaError, _parsear_contenido
 
@@ -92,7 +98,14 @@ def _leer_csv(contenido):
         if not lineas:
             raise ValueError("El archivo está vacío.")
         return pd.DataFrame({lineas[0].strip(): lineas[1:]})
-    df = pd.read_csv(io.StringIO(texto), sep=separador, engine="python")
+    # Los teléfonos se leen como texto: como número perderían el «+» y los ceros iniciales.
+    inicio = pd.read_csv(io.StringIO(texto), sep=separador, engine="python", dtype=str, nrows=50)
+    telefonos = {
+        col: str for col in inicio.columns
+        if PATRON_COLUMNA_TELEFONO.search(str(col).strip())
+        or inicio[col].dropna().str.strip().str.match(PATRON_NUMERO_INTERNACIONAL).any()
+    }
+    df = pd.read_csv(io.StringIO(texto), sep=separador, engine="python", dtype=telefonos)
     df.columns = [str(col).strip() for col in df.columns]
     return df
 
@@ -377,11 +390,16 @@ def _resultado_para_prompt(resultado):
 
 
 def sin_valores(perfil, tabla, personas):
-    """Sin los valores frecuentes de las notas: una frase repetida («No contestó») no es el total de su tema."""
-    def ocultar(col):
-        return col["nombre"] in tabla["columnas_nota"] or (not personas and PATRON_COLUMNA_PERSONA.search(col["nombre"]))
+    """Sin los valores frecuentes de las notas: una frase repetida («No contestó») no es el total de su tema.
+    De los teléfonos tampoco van valores ni sumas: no dicen nada y son datos personales."""
+    def limpiar(col):
+        if col["nombre"] == tabla["columna_telefono"]:
+            return dict(col, top=[], min=None, max=None, promedio=None, mediana=None, suma=None)
+        if col["nombre"] in tabla["columnas_nota"] or (not personas and PATRON_COLUMNA_PERSONA.search(col["nombre"])):
+            return dict(col, top=[])
+        return col
 
-    return dict(perfil, detalle=[dict(c, top=[]) if ocultar(c) else c for c in perfil["detalle"]])
+    return dict(perfil, detalle=[limpiar(c) for c in perfil["detalle"]])
 
 
 def construir_prompt(perfiles, muestras, textos, pregunta="", contexto="", avisos=None, indice=None, resultado=None):

@@ -25,6 +25,10 @@ PATRON_TEMA_VAGO = re.compile(
     re.IGNORECASE,
 )
 PATRON_TELEFONO = re.compile(r"\+?\d[\d\s().-]{6,}\d")
+PATRON_COLUMNA_TELEFONO = re.compile(
+    r"phone|tel[eé]f|\btel\b|celular|whats|\bm[oó]vil(es)?\b|^\s*n[uú]m(ero)?s?\.?\s*$", re.IGNORECASE
+)
+PATRON_NUMERO_INTERNACIONAL = re.compile(r"^\+\d[\d\s().-]{6,18}$")
 MAX_CHARS_PENDIENTES = 20000
 MAX_CHARS_DETALLE = 1500
 
@@ -32,6 +36,10 @@ REGLAS_TEMAS = [
     "Cada tema describe UNA sola situación, con un nombre concreto: no juntes en un tema cosas distintas (por ejemplo, "
     "idioma y llamadas cortadas van separados). Prohibidos los temas «Otras notas», «Varios» o «General»: si una nota "
     "no encaja, crea un tema propio aunque tenga un solo registro.",
+    "El informe lista los teléfonos de cada tema, así que separa los motivos aunque se parezcan: cuenta de Flex cerrada, "
+    "en lista de espera, no usa Flex, usa Flex pero no le interesa el servicio, y sin interés sin decir por qué son temas "
+    "distintos. Si una nota da varios motivos, va en el motivo más concreto: «no le interesa porque no trabaja con Flex» "
+    "es «No usa Flex».",
     '"detalle" son 2 a 4 frases que explican lo que pasó y lo que dijeron los usuarios: motivos, sugerencias, dudas, '
     "oportunidades y qué falta por hacer. Sin nombres ni teléfonos.",
     "Idioma: cuando la primera llamada no avanzó por el idioma, un agente que lo habla vuelve a llamar y deja una "
@@ -158,6 +166,24 @@ def _columnas_nota(df, perfil):
     return libres[:MAX_COLUMNAS_NOTA]
 
 
+def _numeros_telefono(df, perfil):
+    """(columna, [teléfono de cada fila o ""]), tal como están en el archivo. Se busca por el nombre de la
+    columna y, si ninguna lo dice, por valores con formato internacional (+61...)."""
+    def valores(i):
+        return [re.sub(r"\.0$", "", _limpio(v))[:40] for v in df.iloc[:, i]]
+
+    for i, col in enumerate(perfil["detalle"]):
+        if PATRON_COLUMNA_TELEFONO.search(col["nombre"]):
+            numeros = [v if len(re.sub(r"\D", "", v)) >= 5 else "" for v in valores(i)]
+            if sum(map(bool, numeros)) * 2 >= max(perfil["filas"] - col["vacios"], 1):
+                return col["nombre"], numeros
+    for i, col in enumerate(perfil["detalle"]):
+        numeros = [v if PATRON_NUMERO_INTERNACIONAL.search(v) else "" for v in valores(i)]
+        if any(numeros) and sum(map(bool, numeros)) >= 0.8 * (perfil["filas"] - col["vacios"]):
+            return col["nombre"], numeros
+    return "", [""] * perfil["filas"]
+
+
 def _valores_categoria(serie):
     """Unifica mayúsculas y TRUE/Sí: se muestra la forma más usada de cada valor."""
     limpios = [_limpio(v)[:60] for v in serie]
@@ -193,8 +219,11 @@ class IndiceDatos:
                 self.avisos.append(
                     f"{tabla['nombre']}: la columna «{vacia}» está vacía, así que quién contestó se deduce de las notas."
                 )
+            columna_telefono, numeros = _numeros_telefono(df, perfil)
             self.tablas.append({
                 "nombre": tabla["nombre"],
+                "columna_telefono": columna_telefono,
+                "numeros": numeros,
                 "columnas_nota": [detalle[i]["nombre"] for i in cols_nota],
                 "filas": filas,
                 "leidas": filas,
@@ -549,22 +578,28 @@ class IndiceDatos:
         grupo suman siempre la base: lo que la IA no clasificó se cita y lo que no tiene nota se explica."""
         grupos = []
         for plan in self._planes(respuesta, extra):
-            notas = self.tablas[plan["tabla"]]["notas"]
+            notas, numeros = self.tablas[plan["tabla"]]["notas"], self.tablas[plan["tabla"]]["numeros"]
             for titulo, criterio, total, asignados, libres in self._partes(plan):
-                temas = [(t["tema"], t["detalle"], len(filas)) for t, filas in asignados]
+                temas = [(t["tema"], t["detalle"], filas) for t, filas in asignados]
                 sin_nota = {f for f in libres if not notas[f]}
                 if libres - sin_nota:
-                    temas.append((SITUACIONES, self._citar(plan, libres - sin_nota), len(libres - sin_nota)))
-                temas.sort(key=lambda t: -t[2])
+                    temas.append((SITUACIONES, self._citar(plan, libres - sin_nota), libres - sin_nota))
+                temas.sort(key=lambda t: -len(t[2]))
                 if sin_nota:
-                    temas.append((SIN_NOTA, self._explicar_sin_nota(plan, sin_nota), len(sin_nota)))
+                    temas.append((SIN_NOTA, self._explicar_sin_nota(plan, sin_nota), sin_nota))
                 grupos.append({
                     "titulo": titulo,
                     "criterio": criterio,
                     "base": total,
                     "temas": [
-                        {"tema": tema, "detalle": detalle, "cantidad": n, "pct": round(n * 100 / total, 1)}
-                        for tema, detalle, n in temas
+                        {
+                            "tema": tema,
+                            "detalle": detalle,
+                            "cantidad": len(filas),
+                            "pct": round(len(filas) * 100 / total, 1),
+                            "numeros": [numeros[f] for f in sorted(filas) if numeros[f]],
+                        }
+                        for tema, detalle, filas in temas
                     ],
                 })
         alcance = []

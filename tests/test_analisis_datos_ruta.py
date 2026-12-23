@@ -332,6 +332,29 @@ class InformeEjecutivoTests(unittest.TestCase):
                 html = AnalisisDatosRutaTests.post(self, self.archivo(clasificacion=valor))
             self.assertIn("está en espera", html)
 
+    def test_informe_desglosa_los_numeros_de_cada_motivo(self):
+        self.ARCHIVO = ("contesto,telefono,notas\nSí,+61400000001,En lista de espera\nSí,0412345678,Perdió el enlace\n"
+                        "No,+61400000003,No contesta\nNo,+61400000003,No contesta\nNo,,No contesta\n")
+        html, _ = self.flujo(self.CLASIFICACION, self.TEXTO)
+        informe = self.informe(unescape(re.search(r'name="datos" value="([^"]*)"', html).group(1))).get_data(as_text=True)
+        desglose = informe[informe.index("Desglose de números por motivo"):informe.index("Anexo: perfil")]
+        self.assertLess(desglose.index("En espera"), desglose.index("+61400000001"))
+        self.assertIn("0412345678", desglose)  # tal como está en el archivo, con su cero
+        self.assertIn("+61400000003 (×2)", desglose)
+        self.assertIn("1 registro sin número en el archivo", desglose)
+
+    def test_informe_sin_telefonos_no_muestra_desglose(self):
+        html, _ = self.flujo(self.CLASIFICACION, self.TEXTO)
+        informe = self.informe(unescape(re.search(r'name="datos" value="([^"]*)"', html).group(1))).get_data(as_text=True)
+        self.assertNotIn("Desglose de números", informe)
+
+    def test_desglose_manipulado_no_falla(self):
+        for numeros in ("x", 5, [{"a": 1}, None, "<b>1</b>"]):
+            notas = [{"titulo": "G", "base": 1, "temas": [{"tema": "T", "cantidad": 1, "pct": 1, "numeros": numeros}]}]
+            r = self.informe(datos({"resumen": "R", "notas": notas}))
+            self.assertEqual(r.status_code, 200)
+            self.assertNotIn("<b>1</b>", r.get_data(as_text=True))
+
     def test_indicador_sin_porcentaje(self):
         analisis = {"resumen": "R", "indicadores": [{"etiqueta": "Interesados", "cantidad": 4, "pct": None}]}
         html = self.informe(datos(analisis)).get_data(as_text=True)

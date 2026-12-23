@@ -95,6 +95,23 @@
 </section>
 {% endfor %}
 
+{% if datos.notas|selectattr("con_numeros")|list %}
+<section class="seccion">
+  <h2>Desglose de números por motivo</h2>
+  <p class="nota">Cada registro aparece una sola vez, en el motivo que indica su nota.</p>
+  {% for grupo in datos.notas if grupo.con_numeros %}
+    <h3{% if not loop.first %} style="margin-top: 1.5rem"{% endif %}>{{ grupo.titulo }}</h3>
+    {% for tema in grupo.temas %}
+      <div class="desglose">
+        <h4>{{ tema.tema }} <span>{{ tema.cantidad }} registro{{ "s" if tema.cantidad != 1 }}</span></h4>
+        {% if tema.numeros %}<ul>{% for numero in tema.numeros %}<li>{{ numero }}</li>{% endfor %}</ul>{% endif %}
+        {% if tema.sin_numero %}<p class="nota">{{ tema.sin_numero }} registro{{ "s" if tema.sin_numero != 1 }} sin número en el archivo.</p>{% endif %}
+      </div>
+    {% endfor %}
+  {% endfor %}
+</section>
+{% endif %}
+
 {% if datos.perfiles %}
 <section class="seccion">
   <h2>Anexo: perfil de los datos</h2>
