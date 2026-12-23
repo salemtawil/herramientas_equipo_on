@@ -40,9 +40,12 @@ logger = logging.getLogger(__name__)
 LIMITE_SEGUNDOS = 50
 TIMEOUT_MINIMO_IA = 10
 PARTE_MODELO_PRINCIPAL = 0.6
+# Espera antes de reintentar un fallo pasajero; crece con cada intento. Los intentos los lleva la página.
+ESPERA_REINTENTO = 10
+MAX_ESPERA_REINTENTO = 60
 # La segunda pasada por notas sin clasificar solo se hace si después queda tiempo para redactar.
 RESERVA_REDACCION = 20
-MAX_CLASIFICACION_CHARS = 1_000_000
+MAX_PASO_CHARS = 1_000_000
 # Igual que la Auditoría de chats (tools/auditoria_chats.py: RAZONAMIENTO_DEFECTO).
 RAZONAMIENTO_DEFECTO = "low"
 SISTEMA_ANALISTA = "Eres un analista de datos senior. Respondes en español, con cifras exactas y sin inventar."
@@ -61,6 +64,14 @@ def estado_ia():
     return {"label": f"IA conectada · {config['model']}", "is_ready": True}
 
 
+class ErrorAnalisisIA(ValueError):
+    """Fallo de la IA con un mensaje para la página. `reintentar`: segundos de espera, 0 si no sirve reintentar."""
+
+    def __init__(self, mensaje, reintentar=0):
+        super().__init__(mensaje)
+        self.reintentar = reintentar
+
+
 def _mensaje_limite(exc):
     if isinstance(exc, IATemporalError):
         return "El proveedor de IA no respondió a tiempo o está saturado. Intenta de nuevo en unos minutos."
@@ -69,13 +80,32 @@ def _mensaje_limite(exc):
     return "Límite por minuto de la IA alcanzado. Intenta de nuevo en un minuto."
 
 
-def generar_analisis_ia(prompt, segundos_usados=0):
+def _motivo(exc, segundos):
+    if exc.diario:
+        return "límite diario agotado"
+    if not isinstance(exc, IATemporalError):
+        return "límite por minuto"
+    codigo = re.search(r"\((5\d\d)\)", str(exc))
+    return f"saturado ({codigo.group(1)})" if codigo else f"sin respuesta tras {round(segundos)} s"
+
+
+def _error_limites(fallos, intento):
+    """Un solo error con el motivo de cada modelo; basta con que uno sea pasajero para reintentar."""
+    exc = next((e for _, e, _ in fallos if not e.diario), fallos[0][1])
+    espera = 0
+    if not exc.diario:
+        espera = ESPERA_REINTENTO * intento if isinstance(exc, IATemporalError) else exc.esperar_segundos
+    detalle = " · ".join(f"{modelo}: {_motivo(e, segundos)}" for modelo, e, segundos in fallos)
+    return ErrorAnalisisIA(f"{_mensaje_limite(exc)} ({detalle})", min(espera, MAX_ESPERA_REINTENTO))
+
+
+def generar_analisis_ia(prompt, segundos_usados=0, intento=1):
     """Pide el análisis en JSON. Si el modelo principal está saturado o sin cupo se prueba el de
-    respaldo, siempre que quede tiempo antes del corte de Vercel. Lanza ValueError con un mensaje
-    para mostrar en la página."""
+    respaldo, siempre que quede tiempo antes del corte de Vercel. En los reintentos se alterna el modelo
+    que va primero y ese recibe todo el tiempo. Lanza ErrorAnalisisIA con un mensaje para la página."""
     config = _config_ia()
     if not config["activa"]:
-        raise ValueError(
+        raise ErrorAnalisisIA(
             "IA sin configurar: define AUDITORIA_CHATS_AI_API_KEY (la misma IA de la Auditoría de chats) "
             "para obtener el análisis. Abajo tienes el perfil calculado."
         )
@@ -86,30 +116,37 @@ def generar_analisis_ia(prompt, segundos_usados=0):
     modelos = [config["model"]]
     if config.get("model_respaldo") and config["model_respaldo"] != config["model"]:
         modelos.append(config["model_respaldo"])
+    if intento > 1 and intento % 2:
+        modelos.reverse()
 
     inicio = time.monotonic()
+    fallos = []
     for indice, modelo in enumerate(modelos):
         restante = LIMITE_SEGUNDOS - segundos_usados - (time.monotonic() - inicio)
-        if indice + 1 < len(modelos):
+        if intento == 1 and indice + 1 < len(modelos):
             # Si el principal se cuelga, que al de respaldo le quede tiempo.
             restante *= PARTE_MODELO_PRINCIPAL
+        comienzo = time.monotonic()
         try:
-            return completar_json(mensajes, dict(config, model=modelo), timeout=max(TIMEOUT_MINIMO_IA, int(restante)))
+            return completar_json(mensajes, dict(config, model=modelo), timeout=max(TIMEOUT_MINIMO_IA, round(restante)))
         except IARateLimitError as exc:
+            fallos.append((modelo, exc, time.monotonic() - comienzo))
+            logger.warning("Análisis de datos, intento %s: %s falló: %s", intento, modelo, exc)
             queda_tiempo = LIMITE_SEGUNDOS - segundos_usados - (time.monotonic() - inicio) >= TIMEOUT_MINIMO_IA
             if indice + 1 < len(modelos) and queda_tiempo:
-                logger.warning("Modelo %s sin cupo o saturado; se prueba el de respaldo", modelo)
                 continue
-            raise ValueError(_mensaje_limite(exc)) from exc
-        except (IAConfigError, IARespuestaError) as exc:
-            raise ValueError(str(exc)) from exc
-    raise ValueError("La IA no pudo hacer el análisis.")
+            raise _error_limites(fallos, intento) from exc
+        except IARespuestaError as exc:
+            raise ErrorAnalisisIA(str(exc), ESPERA_REINTENTO) from exc
+        except IAConfigError as exc:
+            raise ErrorAnalisisIA(str(exc)) from exc
+    raise ErrorAnalisisIA("La IA no pudo hacer el análisis.")
 
 
-def _pedir_clasificacion(indice, prompt, transcurrido, reserva=0):
+def _pedir_clasificacion(indice, prompt, transcurrido, reserva=0, intento=1):
     """La IA dice el tema de cada nota y, en una segunda pasada si queda tiempo, el de las que dejó fuera.
     `reserva` son los segundos que hay que guardar para redactar en la misma petición."""
-    respuesta = generar_analisis_ia(prompt, segundos_usados=transcurrido())
+    respuesta = generar_analisis_ia(prompt, segundos_usados=transcurrido(), intento=intento)
     extra = None
     pendientes = indice.prompt_pendientes(respuesta)
     if pendientes and LIMITE_SEGUNDOS - transcurrido() >= reserva + TIMEOUT_MINIMO_IA:
@@ -120,10 +157,10 @@ def _pedir_clasificacion(indice, prompt, transcurrido, reserva=0):
     return {"respuesta": respuesta, "extra": extra}
 
 
-def _leer_clasificacion(texto):
-    """Lo que devolvió /clasificar y reenvía el navegador; {} si no llegó o no sirve."""
+def _leer_paso(texto):
+    """Lo que devolvió /clasificar o /redactar y reenvía el navegador; {} si no llegó o no sirve."""
     try:
-        datos = json.loads(texto) if texto and len(texto) <= MAX_CLASIFICACION_CHARS else {}
+        datos = json.loads(texto) if texto and len(texto) <= MAX_PASO_CHARS else {}
     except (ValueError, RecursionError):
         return {}
     if not isinstance(datos, dict):
@@ -150,22 +187,66 @@ def _clasificar_notas(indice, pregunta, contexto, avisos, transcurrido, clasific
     return indice.resolver(clasificacion["respuesta"], clasificacion["extra"])
 
 
-@analisis_datos_bp.route("/analisis-datos/clasificar", methods=["POST"])
-def clasificar():
-    """Primer paso, en su propia petición: así la clasificación no le quita tiempo a la redacción
-    (Vercel corta cada petición a los 60 s). Sin notas devuelve {} y no gasta IA."""
+def _leer_datos():
+    """(lectura, perfiles, indice) de los archivos subidos. Cada paso los vuelve a leer: no se guarda nada."""
+    lectura = leer_archivos(request.files.getlist("archivos"))
+    perfiles = [perfilar_tabla(t["nombre"], t["df"]) for t in lectura["tablas"]]
+    return lectura, perfiles, IndiceDatos(lectura["tablas"], perfiles)
+
+
+def _prompt_redaccion(lectura, perfiles, indice, pregunta, contexto, avisos, resultado):
+    # Con notas no van filas sueltas: la IA redacta con los totales ya contados.
+    muestras = {} if indice.tiene_notas else {
+        t["nombre"]: muestra_texto(t["df"], MAX_FILAS_MUESTRA) for t in lectura["tablas"]
+    }
+    return construir_prompt(
+        perfiles, muestras, lectura["textos"], pregunta, contexto, avisos=avisos, indice=indice, resultado=resultado
+    )
+
+
+def _paso_ia(pedir, prefijo):
+    """Ejecuta un paso en su propia petición, para que no le quite tiempo al otro (Vercel corta cada una a
+    los 60 s). Si falla por algo pasajero, `reintentar` le dice a la página cuántos segundos esperar."""
     inicio = time.monotonic()
     try:
-        lectura = leer_archivos(request.files.getlist("archivos"))
-        perfiles = [perfilar_tabla(t["nombre"], t["df"]) for t in lectura["tablas"]]
-        indice = IndiceDatos(lectura["tablas"], perfiles)
-        if not indice.tiene_notas or not _config_ia()["activa"]:
+        if not _config_ia()["activa"]:
             return jsonify({})
-        prompt = indice.prompt_notas(limpiar_texto(request.form.get("pregunta")), limpiar_texto(request.form.get("contexto")))
-        return jsonify(_pedir_clasificacion(indice, prompt, lambda: time.monotonic() - inicio))
+        intento = min(max(request.form.get("intento", 1, type=int), 1), 10)
+        pregunta, contexto = (limpiar_texto(request.form.get(campo)) for campo in ("pregunta", "contexto"))
+        return jsonify(pedir(_leer_datos(), pregunta, contexto, lambda: time.monotonic() - inicio, intento))
     except Exception as exc:
-        logger.exception("Error clasificando las notas")
-        return jsonify({"error": mensaje_error_publico(exc, "La IA no pudo clasificar las notas")})
+        logger.exception("Error en un paso de Análisis de datos")
+        return jsonify({"error": mensaje_error_publico(exc, prefijo), "reintentar": getattr(exc, "reintentar", 0)})
+
+
+@analisis_datos_bp.route("/analisis-datos/clasificar", methods=["POST"])
+def clasificar():
+    """Primer paso. Sin notas devuelve {} y no gasta IA."""
+    def pedir(datos, pregunta, contexto, transcurrido, intento):
+        indice = datos[2]
+        if not indice.tiene_notas:
+            return {}
+        return _pedir_clasificacion(indice, indice.prompt_notas(pregunta, contexto), transcurrido, intento=intento)
+
+    return _paso_ia(pedir, "La IA no pudo clasificar las notas")
+
+
+@analisis_datos_bp.route("/analisis-datos/redactar", methods=["POST"])
+def redactar():
+    """Segundo paso: recibe la clasificación, cuenta las notas y pide el texto del informe."""
+    def pedir(datos, pregunta, contexto, transcurrido, intento):
+        lectura, perfiles, indice = datos
+        if not perfiles and not lectura["textos"]:
+            return {}
+        clasificacion = _leer_paso(request.form.get("clasificacion"))
+        resultado = _clasificar_notas(indice, pregunta, contexto, [], transcurrido, clasificacion)
+        prompt = _prompt_redaccion(lectura, perfiles, indice, pregunta, contexto, [], resultado)
+        respuesta = generar_analisis_ia(prompt, segundos_usados=transcurrido(), intento=intento)
+        if not any(parsear_analisis(respuesta).values()):
+            raise ErrorAnalisisIA("La IA respondió sin contenido.", ESPERA_REINTENTO)
+        return {"respuesta": respuesta}
+
+    return _paso_ia(pedir, "La IA no pudo redactar el informe")
 
 
 @analisis_datos_bp.route("/analisis-datos", methods=["GET", "POST"])
@@ -188,14 +269,8 @@ def index():
         contexto["pregunta"] = limpiar_texto(request.form.get("pregunta"))
         contexto["contexto_usuario"] = limpiar_texto(request.form.get("contexto"))
         try:
-            lectura = leer_archivos(request.files.getlist("archivos"))
+            lectura, perfiles, indice = _leer_datos()
             contexto["avisos"] = lectura["avisos"]
-            perfiles = [perfilar_tabla(t["nombre"], t["df"]) for t in lectura["tablas"]]
-            indice = IndiceDatos(lectura["tablas"], perfiles)
-            # Con notas no van filas sueltas: la IA redacta con los totales ya contados.
-            muestras = {} if indice.tiene_notas else {
-                t["nombre"]: muestra_texto(t["df"], MAX_FILAS_MUESTRA) for t in lectura["tablas"]
-            }
             contexto["perfiles"] = perfiles
             contexto["procesado"] = True
 
@@ -206,22 +281,22 @@ def index():
                 try:
                     resultado = _clasificar_notas(
                         indice, contexto["pregunta"], contexto["contexto_usuario"], contexto["avisos"], transcurrido,
-                        _leer_clasificacion(request.form.get("clasificacion")),
+                        _leer_paso(request.form.get("clasificacion")),
                     )
-                    prompt = construir_prompt(
-                        perfiles,
-                        muestras,
-                        lectura["textos"],
-                        contexto["pregunta"],
-                        contexto["contexto_usuario"],
-                        avisos=contexto["avisos"],
-                        indice=indice,
-                        resultado=resultado,
+                    prompt = _prompt_redaccion(
+                        lectura, perfiles, indice, contexto["pregunta"], contexto["contexto_usuario"],
+                        contexto["avisos"], resultado,
                     )
+                    redaccion = _leer_paso(request.form.get("redaccion"))
                     try:
-                        if resultado and LIMITE_SEGUNDOS - transcurrido() < TIMEOUT_MINIMO_IA:
+                        if redaccion.get("error"):
+                            raise ValueError(redaccion["error"])
+                        if redaccion:
+                            respuesta = redaccion["respuesta"]
+                        elif resultado and LIMITE_SEGUNDOS - transcurrido() < TIMEOUT_MINIMO_IA:
                             raise ValueError("La clasificación de las notas tardó demasiado.")
-                        respuesta = generar_analisis_ia(prompt, segundos_usados=transcurrido())
+                        else:
+                            respuesta = generar_analisis_ia(prompt, segundos_usados=transcurrido())
                     except Exception as exc:
                         if not (resultado and resultado["notas"]):
                             raise

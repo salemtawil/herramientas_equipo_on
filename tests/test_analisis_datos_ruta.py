@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 from app import app
 import tools.analisis_datos as ad
-from utils.ia_chat import IAConfigError, IARateLimitError, IATemporalError
+from utils.ia_chat import IAConfigError, IARateLimitError, IARespuestaError, IATemporalError
 
 CONFIG_IA = {
     "base_url": "https://api.groq.com/openai/v1",
@@ -270,14 +270,56 @@ class InformeEjecutivoTests(unittest.TestCase):
         self.assertIn("Ver informe ejecutivo", html)
         self.assertNotIn("no alcanzó a redactar", html)
 
+    def redactar(self, **campos):
+        return self.client.post("/analisis-datos/redactar", data=self.archivo(**campos), content_type="multipart/form-data")
+
+    def test_los_pasos_ya_hechos_no_se_repiten(self):
+        with patch.object(ad, "obtener_config_ia", return_value=CONFIG_IA), \
+                patch.object(ad, "generar_analisis_ia", side_effect=[self.CLASIFICACION, self.TEXTO]) as ia:
+            clasificacion = self.clasificar().get_data(as_text=True)
+            redaccion = self.redactar(clasificacion=clasificacion).get_data(as_text=True)
+            html = AnalisisDatosRutaTests.post(self, self.archivo(clasificacion=clasificacion, redaccion=redaccion))
+        self.assertEqual(ia.call_count, 2)
+        self.assertEqual(json.loads(redaccion), {"respuesta": self.TEXTO})
+        self.assertIn("1 (50,0 %) está en espera", html)
+        self.assertIn("Ver informe ejecutivo", html)
+
+    def test_un_fallo_pasajero_pide_reintentar(self):
+        clasificacion = json.dumps({"respuesta": self.CLASIFICACION})
+        with patch.object(ad, "obtener_config_ia", return_value=CONFIG_IA), \
+                patch.object(ad, "completar_json", side_effect=IATemporalError("está saturado o con fallos (503)")):
+            primero = self.redactar(clasificacion=clasificacion).get_json()
+            tercero = self.redactar(clasificacion=clasificacion, intento="3").get_json()
+        self.assertIn("principal: saturado (503) · respaldo: saturado (503)", primero["error"])
+        self.assertEqual((primero["reintentar"], tercero["reintentar"]), (10, 30))
+
+    def test_limite_por_minuto_espera_lo_que_pide_el_proveedor(self):
+        with patch.object(ad, "obtener_config_ia", return_value=dict(CONFIG_IA, model_respaldo="")), \
+                patch.object(ad, "completar_json", side_effect=IARateLimitError("x", esperar_segundos=42)):
+            self.assertEqual(self.clasificar().get_json()["reintentar"], 42)
+
+    def test_lo_que_no_se_arregla_esperando_no_se_reintenta(self):
+        for error in (IARateLimitError("x", diario=True), IAConfigError("El proveedor de IA rechazó la clave.")):
+            with patch.object(ad, "obtener_config_ia", return_value=CONFIG_IA), \
+                    patch.object(ad, "completar_json", side_effect=error):
+                self.assertFalse(self.clasificar().get_json().get("reintentar"))
+
+    def test_respuesta_vacia_o_mal_formada_se_reintenta(self):
+        clasificacion = json.dumps({"respuesta": self.CLASIFICACION})
+        for efecto in ([{}], IARespuestaError("La IA no devolvió un JSON válido.")):
+            with patch.object(ad, "obtener_config_ia", return_value=dict(CONFIG_IA, model_respaldo="")), \
+                    patch.object(ad, "completar_json", side_effect=efecto):
+                self.assertTrue(self.redactar(clasificacion=clasificacion).get_json()["reintentar"])
+
     def test_clasificar_sin_notas_no_gasta_ia(self):
         self.ARCHIVO = "agente,nota\nAna,5\nLuis,3\n"
-        with patch.object(ad, "generar_analisis_ia") as ia:
+        with patch.object(ad, "obtener_config_ia", return_value=CONFIG_IA), patch.object(ad, "generar_analisis_ia") as ia:
             self.assertEqual(self.clasificar().get_json(), {})
         ia.assert_not_called()
 
     def test_si_falla_el_primer_paso_se_ve_el_motivo_y_el_perfil(self):
-        with patch.object(ad, "generar_analisis_ia", side_effect=ValueError("Límite diario de la IA alcanzado")) as ia:
+        with patch.object(ad, "obtener_config_ia", return_value=CONFIG_IA), \
+                patch.object(ad, "generar_analisis_ia", side_effect=ValueError("Límite diario de la IA alcanzado")) as ia:
             paso1 = self.clasificar().get_data(as_text=True)
             html = AnalisisDatosRutaTests.post(self, self.archivo(clasificacion=paso1))
         self.assertEqual(ia.call_count, 1)  # el segundo paso no repite la consulta que ya falló
@@ -350,6 +392,14 @@ class AnalisisDatosIATests(unittest.TestCase):
                 patch.object(ad.time, "monotonic", side_effect=lambda: reloj[0]):
             self.assertEqual(ad.generar_analisis_ia("p"), {"resumen": "del respaldo"})
         self.assertEqual(usados, [("principal", 30), ("respaldo", 20)])
+
+    def test_al_reintentar_un_modelo_recibe_todo_el_tiempo(self):
+        for intento, modelo in ((2, "principal"), (3, "respaldo"), (4, "principal")):
+            with patch.object(ad, "obtener_config_ia", return_value=CONFIG_IA), \
+                    patch.object(ad, "completar_json", return_value={"resumen": "R"}) as completar:
+                ad.generar_analisis_ia("p", intento=intento)
+            self.assertEqual(completar.call_args.args[1]["model"], modelo)
+            self.assertGreaterEqual(completar.call_args.kwargs["timeout"], 49)
 
     def test_saturado_da_mensaje_para_reintentar_a_mano(self):
         error_temporal = IATemporalError("se reintentará en 30 s.")

@@ -16,8 +16,9 @@
   </div>
 
   <form class="card" method="post" enctype="multipart/form-data" data-processing-message="Analizando los datos..."
-        data-analisis-form data-clasificar-url="{{ url_for('analisis_datos.clasificar') }}" data-max-bytes="{{ max_bytes }}" data-max-archivos="{{ max_archivos }}">
+        data-analisis-form data-clasificar-url="{{ url_for('analisis_datos.clasificar') }}" data-redactar-url="{{ url_for('analisis_datos.redactar') }}" data-max-bytes="{{ max_bytes }}" data-max-archivos="{{ max_archivos }}">
     <input type="hidden" name="clasificacion" value="">
+    <input type="hidden" name="redaccion" value="">
     <h2>Archivos a analizar</h2>
     <p class="small">Hasta {{ max_archivos }} archivos y 4 MB en total. Formatos: CSV, XLSX, DOCX, PDF y TXT.</p>
     <div class="row-2 top-space">
@@ -117,7 +118,7 @@
 
   {{ pagina.como_funciona([
     ("1", "Lectura", "Los CSV y Excel se tratan como tablas (cada hoja de Excel por separado); de Word, PDF y TXT se extrae el texto. Los .doc antiguos hay que guardarlos como .docx."),
-    ("2", "Cifras exactas", "El servidor calcula filas, vacíos, duplicados, mínimos, máximos, promedios y valores frecuentes. La IA recibe ese perfil, unas filas de muestra y todas las notas u observaciones; ella las agrupa por tema, el servidor cuenta cada tema y la IA redacta con esos totales. Con notas puede tardar más de un minuto."),
+    ("2", "Cifras exactas", "El servidor calcula filas, vacíos, duplicados, mínimos, máximos, promedios y valores frecuentes. La IA recibe ese perfil, unas filas de muestra y todas las notas u observaciones; ella las agrupa por tema, el servidor cuenta cada tema y la IA redacta con esos totales. Si la IA está saturada, la página reintenta sola hasta 4 veces por paso."),
     ("3", "IA", "Usa la misma IA que la Auditoría de chats (mismo modelo, respaldo y cupo diario). Si no está configurada o falla, igual ves el perfil calculado."),
     ("4", "Privacidad", "No se guarda nada: el análisis existe solo en esta página."),
   ]) }}
@@ -149,9 +150,41 @@
         if (mensaje) event.preventDefault();
       }, true);
 
-      // Dos peticiones: primero se clasifican las notas y luego se envía el formulario para redactar.
-      // Cada una tiene su propio tiempo en Vercel; juntas no cabían.
+      // Cada paso de la IA va en su propia petición (juntos no caben en el tiempo de Vercel) y se reintenta
+      // solo si el fallo es pasajero. Al final se envía el formulario con los dos resultados.
+      const INTENTOS = 4;
       let turno = 0;
+      let guardado = { firma: "", clasificacion: null };
+      const paso = (texto) => { document.getElementById("global-processing-text").textContent = texto; };
+
+      // La página ya reintenta sola: el «Intenta de nuevo...» del mensaje sobraría.
+      const sinConsejo = (texto) => texto.replace(/\s*Intenta de nuevo[^.]*\./, "").replace(/([^.])$/, "$1.");
+
+      async function pedirPaso(url, base, campos, titulo, sigue) {
+        let resultado = {};
+        for (let intento = 1; intento <= INTENTOS && sigue(); intento++) {
+          paso(intento === 1 ? `${titulo}...` : `${titulo} (intento ${intento} de ${INTENTOS})...`);
+          const datos = new FormData();
+          for (const [clave, valor] of base) datos.append(clave, valor);
+          for (const [clave, valor] of Object.entries({ ...campos, intento })) datos.set(clave, valor);
+          try {
+            const respuesta = await fetch(url, { method: "POST", body: datos });
+            if (!respuesta.ok) throw new Error(respuesta.status);
+            resultado = await respuesta.json();
+          } catch (e) {
+            resultado = { error: "El servidor no terminó de responder.", reintentar: 10 };
+          }
+          if (!resultado.error || !resultado.reintentar || intento === INTENTOS) break;
+          const motivo = sinConsejo(resultado.error);
+          const hasta = Date.now() + resultado.reintentar * 1000;
+          while (sigue() && Date.now() < hasta) {
+            paso(`${motivo} Se reintenta solo en ${Math.ceil((hasta - Date.now()) / 1000)} s (intento ${intento + 1} de ${INTENTOS}).`);
+            await new Promise((listo) => setTimeout(listo, 500));
+          }
+        }
+        return resultado;
+      }
+
       document.addEventListener("submit", async (event) => {
         const form = event.target;
         if (!(form instanceof HTMLFormElement) || !form.hasAttribute("data-analisis-form") || event.defaultPrevented) return;
@@ -159,23 +192,37 @@
         if (form.dataset.submitting === "true") return;
         form.dataset.submitting = "true";
         const actual = ++turno;
-        const paso = (texto) => { document.getElementById("global-processing-text").textContent = texto; };
-        const clasificacion = form.elements.clasificacion;
-        clasificacion.value = "";
-        paso("Paso 1 de 2: leyendo los archivos y clasificando las notas...");
-        let resultado;
-        try {
-          const respuesta = await fetch(form.dataset.clasificarUrl, { method: "POST", body: new FormData(form) });
-          if (!respuesta.ok) throw new Error(respuesta.status);
-          resultado = await respuesta.json();
-        } catch (e) {
-          resultado = { error: "La clasificación de las notas no terminó. Intenta de nuevo en unos minutos." };
+        // «Cancelar» (app.js) libera el formulario: ya no se sigue.
+        const sigue = () => form.dataset.submitting === "true" && actual === turno;
+        const { clasificacion, redaccion, archivos, pregunta, contexto } = form.elements;
+        clasificacion.value = redaccion.value = "";
+        // Se copia ya: app.js deshabilita los controles al enviar, y deshabilitados no viajarían.
+        const base = Array.from(new FormData(form));
+        const firma = JSON.stringify([
+          Array.from(archivos.files, (a) => [a.name, a.size, a.lastModified]), pregunta.value, contexto.value,
+        ]);
+        const aTexto = (r) => (Object.keys(r).length ? JSON.stringify(r) : "");
+        // Si solo falló la redacción, al volver a pulsar «Analizar» no se clasifica otra vez.
+        let resultado = guardado.firma === firma ? guardado.clasificacion : null;
+        if (!resultado) {
+          resultado = await pedirPaso(form.dataset.clasificarUrl, base, {}, "Paso 1 de 2: leyendo los archivos y clasificando las notas", sigue);
+          if (!sigue()) return;
+          if (!resultado.error) guardado = { firma, clasificacion: resultado };
         }
-        // «Cancelar» (app.js) libera el formulario: ya no se envía.
-        if (form.dataset.submitting !== "true" || actual !== turno) return;
-        clasificacion.value = Object.keys(resultado).length ? JSON.stringify(resultado) : "";
-        paso("Paso 2 de 2: redactando el informe...");
-        // app.js deshabilita los controles al enviar, y deshabilitados no viajarían.
+        clasificacion.value = aTexto(resultado);
+        if (!resultado.error) {
+          resultado = await pedirPaso(form.dataset.redactarUrl, base, { clasificacion: clasificacion.value }, "Paso 2 de 2: redactando el informe", sigue);
+          if (!sigue()) return;
+          redaccion.value = aTexto(resultado);
+        }
+        if (resultado.error && resultado.reintentar) {
+          // Se agotaron los intentos: se queda en la página con los archivos y lo que ya salió bien.
+          document.getElementById("global-processing-cancel").click();
+          const caja = form.querySelector("[data-analisis-limite]");
+          caja.textContent = `${sinConsejo(resultado.error)} Se intentó ${INTENTOS} veces. Tus archivos siguen elegidos: pulsa «Analizar» y continúa donde quedó.`;
+          caja.hidden = false;
+          return;
+        }
         form.querySelectorAll("[data-guard-disabled]").forEach((el) => { el.disabled = false; });
         form.submit();
       });
