@@ -3,7 +3,7 @@ import unittest
 import pandas as pd
 
 from utils.analisis_datos import MAX_PROMPT_CHARS, construir_prompt, perfilar_tabla
-from utils.analisis_notas import IndiceDatos, aplicar_cifras, formato_pct
+from utils.analisis_notas import IndiceDatos, cifras_sin_respaldo, cuidar_idioma, formato_pct
 
 
 def tabla_contactos():
@@ -38,7 +38,7 @@ class NotasPromptTests(unittest.TestCase):
     def test_todas_las_notas_llegan_a_la_ia(self):
         ind, perfil = indice()
         avisos = []
-        prompt = construir_prompt([perfil], {}, [], avisos=avisos, indice=ind)
+        prompt = ind.prompt_notas(avisos=avisos)
         for nota in ("lista de espera", "Cortó la llamada", "Olvidó la contraseña", "No contesta"):
             self.assertIn(nota, prompt)
         self.assertEqual(avisos, [])
@@ -47,7 +47,7 @@ class NotasPromptTests(unittest.TestCase):
 
     def test_cruces_exactos_entre_categorias(self):
         ind, perfil = indice()
-        prompt = construir_prompt([perfil], {}, [], indice=ind)
+        prompt = construir_prompt([perfil], {}, [], pregunta="¿cómo va cada agente?", indice=ind)
         self.assertIn('"Contestó × Agente"', prompt)
         self.assertIn('"Sí × Ana":12', prompt)
 
@@ -64,12 +64,12 @@ class NotasPromptTests(unittest.TestCase):
         df = tabla_contactos()
         df["Nota 2"] = [None] * 99 + ["En inglés explicó que su cuenta fue cerrada"]
         ind, perfil = indice(df)
-        prompt = construir_prompt([perfil], {}, [], indice=ind)
+        prompt = ind.prompt_notas()
         self.assertIn("Notas: No contesta / Nota 2: En inglés explicó que su cuenta fue cerrada", prompt)
 
     def test_idioma_se_pide_como_segunda_llamada_pendiente(self):
         ind, perfil = indice()
-        prompt = construir_prompt([perfil], {}, [], indice=ind)
+        prompt = ind.prompt_notas()
         self.assertIn("Pendiente de segunda llamada en inglés", prompt)
         self.assertIn("segunda nota", prompt)
 
@@ -77,7 +77,7 @@ class NotasPromptTests(unittest.TestCase):
         df = pd.DataFrame({"Notas": [f"nota número {i} " + "x" * 200 for i in range(2000)]})
         ind, perfil = indice(df)
         avisos = []
-        prompt = construir_prompt([perfil], {}, [], avisos=avisos, indice=ind)
+        prompt = ind.prompt_notas(avisos=avisos)
         self.assertLessEqual(len(prompt), MAX_PROMPT_CHARS)
         self.assertTrue(any("notas" in a for a in avisos))
         r = ind.resolver({"notas": [{"titulo": "Todas", "temas": [{"id": "T1", "tema": "A", "notas": ["N1"]}]}]})
@@ -96,7 +96,7 @@ class NotasPromptTests(unittest.TestCase):
 class NotasCifrasTests(unittest.TestCase):
     def setUp(self):
         self.ind, perfil = indice()
-        construir_prompt([perfil], {}, [], indice=self.ind)
+        self.ind.prompt_notas()
 
     def resolver(self, **grupo):
         base = {"titulo": "Usuarios que contestaron", "columna": "Contestó", "valor": "TRUE", "temas": [
@@ -161,7 +161,6 @@ class NotasCifrasTests(unittest.TestCase):
         ]})
         self.assertEqual([g["titulo"] for g in r["notas"]], ["Contestaron", "Sin respuesta"])
         self.assertEqual([(t["tema"], t["cantidad"]) for t in r["notas"][1]["temas"]], [("No atendió", 66), ("Número inválido", 10)])
-        self.assertEqual(r["cifras"]["T3"], "10 (13,2 %)")
 
     def test_grupos_cubren_todos_los_registros(self):
         grupos = self.resolver()["notas"]
@@ -187,23 +186,77 @@ class NotasCifrasTests(unittest.TestCase):
         self.assertEqual(self.ind.prompt_pendientes({"notas": [{"titulo": "x", "temas": todas}]}), "")
         self.assertEqual(self.ind.prompt_pendientes({"notas": []}), "")
 
+    def indicadores(self, *pedidos):
+        return self.ind.indicadores({"indicadores": list(pedidos)}, [])
+
     def test_indicadores_se_calculan_en_el_servidor(self):
-        r = self.ind.resolver({"indicadores": [
+        self.assertEqual(self.indicadores(
             {"etiqueta": "Contestaron", "columna": "contestó", "valor": True, "cantidad": 999},
+            {"etiqueta": "Repetido", "columna": "Contestó", "valor": "Sí"},
             {"etiqueta": "Inventado", "columna": "Contestó", "valor": "quizás"},
-        ]})
-        self.assertEqual(r["indicadores"], [{"etiqueta": "Contestaron", "cantidad": 24, "pct": 24.0}])
+        ), [{"etiqueta": "Contestaron (Contestó: Sí)", "cantidad": 24, "pct": 24.0}])
+
+    def test_un_agente_no_es_un_indicador(self):
+        """Caso real: «Total de registros gestionados» mostraba los registros de un solo agente."""
+        self.assertEqual(self.indicadores({"etiqueta": "Total de registros gestionados", "columna": "Agente", "valor": "Ana"}), [])
 
     def test_respuesta_rara_de_la_ia_no_falla(self):
         for valor in (None, "texto", [1, "x", {"temas": "x"}, {"temas": [1, {"notas": 5}]}], {"a": 1}):
-            r = self.ind.resolver({"notas": valor, "indicadores": valor})
-            self.assertEqual((r["notas"], r["indicadores"]), ([], []))
+            r = self.ind.resolver({"notas": valor, "inconsistencias": valor})
+            self.assertEqual((r["notas"], r["inconsistencias"]), ([], []))
+            self.assertEqual(self.ind.indicadores({"indicadores": valor}, []), [])
 
-    def test_marcas_en_el_texto_se_cambian_por_cifras_exactas(self):
-        cifras = self.resolver()["cifras"]
-        analisis = {"resumen": "[[T1]] no tienen cuenta y [[T9]] piden ayuda", "hallazgos": ["[[ T2 ]] cortan"]}
-        self.assertEqual(aplicar_cifras(analisis, cifras), {
-            "resumen": "10 (41,7 %) no tienen cuenta y varios piden ayuda", "hallazgos": ["6 (25,0 %) cortan"]})
+    def test_sin_columna_se_separa_segun_las_notas(self):
+        """Caso real: la columna «Contesto?» venía vacía y no se sabía quién contestó."""
+        df = tabla_contactos().assign(**{"Contestó": None})
+        ind, _ = indice(df)
+        ind.prompt_notas()
+        grupos = ind.resolver({"notas": [{"titulo": "Todos", "columna": "", "valor": "", "temas": [
+            {"id": "T1", "tema": "Sin cuenta", "contesto": "sí", "notas": ids_con(ind, "espera")},
+            {"id": "T2", "tema": "Cortó", "contesto": True, "notas": ids_con(ind, "Cortó")},
+            {"id": "T3", "tema": "No atendió", "contesto": "no", "notas": ids_con(ind, "No contesta")}]}]})["notas"]
+        self.assertEqual([(g["titulo"], g["base"]) for g in grupos], [
+            ("Usuarios que contestaron", 16), ("Usuarios con los que no hubo contacto", 76), ("Notas por revisar", 4)])
+        self.assertEqual(grupos[0]["temas"][0]["pct"], 62.5)
+        self.assertEqual(ind.indicadores({}, grupos), [
+            {"etiqueta": "Usuarios que contestaron (según las notas)", "cantidad": 16, "pct": 16.0},
+            {"etiqueta": "Usuarios con los que no hubo contacto (según las notas)", "cantidad": 76, "pct": 76.0},
+            {"etiqueta": "Sin cuenta", "cantidad": 10, "pct": None},
+            {"etiqueta": "Cortó", "cantidad": 6, "pct": None}])
+
+    def test_avisa_si_la_columna_de_contacto_esta_vacia(self):
+        self.assertIn("Contestó", indice(tabla_contactos().assign(**{"Contestó": None}))[0].avisos[0])
+        self.assertEqual(self.ind.avisos, [])
+
+    def test_inconsistencias_las_cuenta_el_servidor(self):
+        r = self.ind.resolver({"notas": [], "inconsistencias": [
+            {"tema": "Marcado No pero contestó", "detalle": "d", "notas": ids_con(self.ind, "Cortó")}]})
+        self.assertEqual(r["inconsistencias"], [{"tema": "Marcado No pero contestó", "detalle": "d", "cantidad": 6}])
+
+    def test_la_redaccion_recibe_los_totales_y_no_frases_sueltas(self):
+        """Caso real: el texto decía 27 no contestaron (una sola frase exacta) y la tabla 60."""
+        perfil = perfilar_tabla("contactos.csv", tabla_contactos())
+        resultado = self.resolver()
+        prompt = construir_prompt([perfil], {}, [], indice=self.ind, resultado=resultado)
+        self.assertIn('"tema": "Sin cuenta activa"', prompt)
+        self.assertIn('"porcentaje": "41,7 %"', prompt)
+        self.assertNotIn('["No contesta", 76]', prompt)
+        self.assertNotIn('["Ana", 50]', prompt)
+        self.assertNotIn("× Agente", prompt)
+
+    def test_cifras_sin_respaldo(self):
+        prompt = "Instrucciones: 5 a 24\n\n## Datos\n94 registros, 9 (9,6 %) inválidos, vacíos 98.9"
+        analisis = {"conclusion_ejecutiva": "Hubo 94 registros. Son 24 números inválidos. El 9,6 % y el 98,9%.",
+                    "hallazgos": ["Son 9 casos"], "recomendaciones": ["Reintentar en 48 horas"]}
+        self.assertEqual(cifras_sin_respaldo(analisis, prompt), ["Son 24 números inválidos."])
+
+    def test_no_queda_barrera_idiomatica(self):
+        self.assertEqual(cuidar_idioma("superada la barrera idiomática"), "superada la diferencia de idioma")
+        self.assertEqual(cuidar_idioma("Las barreras del idioma"), "Las diferencias de idioma")
+        grupo = self.resolver(temas=[{"id": "T1", "tema": "Barrera del idioma", "detalle": "Hay barrera de idioma",
+                                      "notas": ids_con(self.ind, "inglés")}])["notas"][0]
+        tema = next(t for t in grupo["temas"] if t["cantidad"] == 1)
+        self.assertEqual((tema["tema"], tema["detalle"]), ("Pendiente de segunda llamada por idioma", "Hay diferencia de idioma"))
 
     def test_formato_pct(self):
         self.assertEqual(formato_pct(41.7), "41,7 %")

@@ -40,11 +40,82 @@ REGLAS_TEMAS = [
     "idioma que sea) y explica que la gestión sigue abierta y qué información falta obtener. Nunca lo presentes como "
     "barrera del idioma, rechazo ni resultado final.",
 ]
-PATRON_MARCA = re.compile(r"\[\[\s*(\w+)\s*\]\]")
+PATRON_BARRERA_IDIOMA = re.compile(
+    r"\bbarrera(s?) (?:idiom[aá]tica|ling[uü][ií]stica|(?:del?|con el|por el|de el) idioma)s?", re.IGNORECASE
+)
+PATRON_CONTACTO = re.compile(r"contest|atendi|respondi", re.IGNORECASE)
+PATRON_CIFRA = re.compile(r"\d+(?:[.,]\d+)*")
+SECCIONES_CON_CIFRAS = ("resumen", "conclusion_ejecutiva", "respuesta_pregunta", "hallazgos", "calidad_datos", "conclusiones")
+SEGUN_NOTAS = "según las notas"
+SITUACIONES = "Situaciones puntuales"
+SIN_NOTA = "Sin nota escrita en el archivo"
+SIN_DEFINIR = "Notas por revisar"
+PARTES_CONTACTO = [("sí", "Usuarios que contestaron"), ("no", "Usuarios con los que no hubo contacto"), ("", SIN_DEFINIR)]
 
+INSTRUCCIONES_NOTAS = [
+    "Clasifica por tema las notas de un archivo de gestión con usuarios, para un informe de gerencia. Responde en español.",
+    "Las notas son lo que anotó quien atendió a cada usuario. Cada línea es: identificador ×cantidad de registros "
+    "[datos del registro] nota.",
+    'Responde SOLO un objeto JSON con las claves "notas" e "inconsistencias".',
+    '"notas": lista de grupos {"titulo", "columna", "valor", "temas"}. Reparte los registros por UNA sola columna, la '
+    "que diga si el usuario contestó o en qué quedó, con un grupo por cada valor (nombre de columna y valor exactos); "
+    "el primero, los que sí contestaron. Si ninguna columna lo dice, un solo grupo con columna y valor vacíos. Nunca "
+    "repartas por agente. No hagas un grupo aparte de situaciones adicionales: números inexistentes, errores de "
+    "mensajería y similares son temas dentro del grupo de esos registros.",
+    'Cada tema es {"id": "T1", "tema", "detalle", "contesto", "notas": ["N1", "N7"]}, con id único. "contesto" es "sí" '
+    'si el usuario llegó a atender (aunque cortara, no le interesara o hablara otro idioma) y "no" si no hubo contacto '
+    "(no contestó, buzón, llamada que no conecta, número inválido); nunca mezcles ambos casos en un tema.",
+    "Usa los temas que hagan falta y pon TODAS las notas del grupo, cada una en un solo tema; antes de responder revisa "
+    "que ningún identificador quede fuera. No cuentes las notas ni escribas cantidades: las calcula la app.",
+    *REGLAS_TEMAS,
+    "En los que no contestaron distingue lo que dicen las notas: no atendió, buzón de voz, número inexistente, llamada "
+    "que no conecta, error de mensajería. No les atribuyas motivos que sus notas no digan.",
+    '"inconsistencias": lista de {"tema", "detalle", "notas"} con las notas que contradicen los datos de su registro '
+    "(por ejemplo, marcado como no contestó pero la nota cuenta una conversación); vacía si no hay.",
+]
 
 def formato_pct(valor):
     return f"{valor:.1f} %".replace(".", ",")
+
+
+def cuidar_idioma(texto):
+    """El idioma es una gestión pendiente, no una barrera: se corrige aunque la IA lo escriba así."""
+    def cambiar(m):
+        palabra = "diferencias" if m.group(1) else "diferencia"
+        return (palabra.capitalize() if m.group(0)[0].isupper() else palabra) + " de idioma"
+
+    return PATRON_BARRERA_IDIOMA.sub(cambiar, texto)
+
+
+def _nombre_tema(valor):
+    nombre = _limpio(valor)[:200]
+    return "Pendiente de segunda llamada por idioma" if PATRON_BARRERA_IDIOMA.fullmatch(nombre) else cuidar_idioma(nombre)
+
+
+def _numeros(texto):
+    """Cada cifra como número; «1.234» y «1,234» pueden ser miles o decimales, así que cuentan las dos lecturas."""
+    for cifra in PATRON_CIFRA.findall(texto):
+        lecturas = set()
+        for candidata in (cifra.replace(",", "."), re.sub(r"[.,]", "", cifra)):
+            try:
+                lecturas.add(round(float(candidata), 1))
+            except ValueError:
+                pass
+        yield lecturas
+
+
+def cifras_sin_respaldo(analisis, prompt):
+    """Frases del análisis con una cifra que no está en los datos que recibió la IA para redactar."""
+    datos = prompt[prompt.find("\n## ") :] if "\n## " in prompt else ""
+    conocidas = set().union(*_numeros(datos))
+    frases = []
+    for clave in SECCIONES_CON_CIFRAS:
+        valor = analisis.get(clave) or ""
+        for texto in valor if isinstance(valor, list) else [valor]:
+            for frase in re.split(r"(?<=[.!?])\s+(?=[A-ZÁÉÍÓÚÑ¿¡])", texto):
+                if any(not lecturas & conocidas for lecturas in _numeros(frase)) and frase not in frases:
+                    frases.append(frase)
+    return frases
 
 
 def _limpio(valor):
@@ -104,6 +175,7 @@ class IndiceDatos:
     def __init__(self, tablas, perfiles):
         self.tablas = []
         self.grupos = {}
+        self.avisos = []
         for tabla, perfil in zip(tablas, perfiles):
             df, detalle, filas = tabla["df"], perfil["detalle"], perfil["filas"]
             cols_nota = _columnas_nota(df, perfil)
@@ -116,8 +188,14 @@ class IndiceDatos:
                 for fila, valor in enumerate(map(_limpio, df.iloc[:, i])):
                     if valor:
                         notas[fila] = " / ".join(p for p in (notas[fila], prefijo + valor) if p)
+            vacia = next((c["nombre"] for c in detalle if c["tipo"] == "vacía" and PATRON_CONTACTO.search(c["nombre"])), "")
+            if vacia and any(notas):
+                self.avisos.append(
+                    f"{tabla['nombre']}: la columna «{vacia}» está vacía, así que quién contestó se deduce de las notas."
+                )
             self.tablas.append({
                 "nombre": tabla["nombre"],
+                "columnas_nota": [detalle[i]["nombre"] for i in cols_nota],
                 "filas": filas,
                 "leidas": filas,
                 "categorias": {detalle[i]["nombre"]: _valores_categoria(df.iloc[:, i]) for i in cols_categoria},
@@ -132,11 +210,21 @@ class IndiceDatos:
     def tiene_categorias(self):
         return any(t["categorias"] for t in self.tablas)
 
-    def bloque_cruces(self, cupo):
+    def prompt_notas(self, pregunta="", contexto="", avisos=None, max_chars=60000):
+        """Prompt del primer paso: la IA solo clasifica las notas; todavía no redacta."""
+        cabecera = "\n".join([
+            *INSTRUCCIONES_NOTAS,
+            f"Contexto del usuario: {(contexto or '(ninguno)')[:500]}",
+            f"Pregunta del usuario: {(pregunta or '(ninguna)')[:2000]}",
+        ])
+        return cabecera + "\n\n" + self.bloque_notas(max_chars - len(cabecera) - 200, avisos if avisos is not None else [])
+
+    def bloque_cruces(self, cupo, personas=True):
         """Conteos exactos por pareja de categorías, hasta donde alcance el cupo."""
         lineas = []
         for tabla in self.tablas:
-            for (a, valores_a), (b, valores_b) in combinations(tabla["categorias"].items(), 2):
+            categorias = [(c, v) for c, v in tabla["categorias"].items() if personas or not PATRON_COLUMNA_PERSONA.search(c)]
+            for (a, valores_a), (b, valores_b) in combinations(categorias, 2):
                 conteo = Counter(f"{x} × {y}" for x, y in zip(valores_a, valores_b))
                 linea = json.dumps({f"{a} × {b}": dict(conteo.most_common(30))}, ensure_ascii=False, separators=(",", ":"))
                 if len(linea) + 1 > cupo:
@@ -190,7 +278,8 @@ class IndiceDatos:
     def _buscar(self, tabla, columna, valor):
         """(nombre, valor visible, filas) de una categoría citada por la IA, o None si no existe."""
         for nombre, valores in tabla["categorias"].items():
-            if _clave(nombre) != _clave(columna):
+            # Un agente no es un indicador ni un resultado: su carga no se confunde con el total.
+            if _clave(nombre) != _clave(columna) or PATRON_COLUMNA_PERSONA.search(nombre):
                 continue
             buscado = "" if _limpio(valor) == VACIO else _clave(valor)
             for visible in dict.fromkeys(valores):
@@ -198,21 +287,41 @@ class IndiceDatos:
                     return nombre, visible, [i for i, v in enumerate(valores) if v == visible]
         return None
 
-    def _resolver_indicadores(self, pedidos):
-        indicadores = []
+    def indicadores(self, respuesta, grupos):
+        """Conteos por columna que pidió la IA, con el criterio a la vista. Si no hay ninguno válido,
+        salen de los temas de las notas."""
+        pedidos = respuesta.get("indicadores")
+        indicadores, usados = [], set()
         for pedido in pedidos if isinstance(pedidos, list) else []:
             if not isinstance(pedido, dict) or not _limpio(pedido.get("etiqueta")):
                 continue
             for tabla in self.tablas:
                 hallado = self._buscar(tabla, pedido.get("columna"), pedido.get("valor"))
-                if hallado:
-                    cantidad = len(hallado[2])
+                if hallado and hallado[:2] not in usados:
+                    usados.add(hallado[:2])
                     indicadores.append({
-                        "etiqueta": _limpio(pedido["etiqueta"])[:80],
-                        "cantidad": cantidad,
-                        "pct": round(cantidad * 100 / tabla["filas"], 1),
+                        "etiqueta": f"{_limpio(pedido['etiqueta'])[:80]} ({hallado[0]}: {hallado[1]})",
+                        "cantidad": len(hallado[2]),
+                        "pct": round(len(hallado[2]) * 100 / tabla["filas"], 1),
                     })
+                if hallado:
                     break
+        if indicadores or not grupos:
+            return indicadores[:MAX_INDICADORES]
+        total = sum(t["leidas"] for t in self.tablas if any(t["notas"]))
+        for grupo in grupos:
+            if grupo["criterio"] == SEGUN_NOTAS and grupo["titulo"] != SIN_DEFINIR:
+                indicadores.append({
+                    "etiqueta": f"{grupo['titulo']} ({SEGUN_NOTAS})",
+                    "cantidad": grupo["base"],
+                    "pct": round(grupo["base"] * 100 / total, 1),
+                })
+        # Sin porcentaje: el de la tabla es sobre el grupo y aquí se leería como sobre el total.
+        indicadores += [
+            {"etiqueta": t["tema"], "cantidad": t["cantidad"], "pct": None}
+            for t in grupos[0]["temas"]
+            if t["tema"] not in (SITUACIONES, SIN_NOTA)
+        ]
         return indicadores[:MAX_INDICADORES]
 
     def _filas(self, identificadores, numero_tabla):
@@ -248,8 +357,9 @@ class IndiceDatos:
             temas = [
                 {
                     "id": _limpio(t.get("id")),
-                    "tema": _limpio(t.get("tema"))[:200],
-                    "detalle": _limpio(t.get("detalle"))[:MAX_CHARS_DETALLE],
+                    "tema": _nombre_tema(t.get("tema")),
+                    "detalle": cuidar_idioma(_limpio(t.get("detalle"))[:MAX_CHARS_DETALLE]),
+                    "contesto": _clave(t.get("contesto")),
                     "notas": list(t["notas"]),
                 }
                 for t in crudos
@@ -267,7 +377,7 @@ class IndiceDatos:
                     "criterio": f"{hallado[0]}: {hallado[1]}",
                     "filtro": hallado[:2],
                     "base": {f for f in hallado[2] if f < self.tablas[numero]["leidas"]},
-                    "temas": [dict(t, propio=True) for t in temas],
+                    "temas": temas,
                 })
             else:
                 entrada["sueltos"] += temas
@@ -292,7 +402,7 @@ class IndiceDatos:
                         "temas": [],
                     })
                 for plan in filtrados:
-                    plan["temas"] += [dict(t, notas=list(t["notas"]), propio=False) for t in entrada["sueltos"]]
+                    plan["temas"] += [dict(t, notas=list(t["notas"])) for t in entrada["sueltos"]]
                 planes += [p for p in filtrados if p["base"]]
             else:
                 planes.append({
@@ -301,7 +411,7 @@ class IndiceDatos:
                     "criterio": "con nota registrada",
                     "filtro": None,
                     "base": {f for f, nota in enumerate(tabla["notas"][: tabla["leidas"]]) if nota},
-                    "temas": [dict(t, propio=True) for t in entrada["sueltos"]],
+                    "temas": entrada["sueltos"],
                 })
         planes = [p for p in planes if p["base"]]
         self._sumar_extra(planes, extra)
@@ -318,14 +428,14 @@ class IndiceDatos:
             if not grupo.isdecimal() or not 1 <= int(grupo) <= len(planes):
                 continue
             plan = planes[int(grupo) - 1]
-            identificador, nombre = _limpio(tema.get("id")), _limpio(tema.get("tema"))[:200]
+            identificador, nombre = _limpio(tema.get("id")), _nombre_tema(tema.get("tema"))
             existente = next((t for t in plan["temas"] if identificador and t["id"] == identificador), None)
             if existente:
                 existente["notas"] += tema["notas"]
             elif not PATRON_TEMA_VAGO.match(nombre):
                 plan["temas"].append({
-                    "id": "", "tema": nombre, "detalle": _limpio(tema.get("detalle"))[:MAX_CHARS_DETALLE],
-                    "notas": tema["notas"], "propio": True,
+                    "id": "", "tema": nombre, "notas": tema["notas"], "contesto": _clave(tema.get("contesto")),
+                    "detalle": cuidar_idioma(_limpio(tema.get("detalle"))[:MAX_CHARS_DETALLE]),
                 })
 
     def _asignar(self, plan):
@@ -364,8 +474,9 @@ class IndiceDatos:
             return ""
         return "\n".join([
             "En un informe para gerencia quedaron notas sin clasificar. Clasifícalas TODAS, en español.",
-            'Responde SOLO un objeto JSON {"temas": [{"grupo", "id", "tema", "detalle", "notas"}]}. "grupo" es el número '
-            'del grupo y "notas" la lista de identificadores (N1, N2...).',
+            'Responde SOLO un objeto JSON {"temas": [{"grupo", "id", "tema", "detalle", "contesto", "notas"}]}. "grupo" es '
+            'el número del grupo, "contesto" es "sí" si el usuario llegó a atender o "no" si no hubo contacto, y "notas" la '
+            "lista de identificadores (N1, N2...).",
             'Si una nota encaja de verdad en un tema que ya existe, usa su "id". Si no, crea un tema nuevo con "id" vacío.',
             *REGLAS_TEMAS,
             "",
@@ -404,38 +515,58 @@ class IndiceDatos:
             citas.append(cita)
         return "Notas textuales: " + "; ".join(citas) + "."
 
+    def _partes(self, plan):
+        """[(titulo, criterio, base, asignados, libres)]. Sin una columna que diga quién contestó, el grupo
+        se separa por lo que dicen las notas, para que cada porcentaje sea sobre quienes corresponde."""
+        asignados, libres = self._asignar(plan)
+        if plan["filtro"] or not any(tema["contesto"] in ("sí", "no") for tema, _ in asignados):
+            return [(plan["titulo"], plan["criterio"], len(plan["base"]), asignados, libres)]
+        partes = []
+        for valor, titulo in PARTES_CONTACTO:
+            propios = [(t, f) for t, f in asignados if (t["contesto"] if t["contesto"] in ("sí", "no") else "") == valor]
+            sueltas = set() if valor else libres
+            base = sum(len(filas) for _, filas in propios) + len(sueltas)
+            if base:
+                partes.append((titulo, SEGUN_NOTAS, base, propios, sueltas))
+        return partes
+
+    def _resolver_inconsistencias(self, pedidos):
+        halladas = []
+        for pedido in pedidos if isinstance(pedidos, list) else []:
+            if not isinstance(pedido, dict) or not isinstance(pedido.get("notas"), list) or not _limpio(pedido.get("tema")):
+                continue
+            citados = {n for n in map(str, pedido["notas"]) if n in self.grupos}
+            if citados:
+                halladas.append({
+                    "tema": _nombre_tema(pedido["tema"]),
+                    "detalle": cuidar_idioma(_limpio(pedido.get("detalle"))[:MAX_CHARS_DETALLE]),
+                    "cantidad": sum(len(self.grupos[n]["filas"]) for n in citados),
+                })
+        return halladas
+
     def resolver(self, respuesta, extra=None):
         """Convierte lo que clasificó la IA (más la segunda pasada, `extra`) en cifras. Los temas de cada
         grupo suman siempre la base: lo que la IA no clasificó se cita y lo que no tiene nota se explica."""
-        cifras, ajenas, grupos = {}, {}, []
+        grupos = []
         for plan in self._planes(respuesta, extra):
-            notas, total = self.tablas[plan["tabla"]]["notas"], len(plan["base"])
-            asignados, libres = self._asignar(plan)
-
-            def fila_tema(tema, detalle, cantidad):
-                return {"tema": tema, "detalle": detalle, "cantidad": cantidad, "pct": round(cantidad * 100 / total, 1)}
-
-            temas = []
-            for tema, filas in asignados:
-                resuelto = fila_tema(tema["tema"], tema["detalle"], len(filas))
-                temas.append(resuelto)
-                if tema["id"] and tema["propio"]:
-                    cifras.setdefault(tema["id"], f"{len(filas)} ({formato_pct(resuelto['pct'])})")
-                elif tema["id"]:
-                    ajenas.setdefault(tema["id"], []).append((len(filas), resuelto["pct"]))
-            sin_nota = {f for f in libres if not notas[f]}
-            if libres - sin_nota:
-                temas.append(fila_tema("Situaciones puntuales", self._citar(plan, libres - sin_nota), len(libres - sin_nota)))
-            temas.sort(key=lambda t: -t["cantidad"])
-            if sin_nota:
-                temas.append(fila_tema("Sin nota escrita en el archivo", self._explicar_sin_nota(plan, sin_nota), len(sin_nota)))
-            grupos.append({"titulo": plan["titulo"], "criterio": plan["criterio"], "base": total, "temas": temas})
-
-        for identificador, partes in ajenas.items():
-            # Repartido entre varios grupos no hay un porcentaje único: se cita solo la cantidad.
-            cantidad = sum(n for n, _ in partes)
-            texto = f"{cantidad} ({formato_pct(partes[0][1])})" if len(partes) == 1 else str(cantidad)
-            cifras.setdefault(identificador, texto)
+            notas = self.tablas[plan["tabla"]]["notas"]
+            for titulo, criterio, total, asignados, libres in self._partes(plan):
+                temas = [(t["tema"], t["detalle"], len(filas)) for t, filas in asignados]
+                sin_nota = {f for f in libres if not notas[f]}
+                if libres - sin_nota:
+                    temas.append((SITUACIONES, self._citar(plan, libres - sin_nota), len(libres - sin_nota)))
+                temas.sort(key=lambda t: -t[2])
+                if sin_nota:
+                    temas.append((SIN_NOTA, self._explicar_sin_nota(plan, sin_nota), len(sin_nota)))
+                grupos.append({
+                    "titulo": titulo,
+                    "criterio": criterio,
+                    "base": total,
+                    "temas": [
+                        {"tema": tema, "detalle": detalle, "cantidad": n, "pct": round(n * 100 / total, 1)}
+                        for tema, detalle, n in temas
+                    ],
+                })
         alcance = []
         for tabla in self.tablas if grupos else []:
             if tabla["leidas"] < tabla["filas"]:
@@ -445,18 +576,6 @@ class IndiceDatos:
                 )
         return {
             "notas": grupos,
-            "indicadores": self._resolver_indicadores(respuesta.get("indicadores")),
+            "inconsistencias": self._resolver_inconsistencias(respuesta.get("inconsistencias")),
             "alcance_notas": " ".join(alcance),
-            "cifras": cifras,
         }
-
-
-def aplicar_cifras(analisis, cifras):
-    """Cambia las marcas [[T1]] del texto por la cifra exacta del tema."""
-    def cambiar(texto):
-        return PATRON_MARCA.sub(lambda m: cifras.get(m.group(1), "varios"), texto)
-
-    return {
-        clave: [cambiar(x) for x in valor] if isinstance(valor, list) else cambiar(valor)
-        for clave, valor in analisis.items()
-    }

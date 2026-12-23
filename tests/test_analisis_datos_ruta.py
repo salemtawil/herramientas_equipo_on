@@ -1,7 +1,9 @@
 import io
 import json
+import re
 import unittest
 from datetime import datetime, timedelta
+from html import unescape
 from unittest.mock import patch
 
 from app import app
@@ -176,41 +178,66 @@ class InformeEjecutivoTests(unittest.TestCase):
         html = self.informe(datos({"resumen": "R"})).get_data(as_text=True)
         self.assertRegex(html, r"<title>Informe ejecutivo - a - \d{4}-\d\d-\d\d \d\d\.\d\d\.\d\d</title>")
 
-    def test_flujo_completo_cuenta_las_notas(self):
-        filas = "".join(f"u{i},Sí,En lista de espera\n" for i in range(3)) + "u9,Sí,Cortó la llamada\n" + "".join(f"x{i},No,No contesta\n" for i in range(6))
-        archivo = {"archivos": [(io.BytesIO(("usuario,contesto,notas\n" + filas).encode("utf-8")), "c.csv")]}
-        respuesta = {"conclusion_ejecutiva": "[[T1]] están en espera", "notas": [{
-            "titulo": "Usuarios que contestaron", "columna": "contesto", "valor": "Sí",
-            "temas": [{"id": "T1", "tema": "Lista de espera", "detalle": "Sin cuenta", "notas": ["N1"]}]}]}
-        with patch("tools.analisis_datos.generar_analisis_ia", return_value=respuesta) as ia:
-            html = AnalisisDatosRutaTests.post(self, archivo)
-        self.assertIn("En lista de espera", ia.call_args_list[0].args[0])
-        self.assertIn("3 (75,0 %) están en espera", html)
-        self.assertIn("Lista de espera", html)
-        self.assertIn("**Lista de espera**: 3 (75,0 %)", html)  # también en el .md
+    ARCHIVO = "contesto,notas\nSí,En lista de espera\nSí,Perdió el enlace\nNo,No contesta\n"
+    CLASIFICACION = {"notas": [
+        {"titulo": "Contestaron", "columna": "contesto", "valor": "Sí", "temas": [
+            {"id": "T1", "tema": "En espera", "detalle": "Sin cuenta", "notas": ["N1"]},
+            {"id": "T3", "tema": "Recuperar enlace", "detalle": "Pide el enlace", "notas": ["N2"]}]},
+        {"titulo": "Sin respuesta", "columna": "contesto", "valor": "No", "temas": [{"id": "T2", "tema": "No atendió", "notas": ["N3"]}]}]}
+    INCOMPLETA = {"notas": [dict(CLASIFICACION["notas"][0], temas=CLASIFICACION["notas"][0]["temas"][:1]), CLASIFICACION["notas"][1]]}
+    TEXTO = {"conclusion_ejecutiva": "De 3 usuarios, 1 (50,0 %) está en espera."}
 
-    def flujo_con_pendiente(self, *respuestas):
-        archivo = {"archivos": [(io.BytesIO("contesto,notas\nSí,En lista de espera\nSí,Perdió el enlace\nNo,No contesta\n".encode()), "c.csv")]}
+    def flujo(self, *respuestas):
+        archivo = {"archivos": [(io.BytesIO(self.ARCHIVO.encode()), "c.csv")]}
         with patch("tools.analisis_datos.generar_analisis_ia", side_effect=respuestas) as ia:
             return AnalisisDatosRutaTests.post(self, archivo), ia
 
-    PRIMERA = {"resumen": "R", "notas": [
-        {"titulo": "Contestaron", "columna": "contesto", "valor": "Sí", "temas": [{"id": "T1", "tema": "En espera", "notas": ["N1"]}]},
-        {"titulo": "Sin respuesta", "columna": "contesto", "valor": "No", "temas": [{"id": "T2", "tema": "No atendió", "notas": ["N3"]}]}]}
+    def test_primero_clasifica_y_luego_redacta_con_los_totales(self):
+        html, ia = self.flujo(self.CLASIFICACION, self.TEXTO)
+        clasificar, redactar = (c.args[0] for c in ia.call_args_list)
+        self.assertIn("En lista de espera", clasificar)
+        self.assertNotIn("En lista de espera", redactar)
+        self.assertIn('"tema": "En espera"', redactar)
+        self.assertIn("1 (50,0 %) está en espera", html)
+        self.assertIn("**En espera**: 1 (50,0 %)", html)  # también en el .md
+        self.assertNotIn("Revisa estas cifras", html)
+
+    def test_anexo_no_cita_frases_sueltas_de_las_notas(self):
+        self.ARCHIVO = "contesto,notas\nSí,En lista de espera\nSí,Perdió el enlace\n" + "No,No contesta\n" * 9
+        html, _ = self.flujo(self.CLASIFICACION, self.TEXTO)
+        informe = self.informe(unescape(re.search(r'name="datos" value="([^"]*)"', html).group(1))).get_data(as_text=True)
+        self.assertIn("No (9) · Sí (2)", informe)
+        self.assertNotIn("No contesta (9)", informe)
+        self.assertIn("Total de registros", informe)
+
+    def test_avisa_de_cifras_que_no_salen_de_los_datos(self):
+        html, _ = self.flujo(self.CLASIFICACION, {"conclusion_ejecutiva": "Hubo 27 usuarios sin respuesta."})
+        self.assertIn("Revisa estas cifras", html)
+        self.assertIn("Hubo 27 usuarios sin respuesta.", html)
 
     def test_segunda_pasada_a_la_ia_por_lo_que_falto(self):
-        html, ia = self.flujo_con_pendiente(
-            self.PRIMERA, {"temas": [{"grupo": 1, "id": "", "tema": "Recuperar enlace", "detalle": "Pide el enlace", "notas": ["N2"]}]})
-        self.assertEqual(ia.call_count, 2)
-        self.assertIn("Recuperar enlace", html)
+        html, ia = self.flujo(self.INCOMPLETA, {"temas": [
+            {"grupo": 1, "id": "", "tema": "Enlace perdido", "detalle": "Pide el enlace", "notas": ["N2"]}]}, self.TEXTO)
+        self.assertEqual(ia.call_count, 3)
+        self.assertIn("Enlace perdido", html)
         self.assertNotIn("Situaciones puntuales", html)
 
     def test_si_falla_la_segunda_pasada_el_analisis_sale_igual(self):
-        html, _ = self.flujo_con_pendiente(self.PRIMERA, ValueError("Límite por minuto"))
-        self.assertIn("En espera", html)
+        html, _ = self.flujo(self.INCOMPLETA, ValueError("Límite por minuto"), self.TEXTO)
         self.assertIn("Situaciones puntuales", html)
         self.assertIn("Perdió el enlace", html)
         self.assertNotIn("Límite por minuto", html)
+
+    def test_si_falla_la_redaccion_quedan_las_notas_y_se_avisa(self):
+        html, _ = self.flujo(self.CLASIFICACION, ValueError("Límite por minuto"))
+        self.assertIn("En espera", html)
+        self.assertIn("no alcanzó a redactar", html)
+        self.assertNotIn("Ver informe ejecutivo", html)
+
+    def test_indicador_sin_porcentaje(self):
+        analisis = {"resumen": "R", "indicadores": [{"etiqueta": "Interesados", "cantidad": 4, "pct": None}]}
+        html = self.informe(datos(analisis)).get_data(as_text=True)
+        self.assertRegex(html, r'kpi__valor">4</span>')
 
     def test_get_informe_redirige(self):
         r = self.client.get("/analisis-datos/informe")

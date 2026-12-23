@@ -19,8 +19,9 @@ from utils.analisis_datos import (
     muestra_texto,
     parsear_analisis,
     perfilar_tabla,
+    sin_valores,
 )
-from utils.analisis_notas import IndiceDatos, aplicar_cifras, formato_pct
+from utils.analisis_notas import IndiceDatos, cifras_sin_respaldo, formato_pct
 from utils.chatwoot_reportes import _timezone
 from utils.errores import mensaje_error_publico
 from utils.ia_chat import (
@@ -38,7 +39,8 @@ logger = logging.getLogger(__name__)
 # Vercel corta la función a los 60 s: la IA recibe lo que queda hasta ~50 s, y como mínimo 10 s.
 LIMITE_SEGUNDOS = 50
 TIMEOUT_MINIMO_IA = 10
-MINIMO_SEGUNDA_PASADA = 15
+# La segunda pasada por notas sin clasificar solo se hace si después queda tiempo para redactar.
+RESERVA_REDACCION = 20
 # Igual que la Auditoría de chats (tools/auditoria_chats.py: RAZONAMIENTO_DEFECTO).
 RAZONAMIENTO_DEFECTO = "low"
 SISTEMA_ANALISTA = "Eres un analista de datos senior. Respondes en español, con cifras exactas y sin inventar."
@@ -99,17 +101,20 @@ def generar_analisis_ia(prompt, segundos_usados=0):
     raise ValueError("La IA no pudo hacer el análisis.")
 
 
-def _clasificar_pendientes(indice, respuesta, segundos_usados):
-    """Segunda consulta, corta, por las notas que la IA dejó sin tema. Si no hay tiempo o falla, el
-    análisis sale igual y esas notas se citan textuales."""
-    prompt = indice.prompt_pendientes(respuesta)
-    if not prompt or LIMITE_SEGUNDOS - segundos_usados < MINIMO_SEGUNDA_PASADA:
+def _clasificar_notas(indice, pregunta, contexto, avisos, transcurrido):
+    """Primer paso: la IA dice el tema de cada nota y el servidor cuenta. Devuelve None si no hay notas."""
+    if not indice.tiene_notas:
         return None
-    try:
-        return generar_analisis_ia(prompt, segundos_usados=segundos_usados)
-    except Exception:
-        logger.warning("No se pudieron clasificar las notas pendientes", exc_info=True)
-        return None
+    avisos.extend(indice.avisos)
+    respuesta = generar_analisis_ia(indice.prompt_notas(pregunta, contexto, avisos), segundos_usados=transcurrido())
+    extra = None
+    pendientes = indice.prompt_pendientes(respuesta)
+    if pendientes and LIMITE_SEGUNDOS - transcurrido() >= RESERVA_REDACCION + TIMEOUT_MINIMO_IA:
+        try:
+            extra = generar_analisis_ia(pendientes, segundos_usados=transcurrido() + RESERVA_REDACCION)
+        except Exception:
+            logger.warning("No se pudieron clasificar las notas pendientes; se citan textuales", exc_info=True)
+    return indice.resolver(respuesta, extra)
 
 
 @analisis_datos_bp.route("/analisis-datos", methods=["GET", "POST"])
@@ -136,29 +141,58 @@ def index():
             contexto["avisos"] = lectura["avisos"]
             perfiles = [perfilar_tabla(t["nombre"], t["df"]) for t in lectura["tablas"]]
             indice = IndiceDatos(lectura["tablas"], perfiles)
-            # Con notas, el espacio del prompt rinde más en ellas que en filas de muestra.
-            filas_muestra = 10 if indice.tiene_notas else MAX_FILAS_MUESTRA
-            muestras = {t["nombre"]: muestra_texto(t["df"], filas_muestra) for t in lectura["tablas"]}
+            # Con notas no van filas sueltas: la IA redacta con los totales ya contados.
+            muestras = {} if indice.tiene_notas else {
+                t["nombre"]: muestra_texto(t["df"], MAX_FILAS_MUESTRA) for t in lectura["tablas"]
+            }
             contexto["perfiles"] = perfiles
             contexto["procesado"] = True
 
             if perfiles or lectura["textos"]:
-                prompt = construir_prompt(
-                    perfiles,
-                    muestras,
-                    lectura["textos"],
-                    contexto["pregunta"],
-                    contexto["contexto_usuario"],
-                    avisos=contexto["avisos"],
-                    indice=indice,
-                )
+                def transcurrido():
+                    return time.monotonic() - inicio
+
                 try:
-                    respuesta = generar_analisis_ia(prompt, segundos_usados=time.monotonic() - inicio)
-                    extra = _clasificar_pendientes(indice, respuesta, time.monotonic() - inicio)
-                    calculado = indice.resolver(respuesta, extra)
-                    analisis = aplicar_cifras(parsear_analisis(respuesta), calculado.pop("cifras"))
-                    analisis.update(calculado)
-                    if any(analisis.values()):
+                    resultado = _clasificar_notas(
+                        indice, contexto["pregunta"], contexto["contexto_usuario"], contexto["avisos"], transcurrido
+                    )
+                    prompt = construir_prompt(
+                        perfiles,
+                        muestras,
+                        lectura["textos"],
+                        contexto["pregunta"],
+                        contexto["contexto_usuario"],
+                        avisos=contexto["avisos"],
+                        indice=indice,
+                        resultado=resultado,
+                    )
+                    try:
+                        if resultado and LIMITE_SEGUNDOS - transcurrido() < TIMEOUT_MINIMO_IA:
+                            raise ValueError("La clasificación de las notas tardó demasiado.")
+                        respuesta = generar_analisis_ia(prompt, segundos_usados=transcurrido())
+                    except Exception as exc:
+                        if not (resultado and resultado["notas"]):
+                            raise
+                        logger.warning("Notas clasificadas, pero falló la redacción", exc_info=True)
+                        respuesta = {}
+                        contexto["advertencia"] = mensaje_error_publico(
+                            exc, "La IA clasificó las notas pero no alcanzó a redactar el informe; vuelve a analizar"
+                        )
+                    analisis = parsear_analisis(respuesta)
+                    redactado = any(analisis.values())
+                    dudosas = cifras_sin_respaldo(analisis, prompt) if perfiles else []
+                    if dudosas:
+                        contexto["avisos"].append(
+                            "Revisa estas cifras antes de enviar el informe; no salen directamente de los datos: "
+                            + " · ".join(f"«{frase[:200]}»" for frase in dudosas[:5])
+                        )
+                    grupos = resultado["notas"] if resultado else []
+                    analisis.update(
+                        notas=grupos,
+                        alcance_notas=resultado["alcance_notas"] if resultado else "",
+                        indicadores=indice.indicadores(respuesta, grupos),
+                    )
+                    if redactado or grupos:
                         contexto["analisis"] = analisis
                     else:
                         contexto["advertencia"] = (
@@ -175,10 +209,11 @@ def index():
             ]
             archivos = list(dict.fromkeys(archivos))
             contexto["nombre_md"] = nombre_informe(archivos, _ahora(), "Análisis de datos") + ".md"
-            if contexto["analisis"]:
+            # Sin la redacción el informe para gerencia quedaría a medias.
+            if contexto["analisis"] and any(contexto["analisis"].get(clave) for clave, _ in SECCIONES):
                 contexto["datos_informe"] = datos_informe(
                     contexto["analisis"],
-                    perfiles,
+                    [sin_valores(p, t, personas=True) for p, t in zip(perfiles, indice.tablas)],
                     archivos,
                     contexto["pregunta"],
                     contexto["contexto_usuario"],
@@ -311,7 +346,7 @@ def _sanear_notas(notas):
 
 def _sanear_indicadores(indicadores):
     return [
-        (_texto(i.get("etiqueta"), 80), f"{_entero(i.get('cantidad'))} ({_porcentaje(i.get('pct'))})")
+        (_texto(i.get("etiqueta"), 200), str(_entero(i.get("cantidad"))) + (f" ({_porcentaje(i['pct'])})" if i.get("pct") is not None else ""))
         for i in _dicts(indicadores)
         if i.get("etiqueta")
     ]
@@ -351,7 +386,7 @@ def leer_datos_informe(texto):
 def _kpis_informe(datos):
     perfiles = datos["perfiles"]
     if datos["indicadores"]:
-        return [("Registros", sum(p["filas"] for p in perfiles))] + datos["indicadores"]
+        return [("Total de registros", sum(p["filas"] for p in perfiles))] + datos["indicadores"]
     celdas = sum(p["filas"] * p["columnas"] for p in perfiles)
     vacias = sum(c["vacios"] for p in perfiles for c in p["detalle"])
     kpis = [

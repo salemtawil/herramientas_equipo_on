@@ -17,7 +17,7 @@ from xml.etree import ElementTree
 import pandas as pd
 
 from tools.informe_semanal_cs import decodificar_texto, extract_text_from_pdf
-from utils.analisis_notas import REGLAS_TEMAS, formato_pct
+from utils.analisis_notas import PATRON_COLUMNA_PERSONA, cuidar_idioma, formato_pct
 from utils.errores import mensaje_error_publico
 from utils.ia_chat import IARespuestaError, _parsear_contenido
 
@@ -346,37 +346,55 @@ INSTRUCCIONES_TONO = [
 ]
 INSTRUCCIONES_INDICADORES = (
     '"indicadores": lista de 3 a 5 objetos {"etiqueta", "columna", "valor"} con los conteos más útiles para gerencia, '
-    "por ejemplo cuántos contestaron. Usa el nombre exacto de una columna y uno de sus valores; la app calcula la cifra."
+    "por ejemplo cuántos contestaron. Usa el nombre exacto de una columna y uno de sus valores; la app calcula la cifra. "
+    "La etiqueta describe solo ese valor, nunca el total. No uses columnas de agentes; si ninguna sirve, lista vacía."
 )
-INSTRUCCIONES_NOTAS = [
-    "Las notas son lo que anotó quien atendió a cada usuario: léelas todas, son lo más importante del informe. "
-    "Cada línea es: identificador ×cantidad de registros [datos del registro] nota.",
-    '"notas": lista de grupos {"titulo", "columna", "valor", "temas"}. Reparte los registros por UNA sola '
-    "columna, la que diga si el usuario contestó o en qué quedó, con un grupo por cada valor (nombre de columna y valor "
-    "exactos); el primero, los que sí contestaron. Si ninguna columna sirve, un solo grupo con columna y valor vacíos. No "
-    "hagas un grupo aparte de situaciones adicionales: números inexistentes, errores de mensajería y similares son temas "
-    "dentro del grupo de esos registros. Las notas que contradicen las casillas van en calidad_datos.",
-    'Cada tema es {"id": "T1", "tema", "detalle", "notas": ["N1", "N7"]}, con id único en todo el informe. Usa los '
-    "temas que hagan falta y pon TODAS las notas del grupo, cada una en un solo tema; antes de responder revisa que "
-    "ningún identificador quede fuera.",
-    *REGLAS_TEMAS,
-    "En los que no contestaron distingue lo que dicen las notas: no atendió, buzón de voz, cortó, número inexistente, "
-    "error de mensajería. No les atribuyas motivos (falta de interés, cuenta cerrada) que sus notas no digan.",
-    "No cuentes las notas: la app calcula cantidad y porcentaje de cada tema. Para citar la cifra de un tema en cualquier "
-    "texto escribe su marca, por ejemplo «[[T1]] de los usuarios que contestaron no tienen cuenta activa»; la app la "
-    "cambia por «10 (41,7 %)». Cita así los temas principales en conclusion_ejecutiva, hallazgos y conclusiones.",
+INSTRUCCIONES_RESULTADO = [
+    "Los resultados de las notas ya están clasificados y contados: son la parte más importante del informe. Usa "
+    "exactamente esas cantidades y porcentajes, y di sobre qué grupo es cada porcentaje. No sumes temas, no calcules "
+    "cifras nuevas ni des un total distinto del de su tema.",
+    "No atribuyas motivos (falta de interés, cuenta cerrada) a los usuarios con los que no hubo contacto. Si hay casos "
+    "pendientes por idioma, preséntalos como una segunda llamada por hacer, nunca como barrera ni rechazo.",
+    "Si hay inconsistencias entre las notas y las casillas, explícalas en calidad_datos.",
 ]
 
 
-def construir_prompt(perfiles, muestras, textos, pregunta="", contexto="", avisos=None, indice=None):
+def _resultado_para_prompt(resultado):
+    grupos = [
+        {
+            "grupo": g["titulo"],
+            "registros": g["base"],
+            "criterio": g["criterio"],
+            "temas": [
+                {"tema": t["tema"], "registros": t["cantidad"], "porcentaje": formato_pct(t["pct"]), "detalle": t["detalle"][:600]}
+                for t in g["temas"]
+            ],
+        }
+        for g in resultado["notas"]
+    ]
+    datos = {"grupos": grupos, "inconsistencias": resultado["inconsistencias"]}
+    return json.dumps(datos, ensure_ascii=False) + (f"\n{resultado['alcance_notas']}" if resultado["alcance_notas"] else "")
+
+
+def sin_valores(perfil, tabla, personas):
+    """Sin los valores frecuentes de las notas: una frase repetida («No contestó») no es el total de su tema."""
+    def ocultar(col):
+        return col["nombre"] in tabla["columnas_nota"] or (not personas and PATRON_COLUMNA_PERSONA.search(col["nombre"]))
+
+    return dict(perfil, detalle=[dict(c, top=[]) if ocultar(c) else c for c in perfil["detalle"]])
+
+
+def construir_prompt(perfiles, muestras, textos, pregunta="", contexto="", avisos=None, indice=None, resultado=None):
     """Prompt para la IA, nunca más largo que MAX_PROMPT_CHARS. Los perfiles (cifras exactas) tienen
-    prioridad hasta el 70 % del tope; con lo que queda van los cruces, las notas (`indice`, un
-    IndiceDatos), las muestras y luego los textos.
+    prioridad hasta el 70 % del tope; con lo que queda van los cruces (de `indice`, un
+    IndiceDatos), las notas ya contadas (`resultado`, de IndiceDatos.resolver), las muestras y los textos.
     Cada recorte se agrega a `avisos` para mostrarlo en la página."""
     avisos = avisos if avisos is not None else []
     con_notas = bool(indice and indice.tiene_notas)
     con_categorias = bool(indice and indice.tiene_categorias)
-    extras = ["indicadores"] * con_categorias + ["notas"] * con_notas
+    # La carga de cada agente no aporta a un informe de gestión con usuarios, salvo que se pregunte por ella.
+    personas = not con_notas or bool(PATRON_COLUMNA_PERSONA.search(pregunta or ""))
+    extras = ["indicadores"] * con_categorias
     claves = ", ".join(f'"{clave}"' for clave in [c for c, _ in SECCIONES] + extras)
     cabecera = [
         "Analiza los datos que subió el usuario y responde en español.",
@@ -396,23 +414,24 @@ def construir_prompt(perfiles, muestras, textos, pregunta="", contexto="", aviso
     ]
     if con_categorias:
         cabecera.append(INSTRUCCIONES_INDICADORES)
-    if con_notas:
-        cabecera.extend(INSTRUCCIONES_NOTAS)
+    if resultado:
+        cabecera.extend(INSTRUCCIONES_RESULTADO)
     if contexto:
         cabecera.append(f"Contexto del usuario: {contexto[:500]}")
     cabecera.append(f"Pregunta del usuario: {(pregunta or '(ninguna)')[:2000]}")
     partes = ["\n".join(cabecera)]
+    if con_notas:
+        perfiles = [sin_valores(p, t, personas) for p, t in zip(perfiles, indice.tablas)]
     if perfiles:
         cupo_perfil = int(MAX_PROMPT_CHARS * 0.7) // len(perfiles)
         bloques = [_perfil_para_prompt(perfil, cupo_perfil, avisos) for perfil in perfiles]
         partes.append("## Perfil calculado de cada tabla (JSON)\n" + "\n".join(bloques))
     if con_categorias:
-        cruces = indice.bloque_cruces(int(MAX_PROMPT_CHARS * 0.1))
+        cruces = indice.bloque_cruces(int(MAX_PROMPT_CHARS * 0.1), personas)
         if cruces:
             partes.append("## Cruces exactos entre columnas (cantidad de registros)\n" + cruces)
-    if con_notas:
-        libre = max(MAX_PROMPT_CHARS - len("\n\n".join(partes)) - 400, 0)
-        partes.append(indice.bloque_notas(int(libre * (0.6 if textos else 0.9)), avisos))
+    if resultado:
+        partes.insert(1, "## Resultados de las notas (JSON, cifras exactas)\n" + _resultado_para_prompt(resultado))
     base = "\n\n".join(partes)
 
     disponible = max(MAX_PROMPT_CHARS - len(base) - 200, 0)
@@ -437,7 +456,7 @@ def _frase(valor):
     """La IA a veces devuelve {"titulo": ..., "detalle": ...} en vez de un texto."""
     if isinstance(valor, dict):
         return ": ".join(str(v).strip() for v in valor.values() if isinstance(v, (str, int, float)) and str(v).strip())
-    return str(valor).strip()
+    return cuidar_idioma(str(valor).strip())
 
 
 def parsear_analisis(texto):
@@ -454,7 +473,8 @@ def parsear_analisis(texto):
     for clave, _ in SECCIONES:
         valor = data.get(clave)
         if clave in SECCIONES_TEXTO:
-            analisis[clave] = str(valor or "").strip() if not isinstance(valor, list) else "\n".join(map(str, valor))
+            texto_seccion = "\n".join(map(str, valor)) if isinstance(valor, list) else str(valor or "").strip()
+            analisis[clave] = cuidar_idioma(texto_seccion)
         elif isinstance(valor, list):
             analisis[clave] = [x for x in map(_frase, valor) if x]
         else:
@@ -466,11 +486,16 @@ def _celda_md(valor):
     return "" if valor is None else str(valor).replace("|", "\\|")
 
 
+def texto_indicador(indicador):
+    pct = indicador.get("pct")
+    return f"{indicador['cantidad']}" + (f" ({formato_pct(pct)})" if pct is not None else "")
+
+
 def _notas_md(analisis):
     lineas = []
     if analisis.get("indicadores"):
         lineas += ["## Indicadores clave", ""]
-        lineas += [f"- {i['etiqueta']}: {i['cantidad']} ({formato_pct(i['pct'])})" for i in analisis["indicadores"]]
+        lineas += [f"- {i['etiqueta']}: {texto_indicador(i)}" for i in analisis["indicadores"]]
         lineas.append("")
     if analisis.get("notas"):
         lineas += ["## Principales hallazgos de las notas", ""]
