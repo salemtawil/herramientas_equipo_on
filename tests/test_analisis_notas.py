@@ -60,6 +60,19 @@ class NotasPromptTests(unittest.TestCase):
         self.assertIn("receptividad", prompt)
         self.assertIn("agentes", prompt)
 
+    def test_segunda_nota_viaja_junto_a_la_primera(self):
+        df = tabla_contactos()
+        df["Nota 2"] = [None] * 99 + ["En inglés explicó que su cuenta fue cerrada"]
+        ind, perfil = indice(df)
+        prompt = construir_prompt([perfil], {}, [], indice=ind)
+        self.assertIn("Notas: No contesta / Nota 2: En inglés explicó que su cuenta fue cerrada", prompt)
+
+    def test_idioma_se_pide_como_segunda_llamada_pendiente(self):
+        ind, perfil = indice()
+        prompt = construir_prompt([perfil], {}, [], indice=ind)
+        self.assertIn("Pendiente de segunda llamada en inglés", prompt)
+        self.assertIn("segunda nota", prompt)
+
     def test_notas_largas_respetan_tope_y_avisan(self):
         df = pd.DataFrame({"Notas": [f"nota número {i} " + "x" * 200 for i in range(2000)]})
         ind, perfil = indice(df)
@@ -95,9 +108,9 @@ class NotasCifrasTests(unittest.TestCase):
     def test_el_servidor_cuenta_y_ordena_los_temas(self):
         grupo = self.resolver()["notas"][0]
         self.assertEqual(grupo["base"], 24)
-        self.assertEqual([(t["tema"], t["cantidad"], t["pct"]) for t in grupo["temas"]],
+        self.assertEqual([(t["tema"], t["cantidad"], t["pct"]) for t in grupo["temas"]][:2],
                          [("Sin cuenta activa", 10, 41.7), ("Cortan la llamada", 6, 25.0)])
-        self.assertEqual((grupo["otras"], grupo["sin_nota"]), (4, 4))
+        self.assertEqual(sum(t["cantidad"] for t in grupo["temas"]), 24)
 
     def test_una_nota_no_se_cuenta_dos_veces_ni_fuera_de_la_base(self):
         espera, ajenas = ids_con(self.ind, "espera"), ids_con(self.ind, "No contesta")
@@ -105,16 +118,74 @@ class NotasCifrasTests(unittest.TestCase):
             {"id": "T1", "tema": "A", "notas": espera + ajenas + ["N999", None]},
             {"id": "T2", "tema": "B", "notas": espera},
         ])["notas"][0]
-        self.assertEqual([(t["tema"], t["cantidad"]) for t in grupo["temas"]], [("A", 10)])
+        self.assertEqual([(t["tema"], t["cantidad"]) for t in grupo["temas"]][:1], [("A", 10)])
+        self.assertNotIn("B", [t["tema"] for t in grupo["temas"]])
+        self.assertEqual(sum(t["cantidad"] for t in grupo["temas"]), 24)
 
     def test_columna_inventada_usa_las_filas_con_nota_y_no_el_titulo(self):
         grupo = self.resolver(columna="No existe")["notas"][0]
         self.assertEqual(grupo["base"], 96)
         self.assertNotIn("contestaron", grupo["titulo"])
 
-    def test_situaciones_sueltas_no_muestran_el_resto(self):
-        grupo = self.resolver(titulo="Situaciones adicionales", columna="", valor="")["notas"][0]
-        self.assertEqual((grupo["titulo"], grupo["base"], grupo["otras"]), ("Situaciones adicionales", 96, 0))
+    def test_nunca_sale_otras_notas_se_citan_las_que_faltan(self):
+        tema = [t for t in self.resolver()["notas"][0]["temas"] if t["tema"] == "Situaciones puntuales"][0]
+        self.assertEqual(tema["cantidad"], 4)
+        for nota in ("Solo habla inglés", "Pide el enlace de nuevo", "Olvidó la contraseña", "No le interesa"):
+            self.assertIn(nota, tema["detalle"])
+
+    def test_tema_con_nombre_vago_no_se_acepta(self):
+        grupo = self.resolver(temas=[{"id": "T1", "tema": "Otras notas", "detalle": "d", "notas": ids_con(self.ind, "espera")}])["notas"][0]
+        self.assertNotIn("Otras notas", [t["tema"] for t in grupo["temas"]])
+
+    def test_sin_nota_se_explica_con_las_demas_columnas(self):
+        df = tabla_contactos().assign(SMS=[True] * 22 + [False] * 78)
+        ind, _ = indice(df)
+        ind.bloque_notas(50000, [])
+        grupo = ind.resolver({"notas": [{"columna": "Contestó", "valor": "Sí", "temas": [
+            {"tema": "A", "notas": ids_con(ind, "espera")}]}]})["notas"][0]
+        tema = grupo["temas"][-1]
+        self.assertEqual((tema["tema"], tema["cantidad"]), ("Sin nota escrita en el archivo", 4))
+        self.assertIn("SMS: Sí en 2 (50,0 %) y No en 2 (50,0 %)", tema["detalle"])
+        self.assertNotIn("Ana", tema["detalle"])
+
+    def test_temas_de_un_grupo_aparte_pasan_al_grupo_que_corresponde(self):
+        """Caso real: los errores de mensajería iban en un grupo aparte y quedaban como «otras notas»."""
+        df = tabla_contactos()
+        df.loc[90:, "Notas"] = "Número inexistente"
+        ind, _ = indice(df)
+        ind.bloque_notas(50000, [])
+        r = ind.resolver({"notas": [
+            {"titulo": "Contestaron", "columna": "Contestó", "valor": "Sí", "temas": [{"id": "T1", "tema": "A", "notas": ids_con(ind, "espera")}]},
+            {"titulo": "Sin respuesta", "columna": "Contestó", "valor": "No", "temas": [{"id": "T2", "tema": "No atendió", "notas": ids_con(ind, "No contesta")}]},
+            {"titulo": "Situaciones", "columna": "", "valor": "", "temas": [{"id": "T3", "tema": "Número inválido", "notas": ids_con(ind, "inexistente")}]},
+        ]})
+        self.assertEqual([g["titulo"] for g in r["notas"]], ["Contestaron", "Sin respuesta"])
+        self.assertEqual([(t["tema"], t["cantidad"]) for t in r["notas"][1]["temas"]], [("No atendió", 66), ("Número inválido", 10)])
+        self.assertEqual(r["cifras"]["T3"], "10 (13,2 %)")
+
+    def test_grupos_cubren_todos_los_registros(self):
+        grupos = self.resolver()["notas"]
+        self.assertEqual([(g["titulo"], g["base"]) for g in grupos],
+                         [("Usuarios que contestaron", 24), ("Registros con Contestó: No", 76)])
+
+    def test_segunda_pasada_clasifica_lo_que_falto(self):
+        respuesta = {"notas": [{"titulo": "Contestaron", "columna": "Contestó", "valor": "Sí", "temas": [
+            {"id": "T1", "tema": "Sin cuenta", "detalle": "d", "notas": ids_con(self.ind, "espera")}]}]}
+        prompt = self.ind.prompt_pendientes(respuesta)
+        self.assertIn("Olvidó la contraseña", prompt)
+        self.assertIn("Sin cuenta", prompt)  # los temas que ya existen, para reutilizarlos
+        self.assertNotIn("lista de espera", prompt)
+        extra = {"temas": [
+            {"grupo": 1, "id": "", "tema": "Recuperar acceso", "detalle": "x", "notas": ids_con(self.ind, "contraseña") + ids_con(self.ind, "enlace")},
+            {"grupo": 1, "id": "T1", "notas": ids_con(self.ind, "interesa")},
+            {"grupo": 99, "tema": "Z", "notas": ["N1"]}, "basura"]}
+        temas = {t["tema"]: t["cantidad"] for t in self.ind.resolver(respuesta, extra)["notas"][0]["temas"]}
+        self.assertEqual((temas["Sin cuenta"], temas["Recuperar acceso"]), (11, 2))
+
+    def test_sin_pendientes_no_hay_segunda_pasada(self):
+        todas = [{"id": "T1", "tema": "Todo", "notas": list(self.ind.grupos)}]
+        self.assertEqual(self.ind.prompt_pendientes({"notas": [{"titulo": "x", "temas": todas}]}), "")
+        self.assertEqual(self.ind.prompt_pendientes({"notas": []}), "")
 
     def test_indicadores_se_calculan_en_el_servidor(self):
         r = self.ind.resolver({"indicadores": [

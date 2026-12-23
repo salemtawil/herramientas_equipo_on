@@ -17,7 +17,7 @@ from xml.etree import ElementTree
 import pandas as pd
 
 from tools.informe_semanal_cs import decodificar_texto, extract_text_from_pdf
-from utils.analisis_notas import formato_pct
+from utils.analisis_notas import REGLAS_TEMAS, formato_pct
 from utils.errores import mensaje_error_publico
 from utils.ia_chat import IARespuestaError, _parsear_contenido
 
@@ -351,14 +351,17 @@ INSTRUCCIONES_INDICADORES = (
 INSTRUCCIONES_NOTAS = [
     "Las notas son lo que anotó quien atendió a cada usuario: léelas todas, son lo más importante del informe. "
     "Cada línea es: identificador ×cantidad de registros [datos del registro] nota.",
-    '"notas": lista de grupos {"titulo", "columna", "valor", "temas"}. El primer grupo son los usuarios que sí '
-    "contestaron o fueron contactados, si una columna lo indica (columna y valor exactos). Agrega otro grupo si aporta, y uno "
-    'final con columna y valor vacíos para situaciones adicionales (idioma, números inexistentes, errores de mensajería, '
-    "notas que contradicen las casillas) si las hay.",
-    'Cada tema es {"id": "T1", "tema", "detalle", "notas": ["N1", "N7"]}, con id único en todo el informe. Usa de 3 a 8 '
-    "temas concretos por grupo y pon cada nota en un solo tema del grupo. "
-    '"detalle" son 2 o 3 frases con lo que dijeron los usuarios: motivos, sugerencias, dudas y oportunidades, sin nombres '
-    "ni teléfonos.",
+    '"notas": lista de grupos {"titulo", "columna", "valor", "temas"}. Reparte los registros por UNA sola '
+    "columna, la que diga si el usuario contestó o en qué quedó, con un grupo por cada valor (nombre de columna y valor "
+    "exactos); el primero, los que sí contestaron. Si ninguna columna sirve, un solo grupo con columna y valor vacíos. No "
+    "hagas un grupo aparte de situaciones adicionales: números inexistentes, errores de mensajería y similares son temas "
+    "dentro del grupo de esos registros. Las notas que contradicen las casillas van en calidad_datos.",
+    'Cada tema es {"id": "T1", "tema", "detalle", "notas": ["N1", "N7"]}, con id único en todo el informe. Usa los '
+    "temas que hagan falta y pon TODAS las notas del grupo, cada una en un solo tema; antes de responder revisa que "
+    "ningún identificador quede fuera.",
+    *REGLAS_TEMAS,
+    "En los que no contestaron distingue lo que dicen las notas: no atendió, buzón de voz, cortó, número inexistente, "
+    "error de mensajería. No les atribuyas motivos (falta de interés, cuenta cerrada) que sus notas no digan.",
     "No cuentes las notas: la app calcula cantidad y porcentaje de cada tema. Para citar la cifra de un tema en cualquier "
     "texto escribe su marca, por ejemplo «[[T1]] de los usuarios que contestaron no tienen cuenta activa»; la app la "
     "cambia por «10 (41,7 %)». Cita así los temas principales en conclusion_ejecutiva, hallazgos y conclusiones.",
@@ -475,9 +478,6 @@ def _notas_md(analisis):
             lineas += [f"### {grupo['titulo']}", "", f"Base: {grupo['base']} registros ({grupo['criterio']})", ""]
             for tema in grupo["temas"]:
                 lineas.append(f"- **{tema['tema']}**: {tema['cantidad']} ({formato_pct(tema['pct'])}). {tema['detalle']}".rstrip())
-            for etiqueta, clave in (("Otras notas", "otras"), ("Sin nota registrada", "sin_nota")):
-                if grupo[clave]:
-                    lineas.append(f"- {etiqueta}: {grupo[clave]}")
             lineas.append("")
         if analisis.get("alcance_notas"):
             lineas += [analisis["alcance_notas"], ""]

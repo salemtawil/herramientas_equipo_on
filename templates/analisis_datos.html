@@ -66,8 +66,6 @@
               <p class="small">Base: {{ grupo.base }} registros ({{ grupo.criterio }})</p>
               <ul>
                 {% for tema in grupo.temas %}<li><strong>{{ tema.tema }}: {{ tema.cantidad }} ({{ formato_pct(tema.pct) }})</strong>. {{ tema.detalle }}</li>{% endfor %}
-                {% if grupo.otras %}<li>Otras notas: {{ grupo.otras }}</li>{% endif %}
-                {% if grupo.sin_nota %}<li>Sin nota registrada: {{ grupo.sin_nota }}</li>{% endif %}
               </ul>
             </article>
           {% endfor %}

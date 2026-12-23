@@ -38,6 +38,7 @@ logger = logging.getLogger(__name__)
 # Vercel corta la función a los 60 s: la IA recibe lo que queda hasta ~50 s, y como mínimo 10 s.
 LIMITE_SEGUNDOS = 50
 TIMEOUT_MINIMO_IA = 10
+MINIMO_SEGUNDA_PASADA = 15
 # Igual que la Auditoría de chats (tools/auditoria_chats.py: RAZONAMIENTO_DEFECTO).
 RAZONAMIENTO_DEFECTO = "low"
 SISTEMA_ANALISTA = "Eres un analista de datos senior. Respondes en español, con cifras exactas y sin inventar."
@@ -98,6 +99,19 @@ def generar_analisis_ia(prompt, segundos_usados=0):
     raise ValueError("La IA no pudo hacer el análisis.")
 
 
+def _clasificar_pendientes(indice, respuesta, segundos_usados):
+    """Segunda consulta, corta, por las notas que la IA dejó sin tema. Si no hay tiempo o falla, el
+    análisis sale igual y esas notas se citan textuales."""
+    prompt = indice.prompt_pendientes(respuesta)
+    if not prompt or LIMITE_SEGUNDOS - segundos_usados < MINIMO_SEGUNDA_PASADA:
+        return None
+    try:
+        return generar_analisis_ia(prompt, segundos_usados=segundos_usados)
+    except Exception:
+        logger.warning("No se pudieron clasificar las notas pendientes", exc_info=True)
+        return None
+
+
 @analisis_datos_bp.route("/analisis-datos", methods=["GET", "POST"])
 def index():
     contexto = {
@@ -140,7 +154,8 @@ def index():
                 )
                 try:
                     respuesta = generar_analisis_ia(prompt, segundos_usados=time.monotonic() - inicio)
-                    calculado = indice.resolver(respuesta)
+                    extra = _clasificar_pendientes(indice, respuesta, time.monotonic() - inicio)
+                    calculado = indice.resolver(respuesta, extra)
                     analisis = aplicar_cifras(parsear_analisis(respuesta), calculado.pop("cifras"))
                     analisis.update(calculado)
                     if any(analisis.values()):
@@ -285,20 +300,11 @@ def _sanear_notas(notas):
         ]
         if not temas:
             continue
-        base = _entero(grupo.get("base"))
-        resto = [
-            {"tema": etiqueta, "detalle": "", "cantidad": cantidad, "pct": _porcentaje(cantidad * 100 / base if base else 0)}
-            for etiqueta, cantidad in (
-                ("Otras notas", _entero(grupo.get("otras"))),
-                ("Sin nota registrada", _entero(grupo.get("sin_nota"))),
-            )
-            if cantidad
-        ]
         grupos.append({
             "titulo": _texto(grupo.get("titulo"), 200),
             "criterio": _texto(grupo.get("criterio"), 200),
-            "base": base,
-            "temas": temas + resto,
+            "base": _entero(grupo.get("base")),
+            "temas": temas,
         })
     return grupos
 

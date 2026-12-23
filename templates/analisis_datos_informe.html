@@ -7,7 +7,7 @@
   <title>{{ nombre_archivo or "Informe ejecutivo" }}</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='auditoria_informe.css', v=asset_version('auditoria_informe.css')) }}">
 </head>
-<body class="informe">
+<body class="informe informe--datos">
 {% if error %}
   <nav class="informe-barra" aria-label="Acciones del informe">
     <a href="{{ url_for('analisis_datos.index') }}">← Volver a Análisis de datos</a>
@@ -71,14 +71,14 @@
     <h3{% if not loop.first %} style="margin-top: 1.5rem"{% endif %}>{{ grupo.titulo }}</h3>
     <p class="nota">Base: {{ grupo.base }} registros ({{ grupo.criterio }})</p>
     <table class="tabla">
-      <thead><tr><th>Tema</th><th>Registros</th><th>%</th><th>Qué informan los usuarios</th></tr></thead>
+      <thead><tr><th>Tema</th><th>Registros</th><th>%</th><th>Explicación</th></tr></thead>
       <tbody>
         {% for tema in grupo.temas %}
           <tr>
             <td><strong>{{ tema.tema }}</strong></td>
             <td>{{ tema.cantidad }}</td>
             <td style="white-space: nowrap">{{ tema.pct }}</td>
-            <td>{{ tema.detalle or "—" }}</td>
+            <td>{{ tema.detalle }}</td>
           </tr>
         {% endfor %}
       </tbody>

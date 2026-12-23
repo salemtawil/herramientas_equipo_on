@@ -788,3 +788,11 @@ li {
 .nps-sugerencia h3 {
   margin-bottom: 6px;
 }
+
+/* ---------- Informe ejecutivo de Análisis de datos ---------- */
+/* Un título o su nota de base no quedan solos al final de una hoja. */
+.informe--datos h2,
+.informe--datos h3,
+.informe--datos h3 + .nota {
+  break-after: avoid;
+}

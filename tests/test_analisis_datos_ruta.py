@@ -148,12 +148,11 @@ class InformeEjecutivoTests(unittest.TestCase):
         analisis = {
             "resumen": "R", "alcance_notas": "Alcance de prueba",
             "indicadores": [{"etiqueta": "Contestaron", "cantidad": 24, "pct": 24.0}],
-            "notas": [{"titulo": "Usuarios que contestaron", "criterio": "Contestó: Sí", "base": 24, "otras": 4, "sin_nota": 3,
+            "notas": [{"titulo": "Usuarios que contestaron", "criterio": "Contestó: Sí", "base": 24,
                        "temas": [{"tema": "Sin cuenta activa", "detalle": "En lista de espera", "cantidad": 10, "pct": 41.7}]}],
         }
         html = self.informe(datos(analisis)).get_data(as_text=True)
-        for texto in ("Usuarios que contestaron", "Sin cuenta activa", "41,7 %", "En lista de espera", "Contestaron",
-                      "Otras notas", "Sin nota registrada", "Alcance de prueba"):
+        for texto in ("Usuarios que contestaron", "Sin cuenta activa", "41,7 %", "En lista de espera", "Contestaron", "Alcance de prueba"):
             self.assertIn(texto, html)
 
     def test_informe_notas_manipuladas_no_falla(self):
@@ -185,10 +184,33 @@ class InformeEjecutivoTests(unittest.TestCase):
             "temas": [{"id": "T1", "tema": "Lista de espera", "detalle": "Sin cuenta", "notas": ["N1"]}]}]}
         with patch("tools.analisis_datos.generar_analisis_ia", return_value=respuesta) as ia:
             html = AnalisisDatosRutaTests.post(self, archivo)
-        self.assertIn("En lista de espera", ia.call_args.args[0])
+        self.assertIn("En lista de espera", ia.call_args_list[0].args[0])
         self.assertIn("3 (75,0 %) están en espera", html)
         self.assertIn("Lista de espera", html)
         self.assertIn("**Lista de espera**: 3 (75,0 %)", html)  # también en el .md
+
+    def flujo_con_pendiente(self, *respuestas):
+        archivo = {"archivos": [(io.BytesIO("contesto,notas\nSí,En lista de espera\nSí,Perdió el enlace\nNo,No contesta\n".encode()), "c.csv")]}
+        with patch("tools.analisis_datos.generar_analisis_ia", side_effect=respuestas) as ia:
+            return AnalisisDatosRutaTests.post(self, archivo), ia
+
+    PRIMERA = {"resumen": "R", "notas": [
+        {"titulo": "Contestaron", "columna": "contesto", "valor": "Sí", "temas": [{"id": "T1", "tema": "En espera", "notas": ["N1"]}]},
+        {"titulo": "Sin respuesta", "columna": "contesto", "valor": "No", "temas": [{"id": "T2", "tema": "No atendió", "notas": ["N3"]}]}]}
+
+    def test_segunda_pasada_a_la_ia_por_lo_que_falto(self):
+        html, ia = self.flujo_con_pendiente(
+            self.PRIMERA, {"temas": [{"grupo": 1, "id": "", "tema": "Recuperar enlace", "detalle": "Pide el enlace", "notas": ["N2"]}]})
+        self.assertEqual(ia.call_count, 2)
+        self.assertIn("Recuperar enlace", html)
+        self.assertNotIn("Situaciones puntuales", html)
+
+    def test_si_falla_la_segunda_pasada_el_analisis_sale_igual(self):
+        html, _ = self.flujo_con_pendiente(self.PRIMERA, ValueError("Límite por minuto"))
+        self.assertIn("En espera", html)
+        self.assertIn("Situaciones puntuales", html)
+        self.assertIn("Perdió el enlace", html)
+        self.assertNotIn("Límite por minuto", html)
 
     def test_get_informe_redirige(self):
         r = self.client.get("/analisis-datos/informe")
