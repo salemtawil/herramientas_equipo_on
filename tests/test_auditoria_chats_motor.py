@@ -1680,3 +1680,62 @@ def test_procesando_abandonado_vuelve_a_clasificado_si_ya_tenia_clasificacion():
     store.chats[chat["id"]]["updated_at"] = hace_5_min
     motor.ejecutar_paso(store, lote["id"], ChatwootFalso({}), {"activa": False}, rng=random.Random(0))
     assert store.obtener_chat(chat["id"])["estado"] == "clasificado"
+
+
+def test_muestra_recomendada_segun_el_total():
+    assert motor.muestra_recomendada(0) == 0
+    assert motor.muestra_recomendada(1) == 1
+    assert motor.muestra_recomendada(446) == 80 and motor.muestra_recomendada(700) == 85
+    assert motor.muestra_recomendada(100000) == motor.MUESTRA_BASE == 96
+
+
+def test_lote_con_muestra_recomendada_la_calcula_por_agente(monkeypatch):
+    _ia_ok(monkeypatch)
+    monkeypatch.setattr(motor, "PAGINAS_POR_CONTEO", 2)
+    store = MemoriaAuditoriaStore()
+    lote = _crear(store, chats_por_agente="muestra")
+    assert lote["alcance_detalle"]["muestra_recomendada"] is True
+    assert lote["alcance_detalle"]["periodo_completo"] is True
+    assert "muestra recomendada" in lote["etiqueta"]
+
+    chatwoot = ChatwootFalso({1: list(range(1000, 1300)), 2: [21, 22]})
+    while store.obtener_lote(lote["id"])["estado"] == "muestreando":
+        motor.ejecutar_paso(store, lote["id"], chatwoot, CONFIG_IA, rng=random.Random(0))
+    lote = store.obtener_lote(lote["id"], con_reservas=True)
+    muestra = motor.muestra_recomendada(300)
+    assert lote["agentes_muestreados"] == [
+        {"id": 1, "encontrados": 300, "elegidos": muestra}, {"id": 2, "encontrados": 2, "elegidos": 2},
+    ]
+    assert len(lote["reservas"]["1"]) == 300 - muestra
+
+
+def test_muestra_recomendada_respeta_la_cantidad_propia_de_un_agente():
+    store = MemoriaAuditoriaStore()
+    lote = _crear(store, chats_por_agente="muestra", agentes=[dict(AGENTES[0], chats=5)])
+    motor.ejecutar_paso(store, lote["id"], ChatwootFalso({1: list(range(1000, 1050))}), CONFIG_IA, rng=random.Random(0))
+    assert store.obtener_lote(lote["id"])["agentes_muestreados"] == [{"id": 1, "encontrados": 50, "elegidos": 5}]
+
+
+def test_auditables_estimados_con_lo_leido():
+    assert motor.auditables_estimados(300, 0, 0) == 300  # sin leer nada: todos podrían serlo
+    assert motor.auditables_estimados(300, 100, 0) == 300
+    assert motor.auditables_estimados(300, 50, 250) == 50  # todo leído: exacto
+    assert 60 <= motor.auditables_estimados(300, 20, 80) <= 65
+    assert motor.auditables_estimados(300, 0, 80) >= 1  # aún puede haber alguno sin leer
+
+
+@pytest.mark.parametrize("auditables", [300, 150, 60, 3, 0])
+def test_muestra_recomendada_se_ajusta_a_los_auditables(monkeypatch, auditables):
+    """Los que no cuentan no llegan a la IA ni inflan la muestra: se audita la que toca según los auditables."""
+    llamadas = []
+    monkeypatch.setattr(motor, "completar_json", lambda *a, **k: llamadas.append(1) or _resultado())
+    store = MemoriaAuditoriaStore()
+    lote = _crear(store, chats_por_agente="muestra", agentes=AGENTES[:1])
+    ids = list(range(1000, 1300))
+    cuentan = set(random.Random(1).sample(ids, auditables))
+    pasos = _correr(store, lote["id"], ChatwootFalso({1: ids}, sin_agente=set(ids) - cuentan), maximo=2000)
+    assert pasos[-1]["accion"] == "fin"
+    auditados = sum(1 for c in store.listar_chats(lote["id"]) if c["estado"] == "auditado")
+    esperada = motor.muestra_recomendada(auditables)
+    assert auditados == len(llamadas)
+    assert esperada * 0.9 <= auditados <= max(esperada * 1.15, esperada + 1)

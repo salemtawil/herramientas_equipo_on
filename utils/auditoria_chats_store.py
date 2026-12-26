@@ -171,6 +171,17 @@ class SupabaseAuditoriaStore:
             fila["ia_resultado"] = {"tokens": tokens} if tokens else {}
         return filas
 
+    def estados_de_agente(self, lote_id, agente_id):
+        """Estado de cada chat de un agente en el lote, sin nada más: se consulta con cada chat leído."""
+        filas = self._todas(
+            lambda: self.client.table(TABLA_CHATS)
+            .select("estado")
+            .eq("batch_id", lote_id)
+            .eq("agente_id", agente_id)
+            .order("id")
+        )
+        return [fila["estado"] for fila in filas]
+
     def chats_para_historial(self, desde_iso):
         return self._todas(
             lambda: self.client.table(TABLA_CHATS)
@@ -387,6 +398,9 @@ class MemoriaAuditoriaStore:
 
     def listar_chats(self, lote_id):
         return copy.deepcopy(self._chats_de_lote(lote_id))
+
+    def estados_de_agente(self, lote_id, agente_id):
+        return [c.get("estado") for c in self._chats_de_lote(lote_id) if c.get("agente_id") == agente_id]
 
     def listar_estados_chats(self, lote_id):
         filas = []

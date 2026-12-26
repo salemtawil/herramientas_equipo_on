@@ -1,5 +1,6 @@
 """Motor de lotes de la auditoría de chats: un paso por petición."""
 
+import math
 import random
 import re
 import unicodedata
@@ -55,6 +56,9 @@ CHATS_POR_AGENTE_MAX = 20
 # interacción) y máximo de agentes por lote. El listado avanza de a PAGINAS_POR_CONTEO páginas por paso.
 TOPE_TODOS_LOS_CHATS = 1500
 MAX_AGENTES_TODOS_LOS_CHATS = 15
+# Muestra al azar que da una nota media con un margen de unos ±10 puntos (95 % de confianza): 96 chats para un
+# total muy grande, menos cuando hay pocos (ver muestra_recomendada). Es también el máximo por agente.
+MUESTRA_BASE = 96
 # Análisis previo de auditables: páginas de Chatwoot por pedido y lecturas de chats en paralelo.
 PAGINAS_POR_CONTEO = 15
 MAX_CHATS_POR_ANALISIS = 30
@@ -171,9 +175,15 @@ def crear_lote(
     tz = _obtener_timezone(_timezone())
     detalle = _detalle_pauta(store, detalle, pauta_version)
     todos_los_chats = chats_por_agente == "todos"
+    muestra = chats_por_agente == "muestra"
     if todos_los_chats:
         detalle["todos_los_chats"] = True
         chats_por_agente = TOPE_TODOS_LOS_CHATS
+    elif muestra:
+        # La cantidad de cada agente se calcula al terminar de listar sus chats del período.
+        detalle["muestra_recomendada"] = True
+        detalle["periodo_completo"] = True
+        chats_por_agente = MUESTRA_BASE
     else:
         try:
             chats_por_agente = int(chats_por_agente)
@@ -189,6 +199,8 @@ def crear_lote(
     )
     if todos_los_chats:
         descripcion += " · todos los chats"
+    elif muestra:
+        descripcion += " · muestra recomendada"
     return store.crear_lote(
         {
             "etiqueta": f"{since:%d/%m} – {until:%d/%m/%Y} · {descripcion}",
@@ -380,11 +392,55 @@ def chats_de_agente(lote, agente):
     return int(agente.get("chats") or lote.get("chats_por_agente") or TOPE_TODOS_LOS_CHATS)
 
 
+def muestra_recomendada(total):
+    """Chats al azar que alcanzan para una nota media fiable de `total` chats (446 → 80, 700 → 85)."""
+    return math.ceil(MUESTRA_BASE * total / (MUESTRA_BASE + total - 1)) if total else 0
+
+
+def auditables_estimados(total, aceptados, descartados):
+    """Cuántos de los `total` chats son auditables, según la proporción de los ya leídos.
+
+    El +1 deja lugar a que aparezca alguno mientras quede algo por leer; con todo leído es exacto.
+    """
+    leidos = aceptados + descartados
+    if leidos >= total:
+        return aceptados
+    return min(total - descartados, math.ceil(total * (aceptados + 1) / (leidos + 1)))
+
+
+def _completar_muestra(store, lote, chat):
+    """Tras leer un chat, agrega de la reserva los que falten para la muestra de su agente.
+
+    La muestra inicial sale de todos sus chats sin auditar; muchos no cuentan, así que se recalcula sobre los
+    auditables estimados para no gastar IA de más: 321 chats con ~59 auditables son 37 chats, no 74.
+    """
+    agente_id = int(chat["agente_id"])
+    muestreado = next((m for m in lote.get("agentes_muestreados") or [] if int(m["id"]) == agente_id), None)
+    if not muestreado:
+        return
+    total = int(muestreado.get("encontrados") or 0)
+    estados = store.estados_de_agente(lote["id"], agente_id)
+    if len(estados) >= total:
+        return  # no quedan chats en la reserva
+    descartados = estados.count("descartado")
+    vigentes = len(estados) - descartados
+    aceptados = vigentes - estados.count("pendiente") - estados.count("procesando")
+    faltan = muestra_recomendada(auditables_estimados(total, aceptados, descartados)) - vigentes
+    if faltan > 0:
+        _reponer_desde_reserva(store, lote["id"], chat, faltan)
+
+
+def _con_muestra_recomendada(lote, agente_id):
+    if not (lote.get("alcance_detalle") or {}).get("muestra_recomendada"):
+        return False
+    return not any(a.get("chats") for a in lote.get("agentes") or [] if int(a["id"]) == int(agente_id))
+
+
 def _listar_todos_los_chats(store, lote, agente, chatwoot, since, until, bandejas, rng):
     """Lista por tramos de páginas todos los chats sin auditar del agente en el período.
 
-    «Todos los chats»: se agregan todos (hasta el tope). Cantidad específica: al terminar de listar se eligen
-    al azar entre todo el período y el resto queda de reserva para reponer los que se descarten al leerlos
+    «Todos los chats»: se agregan todos (hasta el tope). Muestra recomendada: la cantidad sale del total listado,
+    salvo que el agente tenga una propia. Con muestra o cantidad específica, al terminar de listar se eligen al azar entre todo el período y el resto queda de reserva para reponer los que se descarten al leerlos
     (llamadas, sin respuesta escrita o sin interacción), así se auditan los que se pidieron.
     """
     actual = store.obtener_lote(lote["id"], con_reservas=True) or lote
@@ -413,6 +469,8 @@ def _listar_todos_los_chats(store, lote, agente, chatwoot, since, until, bandeja
         store.actualizar_lote(lote["id"], {"alcance_detalle": dict(detalle, listado=listado)})
         return f"{agente.get('nombre')}: {len(candidatos)} chats sin auditar listados; se sigue listando."
 
+    if detalle.get("muestra_recomendada") and not agente.get("chats"):
+        tope = muestra_recomendada(len(candidatos))
     if not todos:
         rng.shuffle(candidatos)
     elegidos, reserva = candidatos[:tope], ([] if todos else candidatos[tope:])
@@ -573,16 +631,17 @@ def _cargar_especificos(store, lote, chatwoot):
     return _respuesta(store, lote["id"], "muestreo", f"Chats cargados: {hecho} de {len(pedidas)}.")
 
 
-def _reponer_desde_reserva(store, lote_id, chat):
+def _reponer_desde_reserva(store, lote_id, chat, cantidad=1):
     lote = store.obtener_lote(lote_id, con_reservas=True)
     reservas = dict(lote.get("reservas") or {})
     clave = str(chat["agente_id"])
     cola = list(reservas.get(clave) or [])
     agente = {"id": chat["agente_id"], "nombre": chat.get("agente_nombre"), "turno": chat.get("turno")}
-    while cola:
+    if not cola:
+        return
+    while cola and cantidad > 0:
         candidata = cola.pop(0)
-        if store.insertar_chats([_fila_chat(lote, agente, candidata)]):
-            break
+        cantidad -= store.insertar_chats([_fila_chat(lote, agente, candidata)])
     reservas[clave] = cola
     store.actualizar_lote(lote_id, {"reservas": reservas})
 
@@ -598,11 +657,16 @@ def _leer_chat(store, lote_id, chatwoot):
         return _respuesta(store, lote_id, "error", f"No se pudo leer el chat #{chat['conversation_id']}: {exc}")
 
     detalle = dict(chat.get("detalle") or {}, forma=forma_mensajes(mensajes))
-    es_qa = es_lote_qa(store.obtener_lote(lote_id))
+    lote = store.obtener_lote(lote_id)
+    es_qa = es_lote_qa(lote)
+    muestra = _con_muestra_recomendada(lote, chat["agente_id"])
     motivo, texto, periodo = motivo_descarte(mensajes, chat.get("agente_id"), chat.get("agente_nombre"), es_qa)
     if motivo:
         detalle["motivo_descarte"] = motivo
         store.actualizar_chat(chat["id"], {"estado": "descartado", "transcripcion_tmp": None, "detalle": detalle})
+        if muestra:
+            _completar_muestra(store, lote, chat)
+            return _respuesta(store, lote_id, "lectura", f"Chat #{chat['conversation_id']} {texto}; no cuenta.")
         _reponer_desde_reserva(store, lote_id, chat)
         return _respuesta(store, lote_id, "lectura", f"Chat #{chat['conversation_id']} {texto}; se reemplaza.")
 
@@ -617,6 +681,8 @@ def _leer_chat(store, lote_id, chatwoot):
     else:
         transcripcion = construir_transcripcion(mensajes, _timezone())
     store.actualizar_chat(chat["id"], {"estado": "leido", "transcripcion_tmp": transcripcion, "detalle": detalle})
+    if muestra:
+        _completar_muestra(store, lote, chat)
     return _respuesta(store, lote_id, "lectura", f"Chat #{chat['conversation_id']} leído.")
 
 

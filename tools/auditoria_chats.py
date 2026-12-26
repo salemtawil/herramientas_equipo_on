@@ -6,6 +6,7 @@ import io
 import json
 import logging
 import os
+from collections import Counter
 from datetime import date, datetime, timedelta, timezone
 
 from flask import Blueprint, Response, abort, flash, jsonify, redirect, render_template, request, url_for
@@ -286,6 +287,7 @@ def index():
         max_chats_especificos=motor.MAX_CHATS_ESPECIFICOS,
         max_chats_por_analisis=motor.MAX_CHATS_POR_ANALISIS,
         max_agentes_todos_los_chats=motor.MAX_AGENTES_TODOS_LOS_CHATS,
+        muestra_base=motor.MUESTRA_BASE,
         puede_crear=bool(store and chatwoot and not error_chatwoot and manual_cargado
                          and (criterio or {}).get("valido", True)),
     )
@@ -326,20 +328,22 @@ def crear():
         flash("No hay agentes de Chatwoot para ese alcance. Elige un turno con agentes o marca al menos uno.", "warning")
         return redirect(url_for("auditoria_chats.index"))
 
-    todos_los_chats = request.form.get("todos_los_chats") == "1"
-    cantidad = request.form.get("chats_por_agente", "")
+    # Sin «modo_cantidad» (formulario abierto antes del cambio) vale la casilla «todos» o la cantidad.
+    modo = request.form.get("modo_cantidad") or ("todos" if request.form.get("todos_los_chats") == "1" else "fija")
+    todos_los_chats = modo == "todos"
+    cantidad = modo if modo in ("muestra", "todos") else request.form.get("chats_por_agente", "")
     if not todos_los_chats:
-        # Cantidad propia por agente (botones del conteo); los demás usan «Chats por agente a auditar».
+        # Cantidad propia por agente (botones del conteo); los demás usan la muestra o la cantidad fija.
         for agente in agentes:
             propia = str(request.form.get(f"chats_agente_{agente['id']}") or "").strip()
             if propia.isdigit() and int(propia) > 0:
                 agente["chats"] = min(int(propia), motor.TOPE_TODOS_LOS_CHATS)
-    grande = todos_los_chats or (cantidad.isdigit() and int(cantidad) > motor.CHATS_POR_AGENTE_MAX) or any(
+    grande = modo in ("muestra", "todos") or (cantidad.isdigit() and int(cantidad) > motor.CHATS_POR_AGENTE_MAX) or any(
         int(a.get("chats") or 0) > motor.CHATS_POR_AGENTE_MAX for a in agentes
     )
     if grande and len(agentes) > motor.MAX_AGENTES_TODOS_LOS_CHATS:
         flash(
-            f"Para más de {motor.CHATS_POR_AGENTE_MAX} chats por agente o todos sus chats, marca hasta "
+            f"Para la muestra recomendada, más de {motor.CHATS_POR_AGENTE_MAX} chats por agente o todos sus chats, marca hasta "
             f"{motor.MAX_AGENTES_TODOS_LOS_CHATS} agentes por lote.",
             "warning",
         )
@@ -365,7 +369,7 @@ def crear():
             until=until,
             alcance=alcance,
             detalle=detalle,
-            chats_por_agente="todos" if todos_los_chats else request.form.get("chats_por_agente"),
+            chats_por_agente=cantidad,
             agentes=agentes,
             config_ia=obtener_config_ia(),
             pauta_version=PAUTA_LOTES_NUEVOS,
@@ -542,10 +546,35 @@ def ver_lote(lote_id):
         porcentaje=porcentaje,
         terminado=terminado,
         muestreados=lote.get("agentes_muestreados") or [],
+        seleccion=_seleccion_por_agente(lote, chats),
         errores=[c for c in vigentes if c.get("estado") == "error"],
         ia_activa=obtener_config_ia()["activa"],
         consumo=motor.consumo_ia(chats),
     )
+
+
+def _seleccion_por_agente(lote, chats):
+    """Por agente: chats sin auditar del período, descartados al leerlos, auditables (estimados mientras quede
+    algo sin leer) y elegidos. [] si el período no se listó entero."""
+    detalle = lote.get("alcance_detalle") or {}
+    if not (detalle.get("periodo_completo") or detalle.get("todos_los_chats")):
+        return []
+    muestreados = {int(m["id"]): m for m in lote.get("agentes_muestreados") or []}
+    filas = []
+    for agente in lote.get("agentes") or []:
+        fila = {"nombre": agente.get("nombre", ""), "encontrados": None}
+        muestreado = muestreados.get(int(agente["id"]))
+        if muestreado:
+            estados = Counter(c.get("estado") for c in chats if c.get("agente_id") == agente["id"])
+            total, descartados = int(muestreado.get("encontrados") or 0), estados["descartado"]
+            elegidos = sum(estados.values()) - descartados
+            leidos = elegidos - estados["pendiente"] - estados["procesando"] + descartados
+            fila.update(
+                encontrados=total, descartados=descartados, elegidos=elegidos, exacto=leidos >= total,
+                auditables=round(total * (leidos - descartados) / leidos) if leidos else None,
+            )
+        filas.append(fila)
+    return filas
 
 
 LOGO_INFORME = "informe-logo.svg"

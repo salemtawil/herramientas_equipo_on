@@ -219,6 +219,16 @@ def test_listar_estados_chats_solo_trae_lo_liviano():
     assert "detalle" not in fila and "transcripcion_tmp" not in fila
 
 
+def test_estados_de_agente_solo_trae_la_columna_estado():
+    store, lote = _store_con_lote()
+    store.insertar_chats([dict(_chat(1, estado="descartado"), batch_id=lote["id"]), dict(_chat(2), batch_id=lote["id"]),
+                          dict(_chat(3, agente_id=8), batch_id=lote["id"])])
+    assert sorted(store.estados_de_agente(lote["id"], 7)) == ["descartado", "pendiente"]
+    cliente = _ClienteColumnas([{"estado": "leido"}])
+    assert SupabaseAuditoriaStore(cliente).estados_de_agente("lote", 7) == ["leido"]
+    assert cliente.registro == ["estado"]
+
+
 def test_obtener_lote_sin_reservas_salvo_que_se_pidan():
     store, lote = _store_con_lote()
     store.actualizar_lote(lote["id"], {"reservas": {"7": [{"id": 5}]}, "en_cola": True})

@@ -6897,6 +6897,23 @@ a.nps-resumen-sistemas__item:hover,
   color: var(--success-text);
 }
 
+.ac-contar > summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.ac-cantidad-fija {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.ac-cantidad-fija input {
+  width: 110px;
+}
+
 .ac-casilla {
   display: inline-flex;
   align-items: center;

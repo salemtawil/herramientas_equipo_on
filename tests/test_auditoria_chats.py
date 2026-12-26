@@ -952,9 +952,58 @@ def test_crear_lote_todos_los_chats_limita_agentes(entorno, cliente, monkeypatch
     assert entorno.listar_lotes() == []
 
 
-def test_index_ofrece_todos_los_chats(entorno, cliente):
+def test_index_ofrece_muestra_recomendada_cantidad_y_todos(entorno, cliente):
     html = cliente.get("/auditoria-chats/").get_data(as_text=True)
-    assert 'name="todos_los_chats"' in html
+    assert re.search(r'name="modo_cantidad" value="muestra"[^>]*checked', html)
+    for modo in ("fija", "todos"):
+        assert re.search(rf'name="modo_cantidad" value="{modo}"', html)
+        assert not re.search(rf'name="modo_cantidad" value="{modo}"[^>]*checked', html)
+    # Contar antes de crear sigue disponible, pero es un paso opcional y plegado.
+    assert html.index("<details class=\"ac-contar\"") < html.index("data-ac-contar ")
+
+
+def test_crear_lote_con_muestra_recomendada(entorno, cliente):
+    _crear_lote(cliente, alcance="agentes", agentes=["1", "2"], modo_cantidad="muestra", chats_agente_2="3")
+    lote = entorno.listar_lotes()[0]
+    assert lote["alcance_detalle"]["muestra_recomendada"] is True and lote["en_cola"] is True
+    assert {a["id"]: a.get("chats") for a in lote["agentes"]} == {1: None, 2: 3}
+    assert "muestra recomendada" in cliente.get("/auditoria-chats/").get_data(as_text=True)
+
+
+def test_crear_lote_modo_fija_y_todos(entorno, cliente):
+    _crear_lote(cliente, alcance="agentes", agentes=["1"], modo_cantidad="fija", chats_por_agente="4")
+    assert entorno.listar_lotes()[0]["chats_por_agente"] == 4
+    _crear_lote(cliente, alcance="agentes", agentes=["1"], modo_cantidad="todos", chats_agente_1="3")
+    lote = entorno.listar_lotes()[0]
+    assert lote["alcance_detalle"]["todos_los_chats"] is True and "chats" not in lote["agentes"][0]
+
+
+def test_muestra_recomendada_limita_agentes(entorno, cliente, monkeypatch):
+    monkeypatch.setattr(herramienta.motor, "MAX_AGENTES_TODOS_LOS_CHATS", 1)
+    _crear_lote(cliente, alcance="todos", modo_cantidad="muestra")
+    assert entorno.listar_lotes() == []
+
+
+def test_lote_muestra_encontrados_descartados_y_elegidos(entorno, cliente):
+    _crear_lote(cliente, alcance="agentes", agentes=["1", "2"], modo_cantidad="muestra")
+    lote = entorno.listar_lotes()[0]
+    entorno.actualizar_lote(lote["id"], {"agentes_muestreados": [{"id": 1, "encontrados": 700, "elegidos": 85}]})
+    entorno.insertar_chats([
+        {"batch_id": lote["id"], "conversation_id": 9001, "agente_id": 1, "agente_nombre": "Ana Pérez", "estado": "descartado"},
+        {"batch_id": lote["id"], "conversation_id": 9002, "agente_id": 1, "agente_nombre": "Ana Pérez", "estado": "auditado"},
+    ])
+    html = cliente.get(f"/auditoria-chats/lote/{lote['id']}").get_data(as_text=True)
+    tabla = html[html.index("data-ac-seleccion"):]
+    tabla = tabla[:tabla.index("</table>")]
+    celdas = [re.sub(r"<[^>]+>", "", c).strip() for c in re.findall(r"<td.*?</td>", tabla, re.S)]
+    assert celdas[1:5] == ["700", "1", "~350", "1"]
+    assert "Contando sus chats" in tabla  # el segundo agente todavía no se listó
+
+
+def test_lote_de_muestra_rapida_no_muestra_la_seleccion(entorno, cliente):
+    """La muestra rápida solo mira los primeros chats: su total no es el del período y no se muestra."""
+    lote_id, _ = _lote_procesado(cliente, entorno)
+    assert "data-ac-seleccion" not in cliente.get(f"/auditoria-chats/lote/{lote_id}").get_data(as_text=True)
 
 
 def test_contar_chats_de_los_agentes_marcados(entorno, cliente):

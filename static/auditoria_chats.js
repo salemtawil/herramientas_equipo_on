@@ -10,13 +10,20 @@
       .trim();
   }
 
+  // «muestra», «fija» o «todos»: la opción elegida en «¿Cuántos chats auditar?».
+  function modoCantidad() {
+    const elegido = document.querySelector('input[name="modo_cantidad"]:checked');
+    return elegido ? elegido.value : "fija";
+  }
+
   function iniciarSelector() {
     const selector = document.querySelector("[data-ac-selector]");
     if (!selector) return;
     const buscador = selector.querySelector("[data-ac-buscar]");
     const resumen = selector.querySelector("[data-ac-resumen]");
     const campoChats = document.querySelector("[data-ac-chats]");
-    const todosChats = document.querySelector("[data-ac-todos-chats]");
+    const cantidad = document.querySelector("[data-ac-cantidad]");
+    const dato = (nombre) => parseInt(cantidad && cantidad.getAttribute(nombre), 10) || 0;
     const cupo = parseInt(selector.getAttribute("data-ac-cupo"), 10) || 0;
     const llamadasPorChat = parseFloat(selector.getAttribute("data-ac-llamadas")) || 2;
     const grupos = Array.from(selector.querySelectorAll("[data-ac-grupo]"));
@@ -35,16 +42,19 @@
 
     function actualizarResumen() {
       const marcados = casillas().filter((c) => c.checked).length;
-      if (todosChats && todosChats.checked) {
-        const maxAgentes = parseInt(todosChats.getAttribute("data-ac-max-agentes"), 10) || 0;
+      const modo = modoCantidad();
+      const maxAgentes = dato("data-ac-max-agentes");
+      if (modo === "todos") {
         resumen.textContent = marcados
-          ? marcados + (marcados === 1 ? " agente" : " agentes") + " · todos sus chats auditables del período. Usa «Contar chats auditables» para ver cuántos son." +
+          ? marcados + (marcados === 1 ? " agente" : " agentes") + " · todos sus chats auditables del período." +
             (maxAgentes && marcados > maxAgentes ? " ⚠ Marca hasta " + maxAgentes + " agentes." : "")
           : "Marca los agentes que quieres auditar.";
         resumen.classList.toggle("is-warning", Boolean(maxAgentes && marcados > maxAgentes));
         return;
       }
-      const porAgente = Math.max(1, parseInt(campoChats && campoChats.value, 10) || 1);
+      // Con la muestra recomendada la cantidad se calcula en el lote: aquí se cuenta su máximo.
+      const muestra = modo === "muestra";
+      const porAgente = muestra ? dato("data-ac-muestra-base") : Math.max(1, parseInt(campoChats && campoChats.value, 10) || 1);
       // Cantidades propias elegidas con los botones del conteo; el resto de agentes usa la cantidad general.
       const propias = {};
       document.querySelectorAll("[data-ac-chats-agente]").forEach((campo) => {
@@ -60,16 +70,15 @@
       if (!marcados) {
         texto = "Marca los agentes o turnos completos que quieres auditar.";
       } else {
-        texto = marcados + (marcados === 1 ? " agente" : " agentes") + " · " + total + " chats a auditar (~" + Math.ceil(total * llamadasPorChat) + " llamadas a la IA)";
+        texto = marcados + (marcados === 1 ? " agente" : " agentes") + (muestra ? " · muestra recomendada: como máximo " : " · ") + total + " chats a auditar (~" + Math.ceil(total * llamadasPorChat) + " llamadas a la IA)";
         if (detalle.length) texto += " · " + detalle.join(", ");
-        const rapida = parseInt(campoChats && campoChats.getAttribute("data-ac-rapida"), 10) || 0;
-        const maxAgentes = parseInt(todosChats && todosChats.getAttribute("data-ac-max-agentes"), 10) || 0;
-        if (rapida && Math.max(...cantidades) > rapida && maxAgentes && marcados > maxAgentes) {
-          texto += " · ⚠ con más de " + rapida + " chats por agente marca hasta " + maxAgentes + " agentes";
+        const rapida = dato("data-ac-rapida");
+        if (maxAgentes && marcados > maxAgentes && (muestra || (rapida && Math.max(...cantidades) > rapida))) {
+          texto += " · ⚠ " + (muestra ? "con la muestra recomendada" : "con más de " + rapida + " chats por agente") + " marca hasta " + maxAgentes + " agentes";
         }
         if (cupo > 0 && total > cupo) {
           const dias = Math.ceil(total / cupo);
-          texto += " · ⚠ supera el cupo diario de la IA (~" + cupo + "/día): el lote tardará unos " + dias + " días";
+          texto += " · ⚠ supera el cupo diario de la IA (~" + cupo + "/día): el lote tardará " + (muestra ? "hasta " : "") + "unos " + dias + " días";
         } else if (cupo > 0) {
           texto += " · cabe en el cupo diario de la IA (~" + cupo + "/día)";
         }
@@ -120,12 +129,12 @@
     }
 
     if (campoChats) campoChats.addEventListener("input", actualizarResumen);
-    if (todosChats) {
-      todosChats.addEventListener("change", () => {
-        if (campoChats) campoChats.disabled = todosChats.checked;
-        actualizarResumen();
-      });
-    }
+    const alCambiarModo = () => {
+      if (campoChats) campoChats.disabled = modoCantidad() !== "fija";
+      actualizarResumen();
+    };
+    if (cantidad) cantidad.addEventListener("change", alCambiarModo);
+    alCambiarModo();
     iniciarConteo();
     refrescar();
   }
@@ -178,7 +187,6 @@
     // Guarda la cantidad elegida para un agente y lo marca; se pueden combinar varios agentes del conteo.
     // El lote se crea con «Crear lote».
     function prepararLote(formulario, agenteId, cantidad, boton) {
-      const todosChats = formulario.querySelector("[data-ac-todos-chats]");
       const tope = parseInt(formulario.querySelector("[data-ac-chats]").getAttribute("max"), 10) || cantidad;
       let caja = formulario.querySelector("[data-ac-cantidades]");
       if (!caja) {
@@ -201,9 +209,11 @@
         caja.appendChild(campo);
       }
       campo.value = Math.min(cantidad, tope);
-      if (todosChats && todosChats.checked) {
-        todosChats.checked = false;
-        todosChats.dispatchEvent(new Event("change", { bubbles: true }));
+      if (modoCantidad() === "todos") {
+        // «Todos los chats» ignora las cantidades por agente.
+        const opcion = formulario.querySelector('input[name="modo_cantidad"][value="muestra"]');
+        opcion.checked = true;
+        opcion.dispatchEvent(new Event("change", { bubbles: true }));
       }
       const casilla = Array.from(formulario.querySelectorAll('input[name="agentes"]')).find((c) => c.value === agenteId);
       if (casilla) {
@@ -215,11 +225,10 @@
       });
     }
 
-    // Muestra al azar que da una nota media con un margen de unos ±10 puntos (95 % de confianza),
-    // corregida por el tamaño real: 446 auditables → 80 chats. Por encima de eso el promedio casi no cambia.
-    const MUESTRA_BASE = 96;
+    // La misma fórmula que motor.muestra_recomendada (446 auditables → 80 chats).
+    const muestraBase = parseInt(document.querySelector("[data-ac-cantidad]").getAttribute("data-ac-muestra-base"), 10);
     function muestraRecomendada(total) {
-      return Math.ceil((MUESTRA_BASE * total) / (MUESTRA_BASE + total - 1));
+      return Math.ceil((muestraBase * total) / (muestraBase + total - 1));
     }
 
     function botonAuditar(fila, formulario, agenteId, cantidad) {
@@ -270,7 +279,7 @@
       const cuerpo = tabla.createTBody();
       const nota = document.createElement("p");
       nota.className = "small";
-      nota.textContent = "Se leen todos los chats del agente y se aplican las reglas de los lotes: no cuentan los ya auditados, las llamadas, los chats sin respuesta escrita del agente ni los que no tuvieron interacción real agente-cliente (por ejemplo, atendidos solo por el bot). No se guarda nada. Con ese número decide cuántos auditar en «Chats por agente a auditar» o usa los botones de cada fila para dejar el formulario listo (puedes elegir uno en cada agente; cada uno se audita con su cantidad): «Muestra» audita al azar los chats suficientes para una nota media fiable (unos ±10 puntos) y gasta mucha menos IA; «Auditar estos N» los audita todos; el lote solo se crea (y gasta IA) al pulsar «Crear lote».";
+      nota.textContent = "Se leen todos los chats del agente y se aplican las reglas de los lotes: no cuentan los ya auditados, las llamadas, los chats sin respuesta escrita del agente ni los que no tuvieron interacción real agente-cliente (por ejemplo, atendidos solo por el bot). No se guarda nada. Usa los botones de cada fila para dejar el formulario listo (puedes elegir uno en cada agente; cada uno se audita con su cantidad): «Muestra» audita al azar los chats suficientes para una nota media fiable (unos ±10 puntos) y gasta mucha menos IA; «Auditar estos N» los audita todos; el lote solo se crea (y gasta IA) al pulsar «Crear lote».";
       salida.hidden = false;
       salida.replaceChildren(tabla, nota);
 

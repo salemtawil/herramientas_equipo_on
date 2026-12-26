@@ -79,21 +79,33 @@
         <button type="button" class="btn secondary" data-ac-rango="mes_actual">Este mes</button>
       </div>
 
-      <div class="row-2 top-space">
+      <fieldset class="top-space ac-selector" data-ac-cantidad data-ac-rapida="{{ chats_por_agente_max }}" data-ac-max-agentes="{{ max_agentes_todos_los_chats }}" data-ac-muestra-base="{{ muestra_base }}">
+        <legend class="small">¿Cuántos chats auditar?</legend>
         <div>
-          <label class="small" for="ac-chats">Chats por agente a auditar</label>
-          <input type="number" id="ac-chats" name="chats_por_agente" min="1" max="{{ chats_por_agente_tope }}" value="{{ chats_por_agente }}" required data-ac-chats data-ac-rapida="{{ chats_por_agente_max }}">
+          <label class="ac-casilla"><input type="radio" name="modo_cantidad" value="muestra" checked> Muestra recomendada</label>
+          <p class="small">Calcula la cantidad de cada agente según los chats auditables que tuvo en el período (hasta {{ muestra_base }}), suficientes para una nota media fiable (unos ±10 puntos). Se cuentan y se eligen solos después de crear el lote: no hace falta esperar aquí.</p>
         </div>
-      </div>
-      <p class="small">Hasta {{ chats_por_agente_max }} por agente es una muestra rápida para cualquier cantidad de agentes. Para más (hasta {{ chats_por_agente_tope }}), marca hasta {{ max_agentes_todos_los_chats }} agentes: se lista todo el período y se eligen al azar entre todos sus chats; los que no cuentan se reemplazan. Cada chat auditado usa poco más de una llamada a la IA.</p>
-      <div class="top-space">
-        <label class="ac-casilla"><input type="checkbox" name="todos_los_chats" value="1" data-ac-todos-chats data-ac-max-agentes="{{ max_agentes_todos_los_chats }}"> Todos los chats auditables del período</label>
-        <p class="small">En vez de una cantidad, audita todos sus chats que cumplan las reglas (con interacción real agente-cliente, sin llamadas ni chats ya auditados). Usa primero «Contar chats auditables» para ver cuántos son y decidir.</p>
-        <div class="actions ac-solo-js-flex">
-          <button type="button" class="btn secondary" data-ac-contar data-url="{{ url_for('auditoria_chats.contar_chats') }}" data-url-analizar="{{ url_for('auditoria_chats.analizar_auditables') }}" data-ac-tanda="{{ max_chats_por_analisis }}">Contar chats auditables de los agentes marcados</button>
+        <div>
+          <label class="ac-casilla"><input type="radio" name="modo_cantidad" value="fija"> Cantidad fija por agente</label>
+          <label class="ac-cantidad-fija small" for="ac-chats">Chats por agente
+            <input type="number" id="ac-chats" name="chats_por_agente" min="1" max="{{ chats_por_agente_tope }}" value="{{ chats_por_agente }}" required data-ac-chats>
+          </label>
+          <p class="small">Hasta {{ chats_por_agente_max }} es una muestra rápida; con más (hasta {{ chats_por_agente_tope }}) se eligen al azar entre todos los del período.</p>
         </div>
-        <div class="table-wrap top-space" data-ac-conteo hidden></div>
-      </div>
+        <div>
+          <label class="ac-casilla"><input type="radio" name="modo_cantidad" value="todos"> Todos los chats auditables del período</label>
+          <p class="small">Es la opción que más IA gasta.</p>
+        </div>
+        <p class="small">En los tres casos solo se auditan chats auditables: no cuentan las llamadas, los que no tienen respuesta escrita del agente o interacción real, ni los ya auditados. Con la muestra recomendada, todos los chats o más de {{ chats_por_agente_max }} por agente, marca hasta {{ max_agentes_todos_los_chats }} agentes por lote.</p>
+        <details class="ac-contar">
+          <summary>Contar los chats auditables antes de crear el lote (opcional)</summary>
+          <p class="small">Lee uno por uno los chats de los agentes marcados para darte el número exacto. Tarda, y hay que dejar esta página abierta.</p>
+          <div class="actions ac-solo-js-flex">
+            <button type="button" class="btn secondary" data-ac-contar data-url="{{ url_for('auditoria_chats.contar_chats') }}" data-url-analizar="{{ url_for('auditoria_chats.analizar_auditables') }}" data-ac-tanda="{{ max_chats_por_analisis }}">Contar chats de los agentes marcados</button>
+          </div>
+          <div class="table-wrap top-space" data-ac-conteo hidden></div>
+        </details>
+      </fieldset>
       <div class="top-space">
         <input type="hidden" name="incluir_llamadas" value="0">
         <label class="ac-casilla"><input type="checkbox" name="incluir_llamadas" value="1" checked> Incluir las llamadas de Multiadmin</label>
@@ -265,7 +277,7 @@
                 <td>{{ lote.etiqueta }}</td>
                 <td>{{ fecha_lote(lote.since) }} – {{ fecha_lote(lote.until) }}</td>
                 {% set nombres_lote = (lote.agentes or [])|map(attribute="nombre")|list %}
-                <td>{{ nombres_lote[:4]|join(", ") }}{% if nombres_lote|length > 4 %} y {{ nombres_lote|length - 4 }} más{% endif %} <span class="small">· {% if (lote.alcance_detalle or {}).todos_los_chats %}todos los chats{% else %}{{ lote.chats_por_agente }} chats c/u{% endif %}</span></td>
+                <td>{{ nombres_lote[:4]|join(", ") }}{% if nombres_lote|length > 4 %} y {{ nombres_lote|length - 4 }} más{% endif %} <span class="small">· {% if (lote.alcance_detalle or {}).todos_los_chats %}todos los chats{% elif (lote.alcance_detalle or {}).muestra_recomendada %}muestra recomendada{% else %}{{ lote.chats_por_agente }} chats c/u{% endif %}</span></td>
                 <td>{{ estados_lote.get(lote.estado, lote.estado) }}{% if lote.en_cola %} · en cola{% endif %}</td>
                 <td><a href="{{ url_for('auditoria_chats.ver_lote', lote_id=lote.id) }}">Abrir</a></td>
               </tr>

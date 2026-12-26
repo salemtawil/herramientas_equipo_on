@@ -18,7 +18,7 @@
             <p class="small">No se auditan: {% for o in pedidos.omitidos %}{% if url_ticket %}<a href="{{ url_ticket(o.id) }}" target="_blank" rel="noopener noreferrer">#{{ o.id }}</a>{% else %}#{{ o.id }}{% endif %} ({{ o.motivo }}){% if not loop.last %}, {% endif %}{% endfor %}.</p>
           {% endif %}
         {% else %}
-          <p>{{ fecha_lote(lote.since) }} – {{ fecha_lote(lote.until) }} · {{ (lote.agentes or [])|length }} agentes × {% if (lote.alcance_detalle or {}).todos_los_chats %}todos sus chats auditables{% else %}{{ lote.chats_por_agente }} chats{% endif %} · {{ lote.modelo }}</p>
+          <p>{{ fecha_lote(lote.since) }} – {{ fecha_lote(lote.until) }} · {{ (lote.agentes or [])|length }} agentes × {% if (lote.alcance_detalle or {}).todos_los_chats %}todos sus chats auditables{% elif (lote.alcance_detalle or {}).muestra_recomendada %}muestra recomendada{% else %}{{ lote.chats_por_agente }} chats{% endif %} · {{ lote.modelo }}</p>
         {% endif %}
         {{ criterio_ia(criterio, "Criterio de este lote") }}
       </div>
@@ -129,6 +129,29 @@
     {% set sin_chats = muestreados|selectattr("elegidos", "equalto", 0)|list %}
     {% if sin_chats %}
       <p class="small top-space">{{ sin_chats|length }} agente(s) sin chats disponibles en el rango.</p>
+    {% endif %}
+    {% if seleccion %}
+      <details class="top-space ac-contar"{% if lote.estado == "muestreando" %} open{% endif %}>
+        <summary>Cuántos chats se encontraron y se eligieron</summary>
+        <p class="small">Solo se auditan chats auditables: los que no cuentan (llamadas, sin respuesta escrita del agente o sin interacción real) se descartan al leerlos, antes de usar la IA{% if not (lote.alcance_detalle or {}).todos_los_chats %}, y se reemplazan por otros al azar mientras hagan falta{% endif %}. «~» es una estimación con los chats leídos hasta ahora.</p>
+        <div class="table-wrap">
+          <table data-ac-seleccion>
+            <thead><tr><th>Agente</th><th>Sin auditar en el período</th><th>Descartados</th><th>Auditables</th><th>Elegidos</th></tr></thead>
+            <tbody>
+              {% for fila in seleccion %}
+                <tr>
+                  <td>{{ fila.nombre }}</td>
+                  {% if fila.encontrados is not none %}
+                    <td>{{ fila.encontrados }}</td><td>{{ fila.descartados }}</td><td>{% if fila.auditables is none %}—{% else %}{{ "" if fila.exacto else "~" }}{{ fila.auditables }}{% endif %}</td><td>{{ fila.elegidos }}</td>
+                  {% else %}
+                    <td colspan="4" class="small">Contando sus chats…</td>
+                  {% endif %}
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </details>
     {% endif %}
   </section>
 
