@@ -1,6 +1,37 @@
 {% extends "base.html" %}
 {% from "_criterio_ia.html" import criterio_ia with context %}
 
+{% macro tabla_lotes(lotes, atributos="") %}
+<div class="table-wrap">
+  <table{{ atributos|safe }}>
+    <thead>
+      <tr><th>Lote</th><th>Estado</th><th>Agentes</th><th><span class="visually-hidden">Abrir</span></th></tr>
+    </thead>
+    <tbody>
+      {% for lote in lotes %}
+        {% set detalle = lote.alcance_detalle or {} %}
+        {% set nombres = (lote.agentes or [])|map(attribute="nombre")|list %}
+        <tr>
+          <td>{{ lote.etiqueta }}{% if lote.alcance == "especificos" %}<br><span class="small">{{ fecha_lote(lote.since) }} – {{ fecha_lote(lote.until) }}</span>{% endif %}</td>
+          <td class="ac-lote-estado">
+            <strong{% if lote.tono %} class="ac-lote-estado__{{ lote.tono }}"{% endif %}>{{ lote.estado_texto }}</strong>
+            {% if lote.avance %}
+              <progress max="{{ lote.avance.total }}" value="{{ lote.avance.hechos }}" aria-label="Avance de {{ lote.etiqueta }}"></progress>
+              <span class="small">{% if lote.avance.unidad == "agentes" %}Contando chats: {% endif %}{{ lote.avance.hechos }} de {{ lote.avance.total }} {{ lote.avance.unidad }}</span>
+            {% elif lote.contando %}
+              <span class="small">Contando chats</span>
+            {% endif %}
+            {% if lote.en_cola and lote.cola_error %}<span class="small">Último error: {{ lote.cola_error }}</span>{% endif %}
+          </td>
+          <td class="ac-lote-agentes">{{ nombres[:4]|join(", ") }}{% if nombres|length > 4 %} y {{ nombres|length - 4 }} más{% endif %}{% if lote.alcance != "especificos" %} <span class="small">· {% if detalle.todos_los_chats %}todos los chats{% elif detalle.muestra_recomendada %}muestra recomendada{% elif (lote.agentes or [])|selectattr("chats", "defined")|selectattr("chats")|list %}cantidad propia por agente{% else %}{{ lote.chats_por_agente }} chats c/u{% endif %}</span>{% endif %}</td>
+          <td><a href="{{ url_for('auditoria_chats.ver_lote', lote_id=lote.id) }}" aria-label="Abrir {{ lote.etiqueta }}">Abrir</a></td>
+        </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endmacro %}
+
 {% block title %}Auditoría de chats{% endblock %}
 {% block page_name %}Auditoría de chats{% endblock %}
 
@@ -49,36 +80,113 @@
     </div>
   </section>
 
+  <section class="card" aria-labelledby="ac-lotes-titulo">
+    <div class="page-section-title">
+      <div>
+        <h2 id="ac-lotes-titulo">Tus lotes</h2>
+        <p class="small">Los lotes se procesan solos en la cola de ejecución, de uno en uno. No hace falta dejar esta página abierta.</p>
+      </div>
+      <a class="btn secondary" href="{{ url_for('auditoria_chats.historial') }}">Historial semanal</a>
+    </div>
+    {% if hay_cola and not cola_activa %}<div class="warning">La cola automática no está activa: falta configurar AUDITORIA_CHATS_COLA_TOKEN. Mientras tanto procesa los lotes desde su página.</div>
+    {% elif cola_reanuda %}<div class="warning">Se agotó el cupo diario de la IA. La cola sigue sola el {{ cola_reanuda }} (hora local).</div>{% endif %}
+    {% if lotes_visibles %}
+      <div{% if hay_cola and (cola_reanuda or not cola_activa) %} class="top-space"{% endif %}>{{ tabla_lotes(lotes_visibles, " data-ac-lotes") }}</div>
+      {% if lotes_plegados %}
+        <details class="ac-contar top-space">
+          <summary>Ver {{ lotes_plegados|length }} lote{{ "s" if lotes_plegados|length != 1 }} más</summary>
+          <div class="top-space">{{ tabla_lotes(lotes_plegados) }}</div>
+        </details>
+      {% endif %}
+    {% else %}
+      <p class="small">Todavía no hay lotes.</p>
+    {% endif %}
+  </section>
+
   <section class="card" aria-labelledby="ac-nuevo-titulo">
     <div class="page-section-title">
       <div>
         <h2 id="ac-nuevo-titulo">Nuevo lote</h2>
-        <p class="small">Los planes gratuitos de IA tienen un cupo diario: audita por turno o por grupos de agentes.{% if llamadas_por_chat > 1 %} Cada chat usa una llamada a la IA para evaluarlo con la rúbrica del manual activo; el motivo se identifica de a {{ chats_por_clasificacion }} chats por llamada.{% endif %}</p>
+        <p class="small">Elige el período y a quién auditar. Lo demás ya viene listo.</p>
       </div>
-      <a class="btn secondary" href="{{ url_for('auditoria_chats.historial') }}">Historial semanal</a>
     </div>
 
-    <form method="post" action="{{ url_for('auditoria_chats.crear') }}" data-processing-message="Creando el lote...">
-      <div class="row-2">
-        <div>
-          <label class="small" for="ac-fecha-inicio">Desde</label>
-          <input type="date" id="ac-fecha-inicio" name="fecha_inicio" value="{{ fecha_inicio }}" required>
+    <form method="post" action="{{ url_for('auditoria_chats.crear') }}" class="ac-form-lote" data-ac-form-lote data-processing-message="Creando el lote...">
+      <fieldset class="ac-paso">
+        <legend>1. ¿Qué período?</legend>
+        <div class="ac-rangos ac-solo-js-flex" data-ac-rangos>
+          <button type="button" class="btn secondary" data-ac-rango="semana_anterior">Semana anterior</button>
+          <button type="button" class="btn secondary" data-ac-rango="semana_actual">Esta semana</button>
+          <button type="button" class="btn secondary" data-ac-rango="ultimos_7">Últimos 7 días</button>
+          <button type="button" class="btn secondary" data-ac-rango="ultimos_15">Últimos 15 días</button>
+          <button type="button" class="btn secondary" data-ac-rango="mes_anterior">Mes anterior</button>
+          <button type="button" class="btn secondary" data-ac-rango="mes_actual">Este mes</button>
         </div>
-        <div>
-          <label class="small" for="ac-fecha-fin">Hasta</label>
-          <input type="date" id="ac-fecha-fin" name="fecha_fin" value="{{ fecha_fin }}" required>
+        <div class="ac-fechas">
+          <label class="small" for="ac-fecha-inicio">Desde
+            <input type="date" id="ac-fecha-inicio" name="fecha_inicio" value="{{ fecha_inicio }}" required>
+          </label>
+          <label class="small" for="ac-fecha-fin">Hasta
+            <input type="date" id="ac-fecha-fin" name="fecha_fin" value="{{ fecha_fin }}" required>
+          </label>
         </div>
-      </div>
-      <div class="ac-rangos ac-solo-js-flex top-space" data-ac-rangos>
-        <span class="small">Periodo rápido:</span>
-        <button type="button" class="btn secondary" data-ac-rango="semana_anterior">Semana anterior</button>
-        <button type="button" class="btn secondary" data-ac-rango="semana_actual">Esta semana</button>
-        <button type="button" class="btn secondary" data-ac-rango="ultimos_7">Últimos 7 días</button>
-        <button type="button" class="btn secondary" data-ac-rango="ultimos_15">Últimos 15 días</button>
-        <button type="button" class="btn secondary" data-ac-rango="mes_anterior">Mes anterior</button>
-        <button type="button" class="btn secondary" data-ac-rango="mes_actual">Este mes</button>
-      </div>
+      </fieldset>
 
+      <input type="hidden" name="alcance" value="agentes">
+      <fieldset class="ac-paso" data-ac-selector data-ac-cupo="{{ cupo_diario }}">
+        <legend>2. ¿A quién?</legend>
+        <div class="ac-rangos ac-turnos ac-solo-js-flex">
+          {% for grupo in grupos if grupo.agentes %}
+            <button type="button" class="btn secondary" data-ac-turno="{{ grupo.nombre }}" aria-pressed="false">{{ grupo.nombre }} · {{ grupo.agentes|length }}</button>
+          {% endfor %}
+        </div>
+        <div class="ac-selector__barra">
+          <label class="small ac-selector__buscar" for="ac-buscar">
+            <span>O busca agentes sueltos</span>
+            <input type="search" id="ac-buscar" placeholder="Nombre…" autocomplete="off" data-ac-buscar>
+          </label>
+          <div class="ac-selector__acciones ac-solo-js-flex">
+            <button type="button" class="btn secondary" data-ac-ver-agentes aria-expanded="false">Ver todos los agentes</button>
+            <button type="button" class="btn secondary" data-ac-marcar="todos">Marcar todos</button>
+            <button type="button" class="btn secondary" data-ac-marcar="ninguno">Quitar todos</button>
+          </div>
+        </div>
+        <p class="small" data-ac-sin-resultados aria-live="polite" hidden>Ningún agente coincide con la búsqueda.</p>
+
+        {% if sin_cruce %}
+          <p class="small ac-selector__aviso">Estos nombres de Turnos de trabajo no coinciden con ningún agente de Chatwoot: {{ sin_cruce|join(", ") }}. Corrígelos en Turnos de trabajo para que aparezcan en su turno.</p>
+        {% endif %}
+
+        {% for grupo in grupos %}
+          <div class="ac-grupo{% if not grupo.agentes %} ac-grupo--vacio{% endif %}" data-ac-grupo data-ac-grupo-nombre="{{ grupo.nombre }}"{% if not grupo.agentes %} data-ac-grupo-vacio{% endif %}>
+            <label class="ac-grupo__cabecera">
+              <input type="checkbox" class="ac-solo-js-inline" data-ac-grupo-todos {% if not grupo.agentes %}disabled{% endif %}>
+              <span class="ac-grupo__nombre">{{ grupo.nombre }}</span>
+              {% set n = grupo.agentes|length %}
+              <span class="small">{% if n %}{{ n }} agente{{ "s" if n != 1 }}{% else %}sin agentes en Chatwoot{% endif %}</span>
+            </label>
+            {% if grupo.agentes %}
+              <div class="ac-grupo__agentes">
+                {% for agente in grupo.agentes %}
+                  <label class="ac-agente" data-ac-agente="{{ agente.nombre|lower }}">
+                    <input type="checkbox" name="agentes" value="{{ agente.id }}">
+                    <span>{{ agente.nombre }}</span>
+                  </label>
+                {% endfor %}
+              </div>
+            {% endif %}
+          </div>
+        {% else %}
+          <p class="small">No hay agentes disponibles.</p>
+        {% endfor %}
+      </fieldset>
+
+      {% set n_bandejas = bandejas|selectattr('marcada')|list|length %}
+      <details class="ac-ajustes" data-ac-opciones>
+        <summary>
+          <span class="ac-ajustes__titulo">Opciones</span>
+          <span class="small" data-ac-opciones-resumen>Muestra recomendada · con llamadas{% if bandejas %} · {{ n_bandejas }} bandeja{{ "s" if n_bandejas != 1 }}{% endif %}</span>
+        </summary>
       <fieldset class="top-space ac-selector" data-ac-cantidad data-ac-rapida="{{ chats_por_agente_max }}" data-ac-max-agentes="{{ max_agentes_todos_los_chats }}" data-ac-muestra-base="{{ muestra_base }}">
         <legend class="small">¿Cuántos chats auditar?</legend>
         <div>
@@ -111,7 +219,6 @@
         <label class="ac-casilla"><input type="checkbox" name="incluir_llamadas" value="1" checked> Incluir las llamadas de Multiadmin</label>
         <p class="small">Desmárcalo para auditar solo chats. Las llamadas se pueden traer después desde el lote.</p>
       </div>
-      <p class="small top-space">Los lotes se procesan solos en la cola de ejecución, de uno en uno y en orden de creación; si se agota el cupo diario de la IA, siguen cuando se reinicia. Desde el lote puedes sacarlo de la cola.</p>
 
       {% if bandejas %}
         <fieldset class="top-space ac-selector">
@@ -128,50 +235,6 @@
         </fieldset>
       {% endif %}
 
-      <input type="hidden" name="alcance" value="agentes">
-      <fieldset class="top-space ac-selector" data-ac-selector data-ac-cupo="{{ cupo_diario }}" data-ac-llamadas="{{ llamadas_por_chat }}">
-        <legend class="small">Agentes a auditar</legend>
-
-        <div class="ac-selector__barra">
-          <label class="small ac-selector__buscar" for="ac-buscar">
-            <span>Buscar agente</span>
-            <input type="search" id="ac-buscar" placeholder="Nombre…" autocomplete="off" data-ac-buscar>
-          </label>
-          <div class="ac-selector__acciones ac-solo-js-flex">
-            <button type="button" class="btn secondary" data-ac-marcar="todos">Todos</button>
-            <button type="button" class="btn secondary" data-ac-marcar="ninguno">Ninguno</button>
-          </div>
-        </div>
-        <p class="small ac-selector__resumen" data-ac-resumen aria-live="polite">Marca los agentes o turnos completos que quieres auditar.</p>
-
-        {% if sin_cruce %}
-          <p class="small ac-selector__aviso">Estos nombres de Turnos de trabajo no coinciden con ningún agente de Chatwoot: {{ sin_cruce|join(", ") }}. Corrígelos en Turnos de trabajo para que aparezcan en su turno.</p>
-        {% endif %}
-
-        {% for grupo in grupos %}
-          <div class="ac-grupo{% if not grupo.agentes %} ac-grupo--vacio{% endif %}" data-ac-grupo data-ac-grupo-nombre="{{ grupo.nombre }}"{% if not grupo.agentes %} data-ac-grupo-vacio{% endif %}>
-            <label class="ac-grupo__cabecera">
-              <input type="checkbox" class="ac-solo-js-inline" data-ac-grupo-todos {% if not grupo.agentes %}disabled{% endif %}>
-              <span class="ac-grupo__nombre">{{ grupo.nombre }}</span>
-              {% set n = grupo.agentes|length %}
-              <span class="small">{% if n %}{{ n }} agente{{ "s" if n != 1 }}{% else %}sin agentes en Chatwoot{% endif %}</span>
-            </label>
-            {% if grupo.agentes %}
-              <div class="ac-grupo__agentes">
-                {% for agente in grupo.agentes %}
-                  <label class="ac-agente" data-ac-agente="{{ agente.nombre|lower }}">
-                    <input type="checkbox" name="agentes" value="{{ agente.id }}">
-                    <span>{{ agente.nombre }}</span>
-                  </label>
-                {% endfor %}
-              </div>
-            {% endif %}
-          </div>
-        {% else %}
-          <p class="small">No hay agentes disponibles.</p>
-        {% endfor %}
-      </fieldset>
-
       {% if agentes %}
         <fieldset class="top-space ac-selector" data-ac-enlaces data-url="{{ url_for('auditoria_chats.enlaces_llamadas') }}">
           <legend class="small">Enlace con Análisis de llamadas</legend>
@@ -180,7 +243,7 @@
             <button type="button" class="btn secondary" data-ac-enlaces-buscar>Buscar nombres en Análisis de llamadas</button>
             <span class="small" data-ac-enlaces-estado aria-live="polite">Busca los nombres que aparecen en las llamadas del periodo elegido (últimos 7 días del rango).</span>
           </div>
-          <p class="small ac-solo-js" data-ac-enlaces-vacio>Marca agentes arriba para ver sus enlaces.</p>
+          <p class="small ac-solo-js" data-ac-enlaces-vacio>Marca agentes para ver sus enlaces.</p>
           <div class="table-wrap top-space">
             <table class="ac-enlaces">
               <thead><tr><th>Agente (Chatwoot)</th><th>Nombre en Análisis de llamadas</th><th>Estado</th></tr></thead>
@@ -207,19 +270,21 @@
         </fieldset>
       {% endif %}
 
-      <div class="top-space acciones-barra">
-        <button type="submit" {% if not puede_crear %}disabled{% endif %}>Crear lote</button>
+      </details>
+
+      <div class="ac-barra-lote">
+        <div class="ac-barra-lote__texto" aria-live="polite">
+          <strong data-ac-resumen>Elige un turno o agentes sueltos.</strong>
+          <span class="small" data-ac-resumen-detalle></span>
+        </div>
+        <button type="submit" data-ac-crear {% if not puede_crear %}disabled data-ac-bloqueado{% endif %}>Crear lote</button>
       </div>
     </form>
   </section>
 
-  <section class="card" aria-labelledby="ac-especificos-titulo">
-    <div class="page-section-title">
-      <div>
-        <h2 id="ac-especificos-titulo">Auditar chats específicos</h2>
-        <p class="small">Pega los enlaces de Chatwoot o los números de los chats (uno por línea o separados por comas, máx. {{ max_chats_especificos }}). Cada chat se audita con el agente que tiene asignado en Chatwoot; los que ya se auditaron en otro lote o no tienen agente se omiten. No incluye llamadas.</p>
-      </div>
-    </div>
+  <details class="card seccion-desplegable">
+    <summary class="titulo-desplegable" id="ac-especificos-titulo">Auditar chats específicos</summary>
+    <p class="small">Pega los enlaces de Chatwoot o los números de los chats (uno por línea o separados por comas, máx. {{ max_chats_especificos }}). Cada chat se audita con el agente que tiene asignado en Chatwoot; los que ya se auditaron en otro lote o no tienen agente se omiten. No incluye llamadas.</p>
     <form method="post" action="{{ url_for('auditoria_chats.crear_especificos') }}" data-processing-message="Creando el lote...">
       <label class="small" for="ac-chats-especificos">Chats</label>
       <textarea id="ac-chats-especificos" name="chats" rows="4" required placeholder="https://…/app/accounts/2/conversations/12345&#10;#12346"></textarea>
@@ -227,68 +292,7 @@
         <button type="submit" {% if not puede_crear %}disabled{% endif %}>Auditar estos chats</button>
       </div>
     </form>
-  </section>
-
-  {% if cola_lotes %}
-  <section class="card" aria-labelledby="ac-cola-ejecucion-titulo">
-    <div class="page-section-title">
-      <div>
-        <h2 id="ac-cola-ejecucion-titulo">Cola de ejecución</h2>
-        <p class="small">Se procesan solos, de uno en uno: el primero de la lista es el que avanza ahora.</p>
-      </div>
-      <span class="hero-badge hero-badge-soft">{{ cola_lotes|length }}</span>
-    </div>
-    {% if not cola_activa %}<div class="warning">La cola automática no está activa: falta configurar AUDITORIA_CHATS_COLA_TOKEN. Mientras tanto procesa los lotes desde su página.</div>{% endif %}
-    {% if cola_reanuda %}<div class="warning top-space">Se agotó el cupo diario de la IA. La cola sigue sola el {{ cola_reanuda }} (hora local).</div>{% endif %}
-    <div class="table-wrap top-space">
-      <table>
-        <thead><tr><th>#</th><th>Lote</th><th>Estado</th><th></th></tr></thead>
-        <tbody>
-          {% for lote in cola_lotes %}
-            <tr>
-              <td>{{ loop.index }}</td>
-              <td>{{ lote.etiqueta }}</td>
-              <td>{% if loop.first %}En curso · {% else %}En espera · {% endif %}{{ estados_lote.get(lote.estado, lote.estado) }}{% if lote.cola_error %}<br><span class="small">Último error: {{ lote.cola_error }}</span>{% endif %}</td>
-              <td><a href="{{ url_for('auditoria_chats.ver_lote', lote_id=lote.id) }}">Abrir</a></td>
-            </tr>
-          {% endfor %}
-        </tbody>
-      </table>
-    </div>
-  </section>
-  {% endif %}
-
-  <section class="card" aria-labelledby="ac-lotes-titulo">
-    <div class="page-section-title">
-      <div>
-        <h2 id="ac-lotes-titulo">Lotes recientes</h2>
-      </div>
-      <span class="hero-badge hero-badge-soft">{{ lotes|length }}</span>
-    </div>
-    {% if lotes %}
-      <div class="table-wrap">
-        <table>
-          <thead>
-            <tr><th>Lote</th><th>Rango</th><th>Agentes</th><th>Estado</th><th></th></tr>
-          </thead>
-          <tbody>
-            {% for lote in lotes %}
-              <tr>
-                <td>{{ lote.etiqueta }}</td>
-                <td>{{ fecha_lote(lote.since) }} – {{ fecha_lote(lote.until) }}</td>
-                {% set nombres_lote = (lote.agentes or [])|map(attribute="nombre")|list %}
-                <td>{{ nombres_lote[:4]|join(", ") }}{% if nombres_lote|length > 4 %} y {{ nombres_lote|length - 4 }} más{% endif %} <span class="small">· {% if (lote.alcance_detalle or {}).todos_los_chats %}todos los chats{% elif (lote.alcance_detalle or {}).muestra_recomendada %}muestra recomendada{% else %}{{ lote.chats_por_agente }} chats c/u{% endif %}</span></td>
-                <td>{{ estados_lote.get(lote.estado, lote.estado) }}{% if lote.en_cola %} · en cola{% endif %}</td>
-                <td><a href="{{ url_for('auditoria_chats.ver_lote', lote_id=lote.id) }}">Abrir</a></td>
-              </tr>
-            {% endfor %}
-          </tbody>
-        </table>
-      </div>
-    {% else %}
-      <p class="small">Todavía no hay lotes.</p>
-    {% endif %}
-  </section>
+  </details>
 </div>
 {% endblock %}
 

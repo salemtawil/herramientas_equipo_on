@@ -16,91 +16,190 @@
     return elegido ? elegido.value : "fija";
   }
 
+  function plural(n, uno, varios) {
+    return n + " " + (n === 1 ? uno : varios);
+  }
+
+  function miles(n) {
+    return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+  }
+
+  function fechaCorta(iso) {
+    const partes = iso.split("-");
+    return partes[2] + "/" + partes[1];
+  }
+
+  // Crear un lote: turnos y agentes, opciones plegadas y la barra con el resumen y los avisos.
   function iniciarSelector() {
+    const formulario = document.querySelector("[data-ac-form-lote]");
     const selector = document.querySelector("[data-ac-selector]");
-    if (!selector) return;
+    if (!formulario || !selector) return;
     const buscador = selector.querySelector("[data-ac-buscar]");
-    const resumen = selector.querySelector("[data-ac-resumen]");
-    const campoChats = document.querySelector("[data-ac-chats]");
-    const cantidad = document.querySelector("[data-ac-cantidad]");
-    const dato = (nombre) => parseInt(cantidad && cantidad.getAttribute(nombre), 10) || 0;
+    const sinResultados = selector.querySelector("[data-ac-sin-resultados]");
+    const verAgentes = selector.querySelector("[data-ac-ver-agentes]");
+    const resumen = formulario.querySelector("[data-ac-resumen]");
+    const detalle = formulario.querySelector("[data-ac-resumen-detalle]");
+    const crear = formulario.querySelector("[data-ac-crear]");
+    const opciones = formulario.querySelector("[data-ac-opciones]");
+    const resumenOpciones = formulario.querySelector("[data-ac-opciones-resumen]");
+    const campoChats = formulario.querySelector("[data-ac-chats]");
+    const cantidad = formulario.querySelector("[data-ac-cantidad]");
+    const llamadas = formulario.querySelector('input[type="checkbox"][name="incluir_llamadas"]');
+    const desde = document.getElementById("ac-fecha-inicio");
+    const hasta = document.getElementById("ac-fecha-fin");
+    const dato = (nombre) => parseInt(cantidad.getAttribute(nombre), 10) || 0;
     const cupo = parseInt(selector.getAttribute("data-ac-cupo"), 10) || 0;
-    const llamadasPorChat = parseFloat(selector.getAttribute("data-ac-llamadas")) || 2;
     const grupos = Array.from(selector.querySelectorAll("[data-ac-grupo]"));
-    const casillas = () => Array.from(selector.querySelectorAll('input[name="agentes"]'));
+    const casillas = (raiz) => Array.from((raiz || selector).querySelectorAll('input[name="agentes"]'));
+    const nombreGrupo = (grupo) => grupo.getAttribute("data-ac-grupo-nombre");
+    // Turnos con la lista abierta: los que tienen agentes marcados, y todos con «Ver todos los agentes».
+    const abiertos = new Set();
+    let verTodos = false;
+
+    function mostrarGrupos() {
+      const consulta = normalizar(buscador ? buscador.value : "");
+      let visibles = 0;
+      grupos.forEach((grupo) => {
+        let coinciden = 0;
+        grupo.querySelectorAll("[data-ac-agente]").forEach((etiqueta) => {
+          const coincide = !consulta || normalizar(etiqueta.getAttribute("data-ac-agente")).includes(consulta);
+          etiqueta.hidden = !coincide;
+          if (coincide) coinciden += 1;
+        });
+        grupo.hidden = consulta ? !coinciden : !(verTodos || abiertos.has(grupo));
+        if (!grupo.hidden) visibles += 1;
+      });
+      if (sinResultados) sinResultados.hidden = !consulta || visibles > 0;
+      if (verAgentes) {
+        verAgentes.setAttribute("aria-expanded", String(verTodos));
+        verAgentes.textContent = verTodos ? "Ver solo los marcados" : "Ver todos los agentes";
+      }
+    }
 
     function actualizarGrupos() {
       grupos.forEach((grupo) => {
-        const todos = grupo.querySelector("[data-ac-grupo-todos]");
-        const agentes = Array.from(grupo.querySelectorAll('input[name="agentes"]'));
-        if (!todos || !agentes.length) return;
+        const agentes = casillas(grupo);
+        if (!agentes.length) return;
         const marcados = agentes.filter((c) => c.checked).length;
-        todos.checked = marcados === agentes.length;
-        todos.indeterminate = marcados > 0 && marcados < agentes.length;
+        const completo = marcados === agentes.length;
+        if (marcados) abiertos.add(grupo);
+        const todos = grupo.querySelector("[data-ac-grupo-todos]");
+        todos.checked = completo;
+        todos.indeterminate = marcados > 0 && !completo;
+        const boton = Array.from(selector.querySelectorAll("[data-ac-turno]")).find(
+          (b) => b.getAttribute("data-ac-turno") === nombreGrupo(grupo)
+        );
+        if (!boton) return;
+        boton.setAttribute("aria-pressed", completo ? "true" : marcados ? "mixed" : "false");
+        boton.textContent = nombreGrupo(grupo) + " · " + (marcados && !completo ? marcados + " de " : "") + agentes.length;
       });
     }
 
-    function actualizarResumen() {
-      const marcados = casillas().filter((c) => c.checked).length;
-      const modo = modoCantidad();
-      const maxAgentes = dato("data-ac-max-agentes");
-      if (modo === "todos") {
-        resumen.textContent = marcados
-          ? marcados + (marcados === 1 ? " agente" : " agentes") + " · todos sus chats auditables del período." +
-            (maxAgentes && marcados > maxAgentes ? " ⚠ Marca hasta " + maxAgentes + " agentes." : "")
-          : "Marca los agentes que quieres auditar.";
-        resumen.classList.toggle("is-warning", Boolean(maxAgentes && marcados > maxAgentes));
-        return;
-      }
-      // Con la muestra recomendada la cantidad se calcula en el lote: aquí se cuenta su máximo.
-      const muestra = modo === "muestra";
-      const porAgente = muestra ? dato("data-ac-muestra-base") : Math.max(1, parseInt(campoChats && campoChats.value, 10) || 1);
-      // Cantidades propias elegidas con los botones del conteo; el resto de agentes usa la cantidad general.
+    // «Mañana y Noche» si lo marcado son turnos completos; si no, solo se dice cuántos agentes son.
+    function turnosCompletos() {
+      const conMarcados = grupos.filter((g) => casillas(g).some((c) => c.checked));
+      return conMarcados.every((g) => casillas(g).every((c) => c.checked)) ? conMarcados.map(nombreGrupo) : [];
+    }
+
+    // Cantidades propias elegidas con los botones del conteo; el resto de agentes usa la cantidad general.
+    function cantidadesPropias() {
       const propias = {};
-      document.querySelectorAll("[data-ac-chats-agente]").forEach((campo) => {
+      formulario.querySelectorAll("[data-ac-chats-agente]").forEach((campo) => {
         propias[campo.getAttribute("data-ac-chats-agente")] = parseInt(campo.value, 10) || 0;
       });
+      return propias;
+    }
+
+    function actualizarResumen() {
       const elegidos = casillas().filter((c) => c.checked);
+      const modo = modoCantidad();
+      const maxAgentes = dato("data-ac-max-agentes");
+      const porAgente = modo === "muestra" ? dato("data-ac-muestra-base") : Math.max(1, parseInt(campoChats.value, 10) || 1);
+      const propias = cantidadesPropias();
       const cantidades = elegidos.map((c) => propias[c.value] || porAgente);
       const total = cantidades.reduce((suma, n) => suma + n, 0);
-      const detalle = elegidos
-        .filter((c) => propias[c.value])
-        .map((c) => c.closest("[data-ac-agente]").textContent.trim() + ": " + propias[c.value]);
-      let texto;
-      if (!marcados) {
-        texto = "Marca los agentes o turnos completos que quieres auditar.";
-      } else {
-        texto = marcados + (marcados === 1 ? " agente" : " agentes") + (muestra ? " · muestra recomendada: como máximo " : " · ") + total + " chats a auditar (~" + Math.ceil(total * llamadasPorChat) + " llamadas a la IA)";
-        if (detalle.length) texto += " · " + detalle.join(", ");
-        const rapida = dato("data-ac-rapida");
-        if (maxAgentes && marcados > maxAgentes && (muestra || (rapida && Math.max(...cantidades) > rapida))) {
-          texto += " · ⚠ " + (muestra ? "con la muestra recomendada" : "con más de " + rapida + " chats por agente") + " marca hasta " + maxAgentes + " agentes";
-        }
+      const limitado = modo !== "fija" || Math.max(0, ...cantidades) > dato("data-ac-rapida");
+
+      const partes = [];
+      const turnos = turnosCompletos();
+      if (elegidos.length) {
+        if (turnos.length && turnos.length <= 3) partes.push(turnos.join(" + "));
+        partes.push(plural(elegidos.length, "agente", "agentes"));
+        if (desde.value && hasta.value) partes.push(fechaCorta(desde.value) + " al " + fechaCorta(hasta.value));
+        if (modo === "todos") partes.push("todos sus chats auditables");
+        else partes.push((modo === "muestra" ? "hasta " : "") + miles(total) + (total === 1 ? " chat" : " chats"));
+      }
+
+      let aviso = "";
+      if (!desde.value || !hasta.value) {
+        aviso = "Elige las fechas del período.";
+      } else if (desde.value > hasta.value) {
+        aviso = "La fecha «Desde» es posterior a «Hasta».";
+      } else if (elegidos.length && limitado && maxAgentes && elegidos.length > maxAgentes) {
+        aviso = "Máximo " + maxAgentes + " agentes por lote: quita " + (elegidos.length - maxAgentes) +
+          " o pon en Opciones una cantidad fija de hasta " + dato("data-ac-rapida") + " chats.";
+      }
+
+      const extra = [];
+      if (elegidos.length && modo !== "todos") {
+        elegidos.filter((c) => propias[c.value]).forEach((c) => {
+          extra.push(c.closest("[data-ac-agente]").textContent.trim() + ": " + propias[c.value]);
+        });
         if (cupo > 0 && total > cupo) {
-          const dias = Math.ceil(total / cupo);
-          texto += " · ⚠ supera el cupo diario de la IA (~" + cupo + "/día): el lote tardará " + (muestra ? "hasta " : "") + "unos " + dias + " días";
-        } else if (cupo > 0) {
-          texto += " · cabe en el cupo diario de la IA (~" + cupo + "/día)";
+          extra.push("Puede tardar " + (modo === "muestra" ? "hasta " : "") + "unos " + Math.ceil(total / cupo) +
+            " días: la IA revisa unos " + miles(cupo) + " chats al día");
         }
       }
-      resumen.textContent = texto;
-      resumen.classList.toggle("is-warning", cupo > 0 && total > cupo || texto.includes("marca hasta"));
+
+      resumen.textContent = partes.join(" · ") || "Elige un turno o agentes sueltos.";
+      detalle.textContent = aviso ? "⚠ " + aviso : extra.join(" · ");
+      detalle.classList.toggle("is-warning", Boolean(aviso));
+      if (!crear.hasAttribute("data-ac-bloqueado")) crear.disabled = Boolean(aviso) || !elegidos.length;
+    }
+
+    function actualizarOpciones() {
+      const modo = modoCantidad();
+      campoChats.disabled = modo !== "fija";
+      const partes = [
+        modo === "muestra" ? "Muestra recomendada"
+          : modo === "todos" ? "Todos los chats auditables"
+          : plural(parseInt(campoChats.value, 10) || 0, "chat", "chats") + " por agente",
+        llamadas.checked ? "con llamadas" : "sin llamadas",
+      ];
+      if (formulario.querySelector('input[name="bandejas"]')) {
+        partes.push(plural(formulario.querySelectorAll('input[name="bandejas"]:checked').length, "bandeja", "bandejas"));
+      }
+      const sinEnlace = parseInt(formulario.getAttribute("data-ac-sin-enlace"), 10) || 0;
+      if (llamadas.checked && sinEnlace) {
+        partes.push("⚠ " + plural(sinEnlace, "agente", "agentes") + " sin nombre en Análisis de llamadas");
+      }
+      resumenOpciones.textContent = partes.join(" · ");
     }
 
     function refrescar() {
       actualizarGrupos();
+      mostrarGrupos();
+      actualizarOpciones();
       actualizarResumen();
     }
 
-    selector.addEventListener("change", (evento) => {
-      const objetivo = evento.target;
-      if (objetivo.hasAttribute("data-ac-grupo-todos")) {
-        const grupo = objetivo.closest("[data-ac-grupo]");
-        grupo.querySelectorAll('input[name="agentes"]').forEach((c) => {
-          if (!c.closest("[data-ac-agente]").hidden) c.checked = objetivo.checked;
+    selector.querySelectorAll("[data-ac-turno]").forEach((boton) => {
+      boton.addEventListener("click", () => {
+        const grupo = grupos.find((g) => nombreGrupo(g) === boton.getAttribute("data-ac-turno"));
+        const marcar = boton.getAttribute("aria-pressed") !== "true";
+        casillas(grupo).forEach((c) => {
+          c.checked = marcar;
         });
-      }
-      refrescar();
+        if (!marcar) abiertos.delete(grupo);
+        refrescar();
+      });
+    });
+
+    selector.addEventListener("change", (evento) => {
+      if (!evento.target.hasAttribute("data-ac-grupo-todos")) return;
+      casillas(evento.target.closest("[data-ac-grupo]")).forEach((c) => {
+        if (!c.closest("[data-ac-agente]").hidden) c.checked = evento.target.checked;
+      });
     });
 
     selector.querySelectorAll("[data-ac-marcar]").forEach((boton) => {
@@ -109,32 +208,35 @@
         casillas().forEach((c) => {
           if (!c.closest("[data-ac-agente]").hidden) c.checked = marcar;
         });
+        if (!marcar) abiertos.clear();
         refrescar();
       });
     });
 
+    if (verAgentes) {
+      verAgentes.addEventListener("click", () => {
+        verTodos = !verTodos;
+        if (!verTodos) abiertos.clear();
+        refrescar();
+      });
+    }
     if (buscador) {
-      buscador.addEventListener("input", () => {
-        const consulta = normalizar(buscador.value);
-        grupos.forEach((grupo) => {
-          let visibles = 0;
-          grupo.querySelectorAll("[data-ac-agente]").forEach((etiqueta) => {
-            const coincide = !consulta || normalizar(etiqueta.getAttribute("data-ac-agente")).includes(consulta);
-            etiqueta.hidden = !coincide;
-            if (coincide) visibles += 1;
-          });
-          grupo.hidden = Boolean(consulta) && visibles === 0;
-        });
+      buscador.addEventListener("input", mostrarGrupos);
+      // Enter en el buscador no debe crear el lote.
+      buscador.addEventListener("keydown", (evento) => {
+        if (evento.key === "Enter") evento.preventDefault();
       });
     }
 
-    if (campoChats) campoChats.addEventListener("input", actualizarResumen);
-    const alCambiarModo = () => {
-      if (campoChats) campoChats.disabled = modoCantidad() !== "fija";
-      actualizarResumen();
-    };
-    if (cantidad) cantidad.addEventListener("change", alCambiarModo);
-    alCambiarModo();
+    // Un valor inválido dentro de las opciones plegadas no se vería: se abren para mostrarlo.
+    if (opciones) opciones.addEventListener("invalid", () => { opciones.open = true; }, true);
+    formulario.addEventListener("change", refrescar);
+    formulario.addEventListener("input", (evento) => {
+      if (evento.target === campoChats || evento.target === desde || evento.target === hasta) refrescar();
+    });
+    formulario.addEventListener("ac-actualizar", refrescar);
+    // Al volver con «Atrás» el navegador restaura las casillas marcadas.
+    window.addEventListener("pageshow", refrescar);
     iniciarConteo();
     refrescar();
   }
@@ -604,19 +706,26 @@
     const hasta = document.getElementById("ac-fecha-fin");
     if (!contenedor || !desde || !hasta) return;
     const botones = Array.from(contenedor.querySelectorAll("[data-ac-rango]"));
+    // Marca el atajo pulsado o, si se cambiaron las fechas a mano, el primero que coincida con ellas.
+    function marcarActual(pulsado) {
+      const actual = pulsado || botones.find((boton) => {
+        const rango = calcularRango(boton.getAttribute("data-ac-rango"), new Date());
+        return rango && fechaIso(rango[0]) === desde.value && fechaIso(rango[1]) === hasta.value;
+      });
+      botones.forEach((boton) => boton.setAttribute("aria-pressed", String(boton === actual)));
+    }
     botones.forEach((boton) => {
-      boton.setAttribute("aria-pressed", "false");
       boton.addEventListener("click", () => {
         const rango = calcularRango(boton.getAttribute("data-ac-rango"), new Date());
         if (!rango) return;
         desde.value = fechaIso(rango[0]);
         hasta.value = fechaIso(rango[1]);
-        botones.forEach((otro) => otro.setAttribute("aria-pressed", String(otro === boton)));
+        marcarActual(boton);
+        desde.form.dispatchEvent(new Event("ac-actualizar"));
       });
     });
-    [desde, hasta].forEach((campo) =>
-      campo.addEventListener("input", () => botones.forEach((b) => b.setAttribute("aria-pressed", "false")))
-    );
+    [desde, hasta].forEach((campo) => campo.addEventListener("input", () => marcarActual()));
+    marcarActual();
   }
 
   if (typeof window !== "undefined") window.AuditoriaChatsRangos = { calcularRango, fechaIso };
@@ -653,7 +762,18 @@
         fila.hidden = !ids.has(fila.getAttribute("data-ac-enlace-fila"));
       });
       if (vacio) vacio.hidden = ids.size > 0;
+      avisarSinEnlace();
       if (!panel.hidden && ids.size > 0 && rangoBuscado !== rangoActual()) buscar();
+    }
+
+    // Con el panel plegado, el resumen de Opciones dice cuántos agentes marcados quedan sin nombre.
+    function avisarSinEnlace() {
+      const listo = rangoBuscado && !buscando;
+      const faltan = filas.filter((fila) => !fila.hidden && !fila.querySelector("[data-ac-enlace-select]").value).length;
+      const valor = String(listo ? faltan : 0);
+      if (formulario.getAttribute("data-ac-sin-enlace") === valor) return;
+      formulario.setAttribute("data-ac-sin-enlace", valor);
+      formulario.dispatchEvent(new Event("ac-actualizar"));
     }
 
     function etiqueta(nombre, conteo) {
@@ -709,6 +829,7 @@
       } finally {
         buscando = false;
         boton.disabled = false;
+        avisarSinEnlace();
       }
     }
 

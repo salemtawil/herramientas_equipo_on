@@ -229,6 +229,40 @@ def test_estados_de_agente_solo_trae_la_columna_estado():
     assert cliente.registro == ["estado"]
 
 
+def test_contar_chats_sin_descartados():
+    store, lote = _store_con_lote()
+    estados = ["auditado", "revisado", "pendiente", "error", "descartado"]
+    store.insertar_chats([dict(_chat(i, estado=e), batch_id=lote["id"]) for i, e in enumerate(estados)])
+    assert store.contar_chats(lote["id"]) == {"total": 4, "auditados": 2}
+
+
+def test_supabase_contar_chats_no_baja_filas():
+    class Consulta:
+        pedidos = []
+
+        def select(self, *columnas, count=None, head=None):
+            self.pedidos.append((count, head))
+            return self
+
+        def eq(self, *a):
+            return self
+
+        def neq(self, columna, valor):
+            self.total = 350
+            return self
+
+        def in_(self, columna, valores):
+            self.total = 120
+            return self
+
+        def execute(self):
+            return type("R", (), {"data": [], "count": self.total})()
+
+    cliente = type("C", (), {"table": lambda self, nombre: Consulta()})()
+    assert SupabaseAuditoriaStore(cliente).contar_chats("lote") == {"total": 350, "auditados": 120}
+    assert Consulta.pedidos == [("exact", True)] * 2
+
+
 def test_obtener_lote_sin_reservas_salvo_que_se_pidan():
     store, lote = _store_con_lote()
     store.actualizar_lote(lote["id"], {"reservas": {"7": [{"id": 5}]}, "en_cola": True})

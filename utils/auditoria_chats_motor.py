@@ -32,7 +32,7 @@ from utils.auditoria_chats_rubrica import (
     validar_clasificacion,
     validar_evaluacion,
 )
-from utils.auditoria_chats_store import AuditoriaChatsError
+from utils.auditoria_chats_store import ESTADOS_AUDITADOS, AuditoriaChatsError
 from utils import auditoria_incidencias as incidencias_sistema
 from utils import auditoria_pauta as pautas
 from utils.auditoria_chats_transcripcion import (
@@ -78,7 +78,6 @@ ESTADOS_PENDIENTES = ("pendiente", "leido", "clasificado", "procesando")
 # El motivo de los chats se pide de a tandas: una llamada clasifica hasta este número de chats leídos.
 # Así cada chat usa ~1,1 llamadas en vez de 2 y el cupo diario de la IA rinde casi el doble.
 CHATS_POR_CLASIFICACION = 8
-ESTADOS_AUDITADOS = ("auditado", "revisado")
 
 
 PAUTAS_QA = (PAUTA_VERSION_QA, pautas.PAUTA_MANUAL)

@@ -748,6 +748,7 @@ def test_historial_de_lotes_muestra_los_agentes(entorno, cliente):
     _crear_lote(cliente)
     html = cliente.get("/auditoria-chats/").get_data(as_text=True)
     tabla = html[html.index("Lote</th>"):]
+    tabla = tabla[:tabla.index("</table>")]
     assert "Ana Pérez" in tabla and "Luis Gómez" in tabla
 
 
@@ -769,6 +770,87 @@ def test_lote_nuevo_entra_siempre_en_la_cola(entorno, cliente):
     html = cliente.get("/auditoria-chats/").get_data(as_text=True)
     assert 'name="en_cola"' not in html
     assert "Los lotes se procesan solos en la cola de ejecución" in html
+
+
+def _filas_lotes(html):
+    tabla = html[html.index("<table data-ac-lotes"):]
+    tabla = tabla[:tabla.index("</table>")]
+    return [re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", f)).strip() for f in re.findall(r"<tr.*?</tr>", tabla, re.S)[1:]]
+
+
+def _lote_guardado(entorno, etiqueta, **cambios):
+    lote = entorno.crear_lote({"etiqueta": etiqueta, "since": "2025-11-09", "until": "2025-11-15", "estado": "auditando",
+                               "agentes": [{"id": 1, "nombre": "Ana Pérez"}, {"id": 2, "nombre": "Luis Gómez"}],
+                               "chats_por_agente": 5, "alcance": "agentes", "alcance_detalle": {}, "en_cola": True, **cambios})
+    return lote["id"]
+
+
+def test_lista_de_lotes_muestra_avance_y_turno_en_la_cola(entorno, cliente, monkeypatch):
+    monkeypatch.setenv("AUDITORIA_CHATS_COLA_TOKEN", TOKEN_COLA)
+    primero = _lote_guardado(entorno, "Primero")
+    entorno.insertar_chats([
+        {"batch_id": primero, "conversation_id": i, "agente_id": 1, "agente_nombre": "Ana Pérez", "estado": estado}
+        for i, estado in enumerate(["auditado", "revisado", "pendiente", "error", "descartado"])
+    ])
+    _lote_guardado(entorno, "Segundo", estado="muestreando")
+    _lote_guardado(entorno, "Pausado", estado="muestreando", en_cola=False, agentes_muestreados=[{"id": 1}])
+    _lote_guardado(entorno, "Listo", estado="completado", en_cola=False)
+    filas = _filas_lotes(cliente.get("/auditoria-chats/").get_data(as_text=True))
+    # Primero lo que está en la cola, en el orden en que se procesa; después el resto, del más nuevo al más viejo.
+    assert [f.split()[0] for f in filas] == ["Primero", "Segundo", "Listo", "Pausado"]
+    assert "En curso" in filas[0] and "2 de 4" in filas[0]
+    assert "En cola" in filas[1] and "puesto 2" in filas[1]
+    assert "Terminado" in filas[2]
+    assert "En pausa" in filas[3] and "1 de 2 agentes" in filas[3]
+
+
+def test_lista_de_lotes_con_cantidad_propia_por_agente(entorno, cliente):
+    _lote_guardado(entorno, "Fija")
+    _lote_guardado(entorno, "Propia", agentes=[{"id": 1, "nombre": "Ana Pérez", "chats": 80}])
+    filas = _filas_lotes(cliente.get("/auditoria-chats/").get_data(as_text=True))
+    assert "5 chats c/u" in filas[0]
+    assert "cantidad propia por agente" in filas[1] and "c/u" not in filas[1]
+
+
+def test_lista_de_lotes_avisa_que_espera_cupo(entorno, cliente, monkeypatch):
+    monkeypatch.setenv("AUDITORIA_CHATS_COLA_TOKEN", TOKEN_COLA)
+    lote_id = _lote_guardado(entorno, "Uno")
+    entorno.actualizar_lote(lote_id, {"estado": "limite_diario"})
+    html = cliente.get("/auditoria-chats/").get_data(as_text=True)
+    assert "Esperando cupo de la IA" in _filas_lotes(html)[0]
+    assert "La cola sigue sola el" in html
+
+
+def test_lista_de_lotes_pliega_los_terminados_viejos(entorno, cliente):
+    for i in range(9):
+        _lote_guardado(entorno, f"Lote{i}", estado="completado", en_cola=False)
+    html = cliente.get("/auditoria-chats/").get_data(as_text=True)
+    assert len(_filas_lotes(html)) == herramienta.LOTES_VISIBLES
+    assert f"Ver {9 - herramienta.LOTES_VISIBLES} lotes más" in html
+    assert all(f"Lote{i}" in html for i in range(9))
+
+
+def test_si_falla_el_conteo_la_lista_de_lotes_se_ve_igual(entorno, cliente, monkeypatch):
+    _lote_guardado(entorno, "Uno")
+
+    def falla(lote_id):
+        raise herramienta.AuditoriaChatsError("sin conexión")
+
+    monkeypatch.setattr(entorno, "contar_chats", falla)
+    assert "Uno" in _filas_lotes(cliente.get("/auditoria-chats/").get_data(as_text=True))[0]
+
+
+def test_index_orden_y_opciones_plegadas(entorno, cliente, monkeypatch):
+    monkeypatch.setattr(herramienta, "obtener_chatwoot", lambda: ChatwootConBandejasWeb())
+    html = cliente.get("/auditoria-chats/").get_data(as_text=True)
+    orden = ["ac-lotes-titulo", "ac-nuevo-titulo", "¿Qué período?", "¿A quién?", "<details class=\"ac-ajustes",
+             'name="modo_cantidad"', 'name="incluir_llamadas"', 'name="bandejas"', "Enlace con Análisis de llamadas",
+             "data-ac-resumen", "Crear lote</button>", "ac-especificos-titulo"]
+    posiciones = [html.index(f'id="{t}"' if t.endswith("-titulo") else t) for t in orden]
+    assert posiciones == sorted(posiciones)
+    assert 'data-ac-turno="Mañana"' in html
+    marcadas = len(re.findall(r'name="bandejas" value="\d+"[^>]*checked', html))
+    assert f"Muestra recomendada · con llamadas · {marcadas} bandeja" in html
 
 
 def test_disparador_de_cola_exige_token(entorno, cliente, monkeypatch):
@@ -802,7 +884,7 @@ def test_poner_y_quitar_lote_de_la_cola(entorno, cliente):
     html = cliente.get(f"/auditoria-chats/lote/{lote_id}").get_data(as_text=True)
     assert "En la cola de ejecución" in html and "Quitar de la cola" in html
     indice = cliente.get("/auditoria-chats/").get_data(as_text=True)
-    assert "Cola de ejecución" in indice
+    assert "En curso" in indice or "En cola" in indice
     cliente.post(f"/auditoria-chats/lote/{lote_id}/cola", data={"accion": "quitar"})
     assert entorno.obtener_lote(lote_id)["en_cola"] is False
     html = cliente.get(f"/auditoria-chats/lote/{lote_id}").get_data(as_text=True)

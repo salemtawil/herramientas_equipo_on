@@ -51,6 +51,10 @@ ESTADOS_LOTE = {
 }
 
 
+# Lotes a la vista en la página principal (los de la cola se ven siempre); el resto queda plegado.
+LOTES_VISIBLES = 5
+
+
 def obtener_chatwoot():
     return ChatwootClient(timeout=15)
 
@@ -188,6 +192,45 @@ def _agrupar_por_turno(agentes, turnos):
     return grupos, sin_cruce
 
 
+def _avance_lote(store, lote):
+    """Avance de un lote sin terminar: {hechos, total, unidad}, o None si aún no hay nada que contar."""
+    if lote.get("estado") == "muestreando":
+        listos = len(lote.get("agentes_muestreados") or [])
+        return {"hechos": listos, "total": len(lote.get("agentes") or []), "unidad": "agentes"} if listos else None
+    try:
+        conteo = store.contar_chats(lote["id"])
+    except AuditoriaChatsError as exc:
+        logger.warning("No se pudo contar el avance del lote: %s", exc)
+        return None
+    return {"hechos": conteo["auditados"], "total": conteo["total"], "unidad": "chats"} if conteo["total"] else None
+
+
+def _lista_lotes(store, recientes, estado_cola):
+    """Lotes para la página principal: primero la cola, en el orden en que se procesa; después los más nuevos."""
+    cola = estado_cola["lotes"]
+    en_cola = {l["id"] for l in cola}
+    filas = []
+    for puesto, lote in enumerate(cola + [l for l in recientes if l["id"] not in en_cola], start=1):
+        terminado = lote.get("estado") in ("completado", "con_errores")
+        if lote["id"] in en_cola:
+            if puesto > 1 or not _token_cola():
+                texto, tono = f"En cola · puesto {puesto}", ""
+            elif estado_cola["reanuda"]:
+                texto, tono = "Esperando cupo de la IA", "espera"
+            else:
+                texto, tono = "En curso", "activo"
+        elif terminado:
+            texto, tono = ("Terminado con errores", "espera") if lote["estado"] == "con_errores" else ("Terminado", "")
+        else:
+            texto, tono = "En pausa (fuera de la cola)", "espera"
+        filas.append(dict(
+            lote, estado_texto=texto, tono=tono, avance=None if terminado else _avance_lote(store, lote),
+            contando=lote.get("estado") == "muestreando" and tono == "activo",
+        ))
+    visibles = max(LOTES_VISIBLES, len(cola))
+    return filas[:visibles], filas[visibles:]
+
+
 @auditoria_chats_bp.route("/auditoria-chats/", methods=["GET"])
 def index():
     store, error_store = _store_o_error()
@@ -250,6 +293,8 @@ def index():
         except AuditoriaChatsError as exc:
             avisos.append(mensaje_error_publico(exc, "No se pudo leer la cola de ejecución"))
 
+    lotes_visibles, lotes_plegados = _lista_lotes(store, lotes, estado_cola)
+
     hoy_local = datetime.now(_obtener_timezone(_timezone())).date()
     inicio, fin = motor.rango_semana_anterior(hoy_local, _timezone())
     return render_template(
@@ -257,7 +302,7 @@ def index():
         enlaces=vista_enlaces(agentes, [], guardados),
         opciones_enlace=opciones_enlace([], guardados),
         origenes_enlace=ORIGENES_ENLACE,
-        cola_lotes=estado_cola["lotes"],
+        hay_cola=bool(estado_cola["lotes"]),
         cola_reanuda=_hora_local(estado_cola["reanuda"]),
         cola_activa=bool(_token_cola()),
         agentes=agentes,
@@ -265,13 +310,11 @@ def index():
         sin_cruce=sin_cruce,
         bandejas=bandejas,
         cupo_diario=int(_cupo_diario() / llamadas_por_chat),
-        chats_por_clasificacion=motor.CHATS_POR_CLASIFICACION,
-        llamadas_por_chat=llamadas_por_chat,
         manual_cargado=manual_cargado,
         criterio=criterio,
         version_manual=version,
-        lotes=lotes,
-        estados_lote=ESTADOS_LOTE,
+        lotes_visibles=lotes_visibles,
+        lotes_plegados=lotes_plegados,
         fecha_lote=_fecha_lote,
         fecha_inicio=inicio.isoformat(),
         fecha_fin=fin.isoformat(),

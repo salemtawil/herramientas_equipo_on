@@ -6897,6 +6897,134 @@ a.nps-resumen-sistemas__item:hover,
   color: var(--success-text);
 }
 
+.ac-turnos .btn {
+  min-height: 40px;
+  padding: 8px 16px;
+  font-size: 0.95rem;
+}
+
+.ac-turnos .btn[aria-pressed="mixed"] {
+  border-color: var(--success-border);
+  border-style: dashed;
+}
+
+/* Crear un lote: dos pasos, opciones plegadas y la barra con el resumen al pie de la pantalla. */
+.ac-form-lote {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
+}
+
+.ac-form-lote :is(input, select, button, summary) {
+  scroll-margin-bottom: 120px;
+}
+
+.ac-paso {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.ac-paso > legend {
+  margin-bottom: var(--space-2);
+  padding: 0;
+  color: var(--title);
+  font-size: 1rem;
+  font-weight: 650;
+}
+
+.ac-fechas {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+}
+
+.ac-fechas label {
+  flex: 0 1 200px;
+  min-width: 0;
+}
+
+.ac-ajustes {
+  min-width: 0;
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+
+.ac-ajustes > summary {
+  cursor: pointer;
+}
+
+.ac-ajustes[open] > summary {
+  margin-bottom: var(--space-3);
+}
+
+.ac-ajustes__titulo {
+  margin-right: var(--space-2);
+  color: var(--title);
+  font-weight: 650;
+}
+
+.ac-barra-lote {
+  position: sticky;
+  bottom: 0;
+  z-index: 5;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-3);
+  margin: 0 calc(-1 * var(--card-pad)) calc(-1 * var(--card-pad));
+  padding: var(--space-3) var(--card-pad);
+  border-top: 1px solid var(--border-strong);
+  border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+  background: var(--surface);
+  box-shadow: 0 -8px 16px -12px rgba(0, 0, 0, 0.35);
+}
+
+.ac-barra-lote__texto {
+  display: grid;
+  flex: 1 1 260px;
+  gap: 2px;
+  min-width: 0;
+}
+
+.ac-barra-lote__texto .is-warning {
+  color: var(--warn-text-strong);
+}
+
+.ac-lote-estado {
+  min-width: 170px;
+}
+
+.ac-lote-estado > * {
+  display: block;
+}
+
+.ac-lote-agentes {
+  min-width: 220px;
+  white-space: normal;
+}
+
+.ac-lote-estado progress {
+  width: 100%;
+  height: 8px;
+  margin: 4px 0 2px;
+  accent-color: var(--primary);
+}
+
+.ac-lote-estado__activo {
+  color: var(--success-text);
+}
+
+.ac-lote-estado__espera {
+  color: var(--warn-text-strong);
+}
+
 .ac-contar > summary {
   cursor: pointer;
   font-weight: 600;

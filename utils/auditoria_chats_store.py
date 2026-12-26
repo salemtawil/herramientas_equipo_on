@@ -17,6 +17,7 @@ TABLA_INCIDENCIAS = "audit_system_incidents"
 
 # Columnas del lote sin las reservas: miles de chats de reemplazo (cientos de KB por lote) que solo usan el
 # muestreo y la reposición. Leerlas en cada paso y en cada minuto de la cola gastaba la cuota de Supabase.
+ESTADOS_AUDITADOS = ("auditado", "revisado")
 COLUMNAS_LOTE = (
     "id,created_at,updated_at,etiqueta,since,until,alcance,alcance_detalle,chats_por_agente,agentes,"
     "agentes_muestreados,estado,modelo,pauta_version,llamadas_estado,llamadas_progreso,llamadas_error,"
@@ -170,6 +171,20 @@ class SupabaseAuditoriaStore:
             tokens = fila.pop("tokens", None)
             fila["ia_resultado"] = {"tokens": tokens} if tokens else {}
         return filas
+
+    def contar_chats(self, lote_id):
+        """Avance del lote sin bajar ninguna fila: Supabase devuelve solo los dos totales."""
+        def contar(filtrar):
+            consulta = self.client.table(TABLA_CHATS).select("id", count="exact", head=True).eq("batch_id", lote_id)
+            try:
+                return filtrar(consulta).execute().count or 0
+            except Exception as exc:
+                raise AuditoriaChatsError(f"No se pudo consultar Supabase: {exc}") from exc
+
+        return {
+            "total": contar(lambda c: c.neq("estado", "descartado")),
+            "auditados": contar(lambda c: c.in_("estado", list(ESTADOS_AUDITADOS))),
+        }
 
     def estados_de_agente(self, lote_id, agente_id):
         """Estado de cada chat de un agente en el lote, sin nada más: se consulta con cada chat leído."""
@@ -398,6 +413,13 @@ class MemoriaAuditoriaStore:
 
     def listar_chats(self, lote_id):
         return copy.deepcopy(self._chats_de_lote(lote_id))
+
+    def contar_chats(self, lote_id):
+        estados = [c.get("estado") for c in self._chats_de_lote(lote_id)]
+        return {
+            "total": sum(1 for e in estados if e != "descartado"),
+            "auditados": sum(1 for e in estados if e in ESTADOS_AUDITADOS),
+        }
 
     def estados_de_agente(self, lote_id, agente_id):
         return [c.get("estado") for c in self._chats_de_lote(lote_id) if c.get("agente_id") == agente_id]
