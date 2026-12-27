@@ -58,7 +58,7 @@ def test_no_empieza_otro_paso_si_se_acaba_el_tiempo():
     _lote(store)
     llamados = []
     ejecutar = lambda lote_id: llamados.append(lote_id) or {"accion": "auditoria", "estado": "auditando"}
-    resultado = cola.procesar_cola(store, ejecutar, ahora=lambda: AHORA, reloj=_reloj([0, 1, 30]))
+    resultado = cola.procesar_cola(store, ejecutar, ahora=lambda: AHORA, reloj=_reloj([0, 1, 40]))
     assert len(llamados) == 2
     assert resultado["estado"] == "continua"
 
@@ -98,9 +98,81 @@ def test_espera_del_proveedor_termina_el_turno_sin_sacar_el_lote():
         lambda i: {"accion": "espera", "estado": "auditando", "esperar_segundos": 30},
         ahora=lambda: AHORA,
         reloj=_reloj([0]),
+        dormir=lambda s: None,
     )
     assert resultado["estado"] == "espera"
     assert store.obtener_lote(lote["id"])["en_cola"] is True
+
+
+class _Tiempo:
+    """Reloj que solo avanza con lo que tarda cada paso y con las esperas."""
+
+    def __init__(self):
+        self.t, self.esperas = 0, []
+
+    def reloj(self):
+        return self.t
+
+    def dormir(self, segundos):
+        self.esperas.append(segundos)
+        self.t += segundos
+
+
+def _procesar(store, pasos):
+    """Corre la cola con pasos (duración, respuesta); el último se repite. Devuelve (resultado, tiempo, inicios)."""
+    tiempo, inicios, pasos = _Tiempo(), [], list(pasos)
+
+    def ejecutar(lote_id):
+        inicios.append(tiempo.t)
+        duracion, respuesta = pasos.pop(0) if len(pasos) > 1 else pasos[0]
+        tiempo.t += duracion
+        return respuesta
+
+    resultado = cola.procesar_cola(store, ejecutar, ahora=lambda: AHORA, reloj=tiempo.reloj, dormir=tiempo.dormir)
+    return resultado, tiempo, inicios
+
+
+AUDITADO = {"accion": "auditoria", "estado": "auditando"}
+SATURADA = {"accion": "espera", "estado": "auditando", "mensaje": "503", "esperar_segundos": 30}
+
+
+def test_aprovecha_el_minuto_con_varios_chats():
+    store = MemoriaAuditoriaStore()
+    _lote(store)
+    resultado, tiempo, inicios = _procesar(store, [(6, AUDITADO)])
+    assert resultado["estado"] == "continua" and len(inicios) >= 5
+    assert tiempo.t < cola.SEGUNDOS_MAXIMOS < 60
+
+
+def test_no_repite_un_paso_lento_que_no_cabe():
+    """Listar chats de Chatwoot puede tardar: si otro paso igual no cabe antes del corte de Vercel, espera."""
+    store = MemoriaAuditoriaStore()
+    _lote(store)
+    _, tiempo, inicios = _procesar(store, [(28, {"accion": "muestreo", "estado": "muestreando"})])
+    assert inicios == [0] and tiempo.t == 28
+
+
+def test_ia_saturada_se_reintenta_en_el_mismo_minuto():
+    store = MemoriaAuditoriaStore()
+    _lote(store)
+    resultado, tiempo, inicios = _procesar(store, [(1, SATURADA), (6, AUDITADO)])
+    assert resultado["estado"] == "continua" and len(inicios) >= 4
+    assert tiempo.esperas == [cola.ESPERA_REINTENTO]
+
+
+def test_ia_saturada_varias_veces_deja_el_minuto():
+    store = MemoriaAuditoriaStore()
+    _lote(store)
+    resultado, tiempo, inicios = _procesar(store, [(1, SATURADA)])
+    assert resultado["estado"] == "espera" and resultado["mensaje"] == "503"
+    assert len(inicios) == cola.MAX_REINTENTOS + 1 and tiempo.t < cola.SEGUNDOS_PARA_NUEVO_PASO
+
+
+def test_no_espera_a_la_ia_si_ya_no_queda_tiempo():
+    store = MemoriaAuditoriaStore()
+    _lote(store)
+    resultado, tiempo, _ = _procesar(store, [(30, SATURADA)])
+    assert resultado["estado"] == "espera" and tiempo.esperas == []
 
 
 def test_error_se_anota_en_el_lote_y_se_limpia_al_avanzar():

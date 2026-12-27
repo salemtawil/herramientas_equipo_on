@@ -1739,3 +1739,48 @@ def test_muestra_recomendada_se_ajusta_a_los_auditables(monkeypatch, auditables)
     esperada = motor.muestra_recomendada(auditables)
     assert auditados == len(llamadas)
     assert esperada * 0.9 <= auditados <= max(esperada * 1.15, esperada + 1)
+
+
+def _timeouts_ia(monkeypatch, segundos, duracion=0, falla=True):
+    """Timeouts con los que se llama a cada modelo cuando quedan `segundos` para el corte."""
+    reloj, usados = [1000.0], []
+
+    def completar(mensajes, config, timeout=60, **k):
+        usados.append(timeout)
+        reloj[0] += duracion
+        if falla:
+            raise motor.IATemporalError("503")
+        return {}
+
+    monkeypatch.setattr(motor, "completar_json", completar)
+    monkeypatch.setattr(motor, "monotonic", lambda: reloj[0])
+    config = dict(CONFIG_RESPALDO, vence=1000.0 + segundos)
+    if falla:
+        with pytest.raises(motor.IATemporalError):
+            motor._llamar_ia([], config)
+    else:
+        motor._llamar_ia([], config)
+    return usados
+
+
+def test_llamada_ia_respeta_el_tiempo_que_queda(monkeypatch):
+    assert _timeouts_ia(monkeypatch, 52) == [25, 25]
+    # Con poco tiempo, el principal recibe lo que suele tardar un chat y el respaldo, lo que de verdad sobra.
+    assert _timeouts_ia(monkeypatch, 17, duracion=1) == [15, 15]
+    assert _timeouts_ia(monkeypatch, 17, duracion=15) == [15]
+
+
+def test_llamada_ia_sin_tiempo_no_gasta_cupo(monkeypatch):
+    assert _timeouts_ia(monkeypatch, 3) == []
+
+
+def test_principal_sin_cupo_y_respaldo_sin_tiempo_no_es_limite_diario(monkeypatch):
+    """Marcar «límite diario» pararía la cola hasta mañana sin haber probado el respaldo."""
+    def sin_cupo(*a, **k):
+        raise IARateLimitError("Límite diario", diario=True)
+
+    monkeypatch.setattr(motor, "completar_json", sin_cupo)
+    instantes = iter([1000.0, 1004.0])
+    monkeypatch.setattr(motor, "monotonic", lambda: next(instantes))
+    with pytest.raises(motor.IATemporalError):
+        motor._llamar_ia([], dict(CONFIG_RESPALDO, vence=1007.0))

@@ -6,6 +6,7 @@ import re
 import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, time, timedelta, timezone
+from time import monotonic
 
 from utils.auditoria_chats_pauta import (
     CRITERIOS,
@@ -72,6 +73,10 @@ MAX_INTENTOS_IA = 2
 SEGUNDOS_PROCESANDO_ABANDONADO = 75
 # Tiempo total para llamar a la IA en un paso (principal + respaldo), por debajo del límite de Vercel.
 PRESUPUESTO_IA_SEGUNDOS = 50
+# Con poco tiempo por delante: lo que se le da a un modelo (casi todos los chats tardan menos de 12 s) y el
+# mínimo con el que vale la pena llamarlo.
+TIMEOUT_IA_CORTO = 15
+TIMEOUT_IA_MINIMO = 5
 PORCENTAJE_CONTROL = 0.10
 
 ESTADOS_PENDIENTES = ("pendiente", "leido", "clasificado", "procesando")
@@ -692,6 +697,8 @@ def _llamar_ia(mensajes, config_ia, uso=None):
     todos lo agotaron; si alguno falló por algo temporal, se espera y se reintenta.
     Los errores de configuración no pasan al respaldo: hay que corregirlos.
     Si se pasa el dict uso, se llena con los tokens que consumió la llamada.
+    config_ia["vence"] (instante de `monotonic`) es hasta cuándo hay tiempo en esta petición: lo pone la
+    cola, que hace varios pasos seguidos. Sin él, el paso dispone de todo el presupuesto.
     """
     modelos = [config_ia["model"]]
     respaldo = config_ia.get("model_respaldo")
@@ -700,9 +707,16 @@ def _llamar_ia(mensajes, config_ia, uso=None):
 
     # Vercel corta la petición a los 60 s: si el principal se quedaba esperando 60 s, el respaldo
     # nunca llegaba a intentarse y el chat quedaba «procesando». Se reparte el tiempo entre ambos.
-    timeout = PRESUPUESTO_IA_SEGUNDOS // len(modelos)
+    inicio = monotonic()
+    vence = config_ia.get("vence") or inicio + PRESUPUESTO_IA_SEGUNDOS
+    presupuesto = min(PRESUPUESTO_IA_SEGUNDOS, int(vence - inicio))
+    por_modelo = max(presupuesto // len(modelos), min(presupuesto, TIMEOUT_IA_CORTO))
     errores = []
     for modelo in modelos:
+        timeout = min(por_modelo, int(vence - monotonic())) if errores else por_modelo
+        if timeout < TIMEOUT_IA_MINIMO:
+            errores.append((modelo, IATemporalError("no quedó tiempo para llamarlo", esperar_segundos=5)))
+            continue
         try:
             extra = {"uso": uso} if uso is not None else {}
             return completar_json(mensajes, dict(config_ia, model=modelo), timeout=timeout, **extra), modelo

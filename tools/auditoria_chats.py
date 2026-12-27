@@ -6,6 +6,7 @@ import io
 import json
 import logging
 import os
+import time
 from collections import Counter
 from datetime import date, datetime, timedelta, timezone
 
@@ -915,7 +916,8 @@ def procesar_cola():
     chatwoot, error_chatwoot = _chatwoot_o_error()
     if not store or not chatwoot:
         return jsonify({"estado": "error", "mensaje": error_store or error_chatwoot}), 503
-    config_ia = obtener_config_ia()
+    # La IA de cada paso recibe solo el tiempo que queda hasta el corte de Vercel.
+    config_ia = dict(obtener_config_ia(), vence=time.monotonic() + cola_ejecucion.SEGUNDOS_MAXIMOS)
     multiadmin = obtener_multiadmin()
 
     def ejecutar(lote_id):

@@ -12,8 +12,13 @@ from zoneinfo import ZoneInfo
 
 ZONA_REINICIO = ZoneInfo("America/Los_Angeles")
 MARGEN_REINICIO = timedelta(minutes=5)
-# No se empieza un paso nuevo pasado este tiempo: un paso con IA puede tardar ~50 s.
-SEGUNDOS_PARA_NUEVO_PASO = 5
+# Cada llamada del disparador trabaja casi todo su minuto. Vercel corta a los 60 s: todo debe terminar antes de
+# SEGUNDOS_MAXIMOS (la IA recibe solo el tiempo que queda) y pasados SEGUNDOS_PARA_NUEVO_PASO no se empieza otro.
+SEGUNDOS_MAXIMOS = 52
+SEGUNDOS_PARA_NUEVO_PASO = 35
+# IA saturada o límite por minuto: se espera y se reintenta en el mismo minuto, en vez de perder el resto.
+ESPERA_REINTENTO = 8
+MAX_REINTENTOS = 2
 MAX_ERROR = 300
 
 
@@ -62,13 +67,17 @@ def _ahora_utc():
     return datetime.now(timezone.utc)
 
 
-def procesar_cola(store, ejecutar, ahora=_ahora_utc, reloj=time.monotonic, segundos=SEGUNDOS_PARA_NUEVO_PASO):
+def procesar_cola(store, ejecutar, ahora=_ahora_utc, reloj=time.monotonic, dormir=time.sleep):
     """Avanza el primer lote de la cola; al terminarlo sigue con el siguiente mientras haya tiempo.
 
     `ejecutar(lote_id)` hace un paso y devuelve la respuesta de `motor.ejecutar_paso`.
     """
-    inicio = reloj()
-    pasos = 0
+    inicio = anterior = reloj()
+    pasos = reintentos = paso_mas_lento = 0
+
+    def cabe_otro_paso(transcurrido):
+        return transcurrido < SEGUNDOS_PARA_NUEVO_PASO and transcurrido + paso_mas_lento < SEGUNDOS_MAXIMOS
+
     while True:
         lotes = store.lotes_en_cola()
         if not lotes:
@@ -78,8 +87,11 @@ def procesar_cola(store, ejecutar, ahora=_ahora_utc, reloj=time.monotonic, segun
         momento = ahora()
         if esperando_reinicio(lote, momento):
             return dict(base, estado="esperando_reinicio", reanuda=proximo_reinicio(momento).isoformat())
-        if pasos and reloj() - inicio >= segundos:
-            return dict(base, estado="continua")
+        if pasos:
+            instante = reloj()
+            paso_mas_lento, anterior = max(paso_mas_lento, instante - anterior), instante
+            if not cabe_otro_paso(instante - inicio):
+                return dict(base, estado="continua")
 
         try:
             respuesta = ejecutar(lote["id"]) or {}
@@ -102,4 +114,9 @@ def procesar_cola(store, ejecutar, ahora=_ahora_utc, reloj=time.monotonic, segun
         if respuesta.get("estado") == "limite_diario":
             return dict(base, estado="esperando_reinicio", reanuda=proximo_reinicio(ahora()).isoformat())
         if int(respuesta.get("esperar_segundos") or 0) > 0:
+            if reintentos < MAX_REINTENTOS and cabe_otro_paso(reloj() - inicio + ESPERA_REINTENTO):
+                reintentos += 1
+                dormir(ESPERA_REINTENTO)
+                anterior = reloj()
+                continue
             return dict(base, estado="espera", mensaje=respuesta.get("mensaje", ""))
