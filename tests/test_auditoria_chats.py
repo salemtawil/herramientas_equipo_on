@@ -874,6 +874,20 @@ def test_disparador_procesa_la_cola_hasta_terminar(entorno, cliente, monkeypatch
     assert lote["estado"] in ("completado", "con_errores") and lote["en_cola"] is False
 
 
+def test_reanudar_un_lote_pausado_no_espera_otro_dia(entorno, cliente):
+    """Al volver a ponerlo en cola cambia su fecha: no debe parecer que agotó el cupo de hoy."""
+    from utils import auditoria_chats_cola
+
+    _crear_lote(cliente)
+    lote_id = entorno.listar_lotes()[0]["id"]
+    entorno.actualizar_lote(lote_id, {"estado": "limite_diario"})
+    cliente.post(f"/auditoria-chats/lote/{lote_id}/cola", data={"accion": "quitar"})
+    assert entorno.obtener_lote(lote_id)["estado"] == "limite_diario"
+    cliente.post(f"/auditoria-chats/lote/{lote_id}/cola", data={"accion": "poner"})
+    assert entorno.obtener_lote(lote_id)["en_cola"] is True
+    assert auditoria_chats_cola.estado_cola(entorno)["reanuda"] is None
+
+
 def test_poner_y_quitar_lote_de_la_cola(entorno, cliente):
     _crear_lote(cliente)
     lote_id = entorno.listar_lotes()[0]["id"]

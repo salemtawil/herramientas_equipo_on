@@ -936,9 +936,14 @@ def cambiar_cola(lote_id):
     store, error_store = _store_o_error()
     if not store:
         abort(404)
-    _cargar_lote_o_404(store, lote_id)
+    lote = _cargar_lote_o_404(store, lote_id)
     poner = request.form.get("accion") == "poner"
-    store.actualizar_lote(lote_id, {"en_cola": poner, "cola_error": None})
+    cambios = {"en_cola": poner, "cola_error": None}
+    if poner and lote.get("estado") == "limite_diario":
+        # Guardar cambia la fecha del lote y parecería que agotó el cupo de hoy: se intenta de una vez y,
+        # si de verdad no hay cupo, vuelve a quedar en espera.
+        cambios["estado"] = "auditando"
+    store.actualizar_lote(lote_id, cambios)
     flash(
         "El lote quedó en la cola de ejecución: se procesará solo, en orden." if poner else "El lote salió de la cola.",
         "success",
