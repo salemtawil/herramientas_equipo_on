@@ -1,5 +1,7 @@
 # SLA de agentes Implementation Plan
 
+> **Actualizado:** el máximo pasó de 31 a 92 días y los incumplidos se leen de la descarga CSV por días. Manda el diseño.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task.
 
 **Goal:** Herramienta `/sla-agentes` con el SLA de Chatwoot por agente, filtro por turno y descarga en Excel.

@@ -7,7 +7,7 @@ Ver y descargar el cumplimiento de SLA de cada agente en un período, con los da
 
 ## Qué hace
 - Herramienta `/sla-agentes`, grupo Reportes. No guarda nada: consulta en vivo.
-- Período: hoy, ayer o rango de hasta 31 días (contando ambos extremos), hora de Venezuela. Filtro por turno.
+- Período: hoy, ayer o rango de hasta 92 días (contando ambos extremos), hora de Venezuela. Filtro por turno.
 - KPIs: chats con SLA, incumplidos y % de cumplimiento de lo filtrado.
 - Tabla ordenable: Agente, Turno, Chats con SLA, Incumplidos, % SLA, 1.ª respuesta, Siguientes respuestas,
   Resolución, Promedio 1.ª respuesta. Los tres tipos pueden sumar más que «Incumplidos».
@@ -20,13 +20,13 @@ Guardar histórico, editar políticas de SLA, gráficos, IA y avisos sobre la at
 ## Datos (comprobados en vivo, solo lectura)
 - `GET /api/v1/accounts/:id/applied_slas/metrics?since&until[&assigned_agent_id]` → `total_applied_slas`,
   `number_of_sla_misses`. Sin `assigned_agent_id` da el total de la cuenta.
-- `GET /api/v1/accounts/:id/applied_slas?since&until` → solo incumplidos, 25 como máximo, `meta.count`.
-  **No se puede paginar:** Chatwoot no ordena la lista y repite u omite filas (31 días: 1.232 filas, 895 distintas).
-  El período se parte en tramos hasta que cada uno cabe en una respuesta; si faltan filas, se muestra un error.
-  Cada fila: `applied_sla{id, created_at}`, `conversation{id, assignee?{id,name}, contact}`,
-  `sla_events[{event_type: frt|nrt|rt}]`. Un chat sin agente no trae la clave `assignee`.
+- `GET /api/v1/accounts/:id/applied_slas/download?since&until` → CSV con todos los incumplidos: chat, política,
+  agente (nombre), equipo, bandeja, etiquetas, enlace y eventos `frt|nrt|rt`. Viene escapado como HTML y sin fecha,
+  por eso se pide día por día hasta 31 días y por semanas en períodos más largos (la mitad de tiempo o menos). Si hay menos filas que `number_of_sla_misses`, se muestra un error.
+- La lista `applied_slas?page` **no sirve**: Chatwoot no la ordena y repite u omite filas al paginar.
 - `GET /api/v2/accounts/:id/summary_reports/agent` → `avg_first_response_time` en segundos o `null`.
-- Medido: un día ~5 s; 31 días (20.582 chats, 1.232 incumplidos) unos 40 s.
+- Medido: un día 5–10 s; 1 oct–30 dic (69.141 chats, 4.318 incumplidos) ~30 s por semanas; por días llegó a 65 s. `vercel.json` corta a los 60 s:
+  de ahí el máximo de 92 días (`MAX_DIAS`).
 
 ## Enfoques
 1. **Módulo de SLA de Chatwoot (elegido):** cifras idénticas a las de Chatwoot y pocas consultas.

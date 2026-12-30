@@ -1,12 +1,11 @@
 import io
-from datetime import datetime, timedelta, timezone
+from datetime import date
 
 import pytest
 
 import tools.sla_agentes as ruta_sla
 from app import app
 
-CARACAS = timezone(timedelta(hours=-4))
 
 
 def _fila(agente, turno, total, incumplidos, cumplimiento, promedio_frt):
@@ -36,7 +35,7 @@ def _resultado():
                 "url": "https://chatwoot.example/conversations/7",
                 "agente": "Ana",
                 "turno": "Sin asignar",
-                "fecha": datetime(2026, 12, 1, 10, 0, tzinfo=CARACAS),
+                "fecha": date(2026, 12, 1),
                 "frt": True,
                 "nrt": False,
                 "rt": False,

@@ -1,7 +1,7 @@
 """SLA de Chatwoot por agente: consulta en vivo y descarga en Excel."""
 
 import io
-import math
+import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import datetime, timedelta
@@ -21,12 +21,14 @@ from utils.chatwoot_reportes import (
 from utils.turnos import cargar_turnos_fijos, obtener_turno
 
 
-MAX_DIAS = 31
+MAX_DIAS = 92
 CONSULTAS_EN_PARALELO = 5
+SEGUNDOS_MAXIMOS = 45  # vercel.json corta a los 60 s: pasado este tiempo no se inician más consultas.
 SIN_AGENTE = "Chats sin agente asignado"
 TODOS = ""
 
-_OBJETIVO_POR_TRAMO = 15  # Chatwoot devuelve 25 como máximo; el margen evita volver a partir.
+_DIA = 86400
+_MAX_DIAS_POR_DIA = 31
 _TIPOS = ("frt", "nrt", "rt")
 _ZONA = "America/Caracas"
 
@@ -57,36 +59,24 @@ def turnos_disponibles(turnos_config=None):
     return [*turnos_config, "Sin asignar"]
 
 
-def _partir(rango, cantidad):
-    """Tramos seguidos que comparten el segundo del borde, para no perder nada entre uno y otro."""
-    segundos = rango.until - rango.since
-    partes = min(max(2, math.ceil(cantidad / _OBJETIVO_POR_TRAMO)), segundos)
-    if partes < 2:
-        raise RuntimeError("Chatwoot devolvió la lista de incumplidos incompleta. Vuelve a consultar.")
-    bordes = [rango.since + segundos * i // partes for i in range(partes + 1)]
-    return [replace(rango, since=desde, until=hasta) for desde, hasta in zip(bordes, bordes[1:])]
+def _dias_por_tramo(rango):
+    """La descarga no trae fechas: día por día se conoce la de cada chat, pero en períodos largos es muy lento."""
+    return 1 if rango.until - rango.since <= _MAX_DIAS_POR_DIA * _DIA else 7
 
 
-def _incumplidos_crudos(cliente, rango, ejecutor):
-    # Chatwoot no ordena esta lista: al paginar repite unas filas y omite otras. En vez de
-    # pedir páginas, el período se parte hasta que cada tramo cabe entero en una respuesta.
-    unicos = {}
-    esperados = None
-    tramos = [rango]
-    while tramos:
-        pendientes = []
-        for tramo, respuesta in zip(tramos, ejecutor.map(cliente.sla_incumplidos, tramos)):
-            filas = _normalizar_lista_respuesta(respuesta)
-            cantidad = (respuesta.get("meta") or {}).get("count") or 0
-            if esperados is None:
-                esperados = cantidad
-            unicos.update((fila["applied_sla"]["id"], fila) for fila in filas)
-            if cantidad > len(filas):
-                pendientes.extend(_partir(tramo, cantidad))
-        tramos = pendientes
-    if len(unicos) < esperados:
-        raise RuntimeError("Chatwoot devolvió la lista de incumplidos incompleta. Vuelve a consultar.")
-    return sorted(unicos.values(), key=lambda fila: (fila["applied_sla"]["created_at"], fila["applied_sla"]["id"]))
+def _incumplidos_por_tramo(cliente, rango, mapear):
+    """{chat: fila con la fecha en que empieza su tramo}."""
+    # Los tramos comparten el segundo del borde para no perder nada entre uno y otro.
+    paso = _dias_por_tramo(rango) * _DIA
+    inicios = range(rango.since, rango.until, paso)
+    tramos = [replace(rango, since=inicio, until=min(inicio + paso, rango.until)) for inicio in inicios]
+    zona = _obtener_timezone(rango.timezone)
+    chats = {}
+    for tramo, filas in zip(tramos, mapear(cliente.sla_incumplidos, tramos)):
+        fecha = datetime.fromtimestamp(tramo.since, zona).date()
+        for fila in filas:
+            chats.setdefault(fila["conversacion"], {**fila, "fecha": fecha})
+    return chats
 
 
 def _cumplimiento(total, incumplidos):
@@ -111,65 +101,74 @@ def obtener_sla(rango, turno=TODOS, cliente=None, turnos_config=None):
     if turnos_config is None:
         turnos_config = cargar_turnos_fijos()
     cliente = cliente or ChatwootClient()
-    zona = _obtener_timezone(rango.timezone)
+    limite = time.monotonic() + SEGUNDOS_MAXIMOS
+
+    cuenta = cliente.metricas_sla(rango)
+    agentes = _indice_agentes(_normalizar_lista_respuesta(cliente.listar_agentes()))
+    turnos = {nombre: obtener_turno(nombre, turnos_config) for nombre in agentes.values()}
+    elegidos = [agente_id for agente_id, nombre in agentes.items() if turno in (TODOS, turnos[nombre])]
 
     with ThreadPoolExecutor(CONSULTAS_EN_PARALELO) as ejecutor:
-        crudos = _incumplidos_crudos(cliente, rango, ejecutor)
-        nombres = _indice_agentes(_normalizar_lista_respuesta(cliente.listar_agentes()))
-        for fila in crudos:
-            asignado = fila["conversation"].get("assignee")
-            if asignado:
-                agente_id = int(asignado["id"])
-                nombres.setdefault(agente_id, asignado.get("name") or f"Agente {agente_id}")
 
-        turnos = {agente_id: obtener_turno(nombre, turnos_config) for agente_id, nombre in nombres.items()}
-        elegidos = [agente_id for agente_id in nombres if turno in (TODOS, turnos[agente_id])]
-        totales_agente = dict(
-            zip(
-                elegidos,
-                ejecutor.map(
-                    lambda agente_id: cliente.metricas_sla(rango, agente_id=agente_id)["total_applied_slas"],
-                    elegidos,
-                ),
-            )
-        )
+        def mapear(funcion, elementos):
+            def a_tiempo(elemento):
+                if time.monotonic() > limite:
+                    raise RuntimeError("Chatwoot está respondiendo lento. Inténtalo de nuevo o elige un período más corto.")
+                return funcion(elemento)
 
+            return ejecutor.map(a_tiempo, elementos)
+
+        chats = _incumplidos_por_tramo(cliente, rango, mapear)
+        metricas = list(mapear(lambda agente_id: cliente.metricas_sla(rango, agente_id=agente_id), elegidos))
+    if len(chats) < cuenta["number_of_sla_misses"]:
+        raise RuntimeError("Chatwoot devolvió la lista de incumplidos incompleta. Vuelve a consultar.")
+
+    # La descarga identifica al agente por su nombre.
+    totales_agente = {}
+    for agente_id, metrica in zip(elegidos, metricas):
+        nombre = agentes[agente_id]
+        totales_agente[nombre] = totales_agente.get(nombre, 0) + metrica["total_applied_slas"]
     promedios = {
-        int(item["id"]): item.get("avg_first_response_time")
+        agentes.get(int(item["id"])): item.get("avg_first_response_time")
         for item in _normalizar_lista_respuesta(cliente.resumen_por_agente(rango))
     }
 
     incumplidos = []
     por_agente = {}
-    for fila in crudos:
-        conversacion = fila["conversation"]
-        asignado = conversacion.get("assignee")
-        agente_id = int(asignado["id"]) if asignado else None
-        if turno != TODOS and agente_id not in totales_agente:
+    for chat in chats.values():
+        nombre = chat["agente"]
+        if nombre and nombre not in turnos:
+            turnos[nombre] = obtener_turno(nombre, turnos_config)
+        turno_chat = turnos[nombre] if nombre else ""
+        if turno not in (TODOS, turno_chat):
             continue
-        eventos = {evento.get("event_type") for evento in fila.get("sla_events") or []}
         item = {
-            "conversacion": conversacion["id"],
-            "url": cliente.url_conversacion(conversacion["id"]),
-            "agente": nombres[agente_id] if asignado else SIN_AGENTE,
-            "turno": turnos[agente_id] if asignado else "",
-            "fecha": datetime.fromtimestamp(fila["applied_sla"]["created_at"], zona),
-            **{tipo: tipo in eventos for tipo in _TIPOS},
+            "conversacion": chat["conversacion"],
+            "url": cliente.url_conversacion(chat["conversacion"]),
+            "agente": nombre or SIN_AGENTE,
+            "turno": turno_chat,
+            "fecha": chat["fecha"],
+            **{tipo: tipo in chat["eventos"] for tipo in _TIPOS},
         }
         incumplidos.append(item)
-        por_agente.setdefault(agente_id, []).append(item)
+        por_agente.setdefault(nombre, []).append(item)
+    incumplidos.sort(key=lambda item: (item["fecha"], item["conversacion"]))
 
+    # Un agente que ya no está en Chatwoot no tiene total propio: cuenta al menos sus incumplidos.
+    for nombre, items in por_agente.items():
+        if nombre:
+            totales_agente.setdefault(nombre, len(items))
     filas = [
-        _fila(nombres[agente_id], turnos[agente_id], total, por_agente.get(agente_id, []), promedios.get(agente_id))
-        for agente_id, total in totales_agente.items()
-        if total or agente_id in por_agente
+        _fila(nombre, turnos[nombre], total, por_agente.get(nombre, []), promedios.get(nombre))
+        for nombre, total in totales_agente.items()
+        if total or nombre in por_agente
     ]
     filas.sort(key=lambda fila: (-fila["incumplidos"], fila["agente"].casefold()))
 
     if turno == TODOS:
         # Lo que la cuenta tiene de más respecto a la suma de agentes son chats sin asignar.
-        resto = cliente.metricas_sla(rango)["total_applied_slas"] - sum(totales_agente.values())
-        sin_agente = _fila(SIN_AGENTE, "", max(resto, 0), por_agente.get(None, []))
+        resto = cuenta["total_applied_slas"] - sum(totales_agente.values())
+        sin_agente = _fila(SIN_AGENTE, "", max(resto, 0), por_agente.get("", []))
         if sin_agente["total"]:
             filas.append(sin_agente)
 
@@ -195,11 +194,12 @@ def _nombre_turno(turno):
     return "Sin turno" if turno == "Sin asignar" else turno
 
 
-def _escribir(hoja, valores):
-    hoja.append(valores)
-    for celda in hoja[hoja.max_row]:
+def _escribir(hoja, fila, valores):
+    # La fila se recibe hecha: `max_row` recorre toda la hoja y con miles de chats tarda medio minuto.
+    for columna, valor in enumerate(valores, start=1):
+        celda = hoja.cell(fila, columna, valor)
         # openpyxl convierte en fórmula los textos que empiezan por «=».
-        if isinstance(celda.value, str):
+        if isinstance(valor, str):
             celda.data_type = "s"
 
 
@@ -230,11 +230,11 @@ def crear_excel(resultado, rango, turno):
 
     resumen = libro.active
     resumen.title = "SLA por agente"
-    _escribir(resumen, [f"Período: {rango.inicio_local} a {rango.fin_local} ({rango.timezone})"])
-    _escribir(resumen, [f"Turno: {_nombre_turno(turno) or 'Todos los turnos'}"])
-    resumen.append([])
+    _escribir(resumen, 1, [f"Período: {rango.inicio_local} a {rango.fin_local} ({rango.timezone})"])
+    _escribir(resumen, 2, [f"Turno: {_nombre_turno(turno) or 'Todos los turnos'}"])
     _escribir(
         resumen,
+        4,
         [
             "Agente",
             "Turno",
@@ -247,9 +247,9 @@ def crear_excel(resultado, rango, turno):
             "Promedio 1.ª respuesta",
         ],
     )
-    for fila in resultado["filas"]:
-        _escribir(resumen, _fila_excel(fila["agente"], _nombre_turno(fila["turno"]), fila))
-    _escribir(resumen, _fila_excel("TOTAL", None, resultado["totales"]))
+    for numero, fila in enumerate(resultado["filas"], start=5):
+        _escribir(resumen, numero, _fila_excel(fila["agente"], _nombre_turno(fila["turno"]), fila))
+    _escribir(resumen, 5 + len(resultado["filas"]), _fila_excel("TOTAL", None, resultado["totales"]))
     for celdas in resumen.iter_rows(min_row=5):
         celdas[4].number_format = "0.0%"
         celdas[8].number_format = "[h]:mm:ss"
@@ -258,22 +258,24 @@ def crear_excel(resultado, rango, turno):
     detalle = libro.create_sheet("Chats incumplidos")
     _escribir(
         detalle,
-        ["Chat", "Agente", "Turno", "Fecha", "1.ª respuesta", "Siguientes respuestas", "Resolución", "Enlace"],
+        1,
+        ["Chat", "Agente", "Turno", "Fecha" if _dias_por_tramo(rango) == 1 else "Semana desde", "1.ª respuesta", "Siguientes respuestas", "Resolución", "Enlace"],
     )
-    for item in resultado["incumplidos"]:
+    for numero, item in enumerate(resultado["incumplidos"], start=2):
         _escribir(
             detalle,
+            numero,
             [
                 item["conversacion"],
                 item["agente"],
                 _nombre_turno(item["turno"]),
-                item["fecha"].replace(tzinfo=None),
+                item["fecha"],
                 *("Sí" if item[tipo] else "No" for tipo in _TIPOS),
                 item["url"],
             ],
         )
-        detalle.cell(detalle.max_row, 4).number_format = "yyyy-mm-dd hh:mm"
-        enlace = detalle.cell(detalle.max_row, 8)
+        detalle.cell(numero, 4).number_format = "yyyy-mm-dd"
+        enlace = detalle.cell(numero, 8)
         enlace.hyperlink = item["url"]
         enlace.style = "Hyperlink"
     _dar_formato(detalle, 1, (10, 32, 14, 18, 15, 22, 13, 60))

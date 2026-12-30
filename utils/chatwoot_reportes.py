@@ -1,3 +1,6 @@
+import csv
+import html
+import io
 import os
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
@@ -594,11 +597,27 @@ class ChatwootClient:
         return self.get(f"/api/v1/accounts/{self.account_id}/applied_slas/metrics", params=params)
 
     def sla_incumplidos(self, rango):
-        """Primeras 25 filas y `meta.count`. No se pagina: Chatwoot no ordena la lista y repite y omite filas."""
-        return self.get(
-            f"/api/v1/accounts/{self.account_id}/applied_slas",
-            params={"since": str(rango.since), "until": str(rango.until)},
-        )
+        """Chats con SLA incumplido. Usa la descarga CSV porque trae todos: la lista paginada no tiene un
+        orden fijo y repite y omite filas."""
+        url = f"{self.base_url}/api/v1/accounts/{self.account_id}/applied_slas/download"
+        params = {"since": str(rango.since), "until": str(rango.until)}
+        respuesta = requests.get(url, headers=self.headers, params=params, timeout=self.timeout)
+        if respuesta.status_code >= 400:
+            self._raise_http_error(respuesta, url)
+        # Chatwoot escapa el CSV como HTML (&quot;) y deja líneas en blanco.
+        texto = html.unescape(respuesta.content.decode("utf-8-sig"))
+        filas = [fila for fila in csv.reader(io.StringIO(texto)) if fila]
+        # Columnas: chat, política, agente, equipo, bandeja, etiquetas, enlace, eventos.
+        if not filas or any(len(fila) != 8 for fila in filas):
+            raise RuntimeError("Chatwoot cambió el formato de la descarga de SLA.")
+        return [
+            {
+                "conversacion": int(fila[0]),
+                "agente": fila[2].strip(),
+                "eventos": {evento.strip() for evento in fila[7].split(",")},
+            }
+            for fila in filas[1:]
+        ]
 
     def mensajes_salientes_por_agente(self, rango):
         return self.get(
