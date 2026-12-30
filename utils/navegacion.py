@@ -18,6 +18,14 @@ HERRAMIENTAS = [
         "descripcion": "Reporte diario desde Chatwoot o CSV con resumen por turno y ranking de agentes.",
     },
     {
+        "endpoint": "sla_agentes.index",
+        "prefijo": None,
+        "grupo": "Reportes",
+        "titulo": "SLA de agentes",
+        "icono": "medidor",
+        "descripcion": "Cumplimiento de SLA de cada agente en Chatwoot por período y turno, con descarga en Excel.",
+    },
+    {
         "endpoint": "informe_semanal_cs.informe_semanal_cs",
         "prefijo": None,
         "grupo": "Reportes",

@@ -1,0 +1,39 @@
+# SLA de agentes — diseño
+
+**Estado:** aprobado por el usuario el 2026-12-30 (sin aviso en pantalla sobre la atribución).
+
+## Para qué
+Ver y descargar el cumplimiento de SLA de cada agente en un período, con los datos de SLA de Chatwoot.
+
+## Qué hace
+- Herramienta `/sla-agentes`, grupo Reportes. No guarda nada: consulta en vivo.
+- Período: hoy, ayer o rango de hasta 31 días (contando ambos extremos), hora de Venezuela. Filtro por turno.
+- KPIs: chats con SLA, incumplidos y % de cumplimiento de lo filtrado.
+- Tabla ordenable: Agente, Turno, Chats con SLA, Incumplidos, % SLA, 1.ª respuesta, Siguientes respuestas,
+  Resolución, Promedio 1.ª respuesta. Los tres tipos pueden sumar más que «Incumplidos».
+- Fila «Chats sin agente asignado» (solo con «Todos los turnos») para que el total cuadre con Chatwoot.
+- Excel: hoja por agente y hoja de chats incumplidos con enlace a Chatwoot, sin datos del cliente.
+
+## Fuera de alcance
+Guardar histórico, editar políticas de SLA, gráficos, IA y avisos sobre la atribución.
+
+## Datos (comprobados en vivo, solo lectura)
+- `GET /api/v1/accounts/:id/applied_slas/metrics?since&until[&assigned_agent_id]` → `total_applied_slas`,
+  `number_of_sla_misses`. Sin `assigned_agent_id` da el total de la cuenta.
+- `GET /api/v1/accounts/:id/applied_slas?since&until` → solo incumplidos, 25 como máximo, `meta.count`.
+  **No se puede paginar:** Chatwoot no ordena la lista y repite u omite filas (31 días: 1.232 filas, 895 distintas).
+  El período se parte en tramos hasta que cada uno cabe en una respuesta; si faltan filas, se muestra un error.
+  Cada fila: `applied_sla{id, created_at}`, `conversation{id, assignee?{id,name}, contact}`,
+  `sla_events[{event_type: frt|nrt|rt}]`. Un chat sin agente no trae la clave `assignee`.
+- `GET /api/v2/accounts/:id/summary_reports/agent` → `avg_first_response_time` en segundos o `null`.
+- Medido: un día ~5 s; 31 días (20.582 chats, 1.232 incumplidos) unos 40 s.
+
+## Enfoques
+1. **Módulo de SLA de Chatwoot (elegido):** cifras idénticas a las de Chatwoot y pocas consultas.
+2. Calcular el SLA leyendo los mensajes: atribuye mejor las demoras, pero son miles de consultas.
+3. Solo promedios de tiempo: una consulta, pero no dice cuántos chats incumplieron.
+
+## Decisiones propias
+- El filtro por turno se aplica en el servidor, para que KPIs, tabla y Excel coincidan siempre.
+- Si falla una consulta, se muestra el error; nunca cifras parciales.
+- Los agentes sin chats con SLA no se listan.

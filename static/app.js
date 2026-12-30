@@ -148,8 +148,10 @@
 
     const rows = Array.from(tbody.querySelectorAll("tr"));
     rows.sort((a, b) => {
-      const aText = (a.children[index]?.innerText || "").trim().replace("%", "");
-      const bText = (b.children[index]?.innerText || "").trim().replace("%", "");
+      const aCell = a.children[index];
+      const bCell = b.children[index];
+      const aText = (aCell?.dataset.orden ?? aCell?.innerText ?? "").trim().replace("%", "");
+      const bText = (bCell?.dataset.orden ?? bCell?.innerText ?? "").trim().replace("%", "");
 
       const aNum = parseFloat(aText.replace(",", "."));
       const bNum = parseFloat(bText.replace(",", "."));

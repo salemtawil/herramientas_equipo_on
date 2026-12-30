@@ -20,6 +20,7 @@ from tools.auditoria_salientes import auditoria_salientes_bp
 from tools.break_admin import break_admin_bp
 from tools.informe_semanal_cs import informe_semanal_cs_bp
 from tools.reporte_agentes import reporte_agentes_bp
+from tools.sla_agentes import sla_agentes_bp
 from tools.turnos_trabajo import turnos_trabajo_bp
 from tools.usuarios_activos import usuarios_activos_bp
 from tools.comparar_csv import comparar_csv_bp
@@ -51,6 +52,7 @@ if is_production and not flask_secret_key:
 app.secret_key = flask_secret_key or "dev-local-key"
 
 app.register_blueprint(reporte_agentes_bp)
+app.register_blueprint(sla_agentes_bp)
 app.register_blueprint(turnos_trabajo_bp)
 app.register_blueprint(usuarios_activos_bp)
 app.register_blueprint(comparar_csv_bp)
@@ -70,10 +72,10 @@ registrar_modo_almacenamiento()
 
 # Versión vigente de cada recurso estático versionado. Súbela al cambiar el archivo:
 # solo la versión vigente recibe caché larga (una URL con otra versión no se cachea).
-ASSET_VERSIONS = {"styles.css": "78", "app.js": "10", "auditoria_chats.js": "22", "incidencias_chats.js": "2", "auditoria_csat.js": "9", "auditoria_informe.css": "11", "reporte_exportar.js": "2", "reporte_impresion.css": "2", "panel_auditorias.js": "1", "turnos_trabajo.js": "1", "nps_seguimiento.js": "3"}
+ASSET_VERSIONS = {"styles.css": "79", "app.js": "11", "auditoria_chats.js": "22", "incidencias_chats.js": "2", "auditoria_csat.js": "9", "auditoria_informe.css": "11", "reporte_exportar.js": "2", "reporte_impresion.css": "2", "panel_auditorias.js": "1", "turnos_trabajo.js": "1", "nps_seguimiento.js": "3"}
 
 # Endpoints cuyas pantallas dependen del almacenamiento de turnos.
-ENDPOINTS_CON_AVISO_DE_ALMACENAMIENTO = ("inicio", "turnos_trabajo.", "reporte_agentes.")
+ENDPOINTS_CON_AVISO_DE_ALMACENAMIENTO = ("inicio", "turnos_trabajo.", "reporte_agentes.", "sla_agentes.")
 
 # Cabeceras comunes. Son medidas contra usos accidentales o incrustación; la
 # aplicación es pública por decisión y NINGUNA de estas cabeceras es control de acceso.

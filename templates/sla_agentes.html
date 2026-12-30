@@ -1,0 +1,162 @@
+{% extends "base.html" %}
+{% import "_pagina.html" as pagina %}
+
+{% block title %}SLA de agentes{% endblock %}
+{% block page_name %}SLA de agentes{% endblock %}
+
+{% macro porcentaje(valor) -%}
+{% if valor is none %}—{% else %}{{ ("%.1f"|format(valor)).replace(".", ",") }} %{% endif %}
+{%- endmacro %}
+
+{% macro nombre_turno(valor) -%}
+{% if valor == "Sin asignar" %}Sin turno{% else %}{{ valor or "—" }}{% endif %}
+{%- endmacro %}
+
+{% block content %}
+<div class="page-stack reporte-agentes-page sla-agentes-page">
+  {{ pagina.encabezado("SLA de agentes", "Cumplimiento de SLA de cada agente en Chatwoot por período y turno.") }}
+  {{ pagina.mensajes(advertencia=advertencia) }}
+
+  <section class="card">
+    <div class="page-section-title">
+      <div>
+        <h2>Consultar SLA</h2>
+        <p class="small">Elige el período y el turno.</p>
+      </div>
+    </div>
+
+    <form method="post" class="chatwoot-report-form" data-processing-message="Consultando el SLA en Chatwoot...">
+      <input type="hidden" name="accion" value="consultar">
+      <div class="chatwoot-report-grid">
+        <div class="chatwoot-field">
+          <label class="small" for="turno">Turno</label>
+          <select id="turno" name="turno">
+            <option value="">Todos los turnos</option>
+            {% for opcion in turnos %}
+              <option value="{{ opcion }}" {% if turno == opcion %}selected{% endif %}>{{ nombre_turno(opcion) }}</option>
+            {% endfor %}
+          </select>
+        </div>
+
+        <fieldset class="chatwoot-field chatwoot-period-field">
+          <legend class="small">Período</legend>
+          <div class="segmented-control">
+            <label>
+              <input type="radio" name="periodo" value="hoy" {% if periodo == 'hoy' %}checked{% endif %}>
+              <span>Hoy</span>
+            </label>
+            <label>
+              <input type="radio" name="periodo" value="ayer" {% if periodo not in ['hoy', 'rango'] %}checked{% endif %}>
+              <span>Ayer</span>
+            </label>
+            <label>
+              <input type="radio" name="periodo" value="rango" {% if periodo == 'rango' %}checked{% endif %}>
+              <span>Rango de fecha</span>
+            </label>
+          </div>
+        </fieldset>
+
+        <div class="chatwoot-date-range">
+          <div class="chatwoot-field">
+            <label class="small" for="fecha_inicio">Fecha inicio</label>
+            <input id="fecha_inicio" type="date" name="fecha_inicio" value="{{ fecha_inicio }}">
+          </div>
+          <div class="chatwoot-field">
+            <label class="small" for="fecha_fin">Fecha fin</label>
+            <input id="fecha_fin" type="date" name="fecha_fin" value="{{ fecha_fin }}">
+          </div>
+        </div>
+
+        <div class="chatwoot-night-end">
+          <div class="acciones-barra">
+            <button type="submit">Consultar SLA</button>
+          </div>
+        </div>
+      </div>
+    </form>
+  </section>
+
+  {% if resultado %}
+  {% set totales = resultado.totales %}
+  {{ pagina.kpis([
+    ("Chats con SLA", totales.total),
+    ("Incumplidos", totales.incumplidos),
+    ("% SLA", porcentaje(totales.cumplimiento)),
+  ], "Resumen del SLA", destacado="% SLA") }}
+
+  <section class="card" aria-labelledby="sla-tabla-titulo">
+    <div class="page-section-title">
+      <div>
+        <h2 id="sla-tabla-titulo">SLA por agente</h2>
+        <p class="small">Del {{ consultado.fecha_inicio }} al {{ consultado.fecha_fin }} · {{ nombre_turno(consultado.turno) if consultado.turno else "Todos los turnos" }}</p>
+      </div>
+      <form method="post">
+        <input type="hidden" name="periodo" value="rango">
+        <input type="hidden" name="fecha_inicio" value="{{ consultado.fecha_inicio }}">
+        <input type="hidden" name="fecha_fin" value="{{ consultado.fecha_fin }}">
+        <input type="hidden" name="turno" value="{{ consultado.turno }}">
+        <button type="submit" name="accion" value="descargar">Descargar Excel</button>
+      </form>
+    </div>
+
+    {% if resultado.filas %}
+    <div class="table-wrap">
+      <table class="tabla-ordenable">
+        <thead>
+          <tr>
+            <th>Agente</th>
+            <th>Turno</th>
+            <th>Chats con SLA</th>
+            <th>Incumplidos</th>
+            <th>% SLA</th>
+            <th>1.ª respuesta</th>
+            <th>Siguientes respuestas</th>
+            <th>Resolución</th>
+            <th>Promedio 1.ª respuesta</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for fila in resultado.filas %}
+          <tr>
+            <td>{{ fila.agente }}</td>
+            <td>{{ nombre_turno(fila.turno) }}</td>
+            <td>{{ fila.total }}</td>
+            <td>{{ fila.incumplidos }}</td>
+            <td data-orden="{{ -1 if fila.cumplimiento is none else fila.cumplimiento }}">{{ porcentaje(fila.cumplimiento) }}</td>
+            <td>{{ fila.frt }}</td>
+            <td>{{ fila.nrt }}</td>
+            <td>{{ fila.rt }}</td>
+            <td data-orden="{{ -1 if fila.promedio_frt is none else fila.promedio_frt }}">{{ formatear_duracion(fila.promedio_frt) }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+        <tfoot>
+          <tr class="fila-total">
+            <td>Total</td>
+            <td>—</td>
+            <td>{{ totales.total }}</td>
+            <td>{{ totales.incumplidos }}</td>
+            <td>{{ porcentaje(totales.cumplimiento) }}</td>
+            <td>{{ totales.frt }}</td>
+            <td>{{ totales.nrt }}</td>
+            <td>{{ totales.rt }}</td>
+            <td>—</td>
+          </tr>
+        </tfoot>
+      </table>
+    </div>
+    <p class="small">Haz clic en el nombre de una columna para ordenar.</p>
+    {% else %}
+    <p class="small empty-state">No hay chats con SLA para el período y turno elegidos.</p>
+    {% endif %}
+  </section>
+  {% endif %}
+
+  {{ pagina.como_funciona([
+    ("Fuente", "Política de SLA de Chatwoot", "Las cifras salen de la política de SLA configurada en Chatwoot."),
+    ("Tipos", "Tres formas de incumplir", "1.ª respuesta es la primera contestación al chat, siguientes respuestas son las posteriores y resolución es el cierre. Un chat puede fallar en varios."),
+    ("Período", "Hasta 31 días", "Se consulta en hora de Venezuela, con un máximo de 31 días."),
+    ("Excel", "Resumen y detalle", "Trae una hoja con el SLA por agente y otra con los chats incumplidos y su enlace a Chatwoot."),
+  ]) }}
+</div>
+{% endblock %}

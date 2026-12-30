@@ -2958,7 +2958,8 @@ html[data-theme="dark"] .reporte-agentes-page .segmented-control input:checked +
   grid-template-columns: repeat(2, minmax(180px, 1fr));
 }
 
-.reporte-agentes-page .chatwoot-date-range[hidden] {
+.reporte-agentes-page .chatwoot-date-range[hidden],
+.sla-agentes-page .chatwoot-report-form:has(input[name="periodo"]:checked:not([value="rango"])) .chatwoot-date-range {
   display: none;
 }
 

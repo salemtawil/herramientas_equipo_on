@@ -587,6 +587,19 @@ class ChatwootClient:
             params={"since": str(rango.since), "until": str(rango.until)},
         )
 
+    def metricas_sla(self, rango, agente_id=None):
+        params = {"since": str(rango.since), "until": str(rango.until)}
+        if agente_id is not None:
+            params["assigned_agent_id"] = str(agente_id)
+        return self.get(f"/api/v1/accounts/{self.account_id}/applied_slas/metrics", params=params)
+
+    def sla_incumplidos(self, rango):
+        """Primeras 25 filas y `meta.count`. No se pagina: Chatwoot no ordena la lista y repite y omite filas."""
+        return self.get(
+            f"/api/v1/accounts/{self.account_id}/applied_slas",
+            params={"since": str(rango.since), "until": str(rango.until)},
+        )
+
     def mensajes_salientes_por_agente(self, rango):
         return self.get(
             f"/api/v2/accounts/{self.account_id}/reports/outgoing_messages_count",
