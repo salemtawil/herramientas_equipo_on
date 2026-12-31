@@ -11,7 +11,10 @@ Ver y descargar el cumplimiento de SLA de cada agente en un período, con los da
 - KPIs: chats con SLA, incumplidos y % de cumplimiento de lo filtrado.
 - Tabla ordenable: Agente, Turno, Chats con SLA, Incumplidos, % SLA, 1.ª respuesta, Siguientes respuestas,
   Resolución, Promedio 1.ª respuesta. Los tres tipos pueden sumar más que «Incumplidos».
-- Fila «Chats sin agente asignado» (solo con «Todos los turnos») para que el total cuadre con Chatwoot.
+- Solo cuentan Mañana, Tarde, Noche y Shift Leaders; el resto y los chats sin agente quedan fuera (pedido posterior).
+- «Por qué baja la ponderación»: motivos, bandejas y fechas con más incumplidos, en general y por agente, con los
+  chats que le faltaron para la nota siguiente y hasta 15 casos con enlace (todos en el Excel).
+- Ponderación de 1 a 5 en pasos de 0,5 según el % SLA: 5 desde 97,5 % y medio punto menos cada 2,5 puntos; 1 bajo 80 %.
 - Excel: hoja por agente y hoja de chats incumplidos con enlace a Chatwoot, sin datos del cliente.
 
 ## Fuera de alcance

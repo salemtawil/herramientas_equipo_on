@@ -2,6 +2,7 @@
 
 import io
 import time
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import datetime, timedelta
@@ -24,7 +25,13 @@ from utils.turnos import cargar_turnos_fijos, obtener_turno
 MAX_DIAS = 92
 CONSULTAS_EN_PARALELO = 5
 SEGUNDOS_MAXIMOS = 45  # vercel.json corta a los 60 s: pasado este tiempo no se inician más consultas.
-SIN_AGENTE = "Chats sin agente asignado"
+# Únicos turnos que cuentan: fuera quedan los demás, los agentes sin turno y los chats sin agente.
+TURNOS = ("Mañana", "Tarde", "Noche", "Shift Leaders")
+# (% SLA mínimo, nota), de mayor a menor. Por debajo del último mínimo la nota es NOTA_MINIMA.
+ESCALA = ((97.5, 5), (95, 4.5), (92.5, 4), (90, 3.5), (87.5, 3), (85, 2.5), (82.5, 2), (80, 1.5))
+NOTA_MINIMA = 1
+MOTIVOS = {"frt": "1.ª respuesta tardía", "nrt": "Respuestas siguientes tardías", "rt": "Resolución tardía"}
+MAX_CASOS = 15  # Por agente en pantalla; el Excel los trae todos.
 TODOS = ""
 
 _DIA = 86400
@@ -53,10 +60,12 @@ def resolver_rango(periodo, fecha_inicio, fecha_fin):
     return construir_rango_chatwoot_fechas(fecha_inicio, fecha_fin)
 
 
-def turnos_disponibles(turnos_config=None):
-    if turnos_config is None:
-        turnos_config = cargar_turnos_fijos()
-    return [*turnos_config, "Sin asignar"]
+def ponderar(cumplimiento):
+    """Nota de 1 a 5 según `ESCALA`, con el % redondeado como se ve en pantalla."""
+    if cumplimiento is None:
+        return None
+    visible = float(f"{cumplimiento:.1f}")
+    return next((nota for minimo, nota in ESCALA if visible >= minimo), NOTA_MINIMA)
 
 
 def _dias_por_tramo(rango):
@@ -86,14 +95,60 @@ def _cumplimiento(total, incumplidos):
 def _fila(agente, turno, total, incumplidos, promedio_frt=None):
     cantidad = len(incumplidos)
     total = max(total, cantidad)
+    cumplimiento = _cumplimiento(total, cantidad)
     return {
         "agente": agente,
         "turno": turno,
         "total": total,
         "incumplidos": cantidad,
-        "cumplimiento": _cumplimiento(total, cantidad),
+        "cumplimiento": cumplimiento,
+        "ponderacion": ponderar(cumplimiento),
         **{tipo: sum(item[tipo] for item in incumplidos) for tipo in _TIPOS},
         "promedio_frt": promedio_frt,
+    }
+
+
+def _contar(valores, total, maximo=5):
+    """Los más repetidos, con el % que suponen sobre los chats incumplidos."""
+    orden = sorted(Counter(valores).items(), key=lambda par: (-par[1], par[0]))
+    return [{"nombre": n, "chats": c, "porcentaje": c / total * 100} for n, c in orden[:maximo]]
+
+
+def _causas(incumplidos):
+    total = len(incumplidos)
+    return {
+        "motivos": _contar((MOTIVOS[tipo] for item in incumplidos for tipo in _TIPOS if item[tipo]), total),
+        "bandejas": _contar((item["bandeja"] or "Sin bandeja" for item in incumplidos), total),
+        "fechas": _contar((item["fecha"].isoformat() for item in incumplidos), total),
+    }
+
+
+def _para_subir(total, incumplidos):
+    """(nota siguiente, chats que debieron salir a tiempo para alcanzarla)."""
+    actual = ponderar(_cumplimiento(total, incumplidos))
+    for faltan in range(1, incumplidos + 1):
+        nota = ponderar(_cumplimiento(total, incumplidos - faltan))
+        if nota > actual:
+            return nota, faltan
+    return None, 0
+
+
+def _explicar_agente(fila, incumplidos):
+    siguiente_nota, faltan = _para_subir(fila["total"], fila["incumplidos"])
+    # Primero los que fallaron en más límites.
+    casos = sorted(incumplidos, key=lambda item: -sum(item[tipo] for tipo in _TIPOS))[:MAX_CASOS]
+    return {
+        **{clave: fila[clave] for clave in ("agente", "turno", "total", "incumplidos", "cumplimiento", "ponderacion")},
+        "siguiente_nota": siguiente_nota,
+        "faltan": faltan,
+        "causas": _causas(incumplidos),
+        "casos": [
+            {
+                **{clave: item[clave] for clave in ("conversacion", "url", "fecha", "bandeja")},
+                "motivos": [MOTIVOS[tipo] for tipo in _TIPOS if item[tipo]],
+            }
+            for item in casos
+        ],
     }
 
 
@@ -101,12 +156,13 @@ def obtener_sla(rango, turno=TODOS, cliente=None, turnos_config=None):
     if turnos_config is None:
         turnos_config = cargar_turnos_fijos()
     cliente = cliente or ChatwootClient()
+    incluidos = TURNOS if turno == TODOS else (turno,)
     limite = time.monotonic() + SEGUNDOS_MAXIMOS
 
     cuenta = cliente.metricas_sla(rango)
     agentes = _indice_agentes(_normalizar_lista_respuesta(cliente.listar_agentes()))
     turnos = {nombre: obtener_turno(nombre, turnos_config) for nombre in agentes.values()}
-    elegidos = [agente_id for agente_id, nombre in agentes.items() if turno in (TODOS, turnos[nombre])]
+    elegidos = [agente_id for agente_id, nombre in agentes.items() if turnos[nombre] in incluidos]
 
     with ThreadPoolExecutor(CONSULTAS_EN_PARALELO) as ejecutor:
 
@@ -139,25 +195,25 @@ def obtener_sla(rango, turno=TODOS, cliente=None, turnos_config=None):
         nombre = chat["agente"]
         if nombre and nombre not in turnos:
             turnos[nombre] = obtener_turno(nombre, turnos_config)
-        turno_chat = turnos[nombre] if nombre else ""
-        if turno not in (TODOS, turno_chat):
+        if not nombre or turnos[nombre] not in incluidos:
             continue
         item = {
             "conversacion": chat["conversacion"],
             "url": cliente.url_conversacion(chat["conversacion"]),
-            "agente": nombre or SIN_AGENTE,
-            "turno": turno_chat,
+            "agente": nombre,
+            "turno": turnos[nombre],
             "fecha": chat["fecha"],
+            "bandeja": chat["bandeja"],
             **{tipo: tipo in chat["eventos"] for tipo in _TIPOS},
         }
         incumplidos.append(item)
         por_agente.setdefault(nombre, []).append(item)
-    incumplidos.sort(key=lambda item: (item["fecha"], item["conversacion"]))
+    for items in (incumplidos, *por_agente.values()):
+        items.sort(key=lambda item: (item["fecha"], item["conversacion"]))
 
     # Un agente que ya no está en Chatwoot no tiene total propio: cuenta al menos sus incumplidos.
     for nombre, items in por_agente.items():
-        if nombre:
-            totales_agente.setdefault(nombre, len(items))
+        totales_agente.setdefault(nombre, len(items))
     filas = [
         _fila(nombre, turnos[nombre], total, por_agente.get(nombre, []), promedios.get(nombre))
         for nombre, total in totales_agente.items()
@@ -165,16 +221,18 @@ def obtener_sla(rango, turno=TODOS, cliente=None, turnos_config=None):
     ]
     filas.sort(key=lambda fila: (-fila["incumplidos"], fila["agente"].casefold()))
 
-    if turno == TODOS:
-        # Lo que la cuenta tiene de más respecto a la suma de agentes son chats sin asignar.
-        resto = cuenta["total_applied_slas"] - sum(totales_agente.values())
-        sin_agente = _fila(SIN_AGENTE, "", max(resto, 0), por_agente.get("", []))
-        if sin_agente["total"]:
-            filas.append(sin_agente)
-
     totales = {clave: sum(fila[clave] for fila in filas) for clave in ("total", "incumplidos", *_TIPOS)}
     totales["cumplimiento"] = _cumplimiento(totales["total"], totales["incumplidos"])
-    return {"filas": filas, "totales": totales, "incumplidos": incumplidos}
+    totales["ponderacion"] = ponderar(totales["cumplimiento"])
+    con_incumplidos = sorted((f for f in filas if f["incumplidos"]), key=lambda f: (f["cumplimiento"], f["agente"].casefold()))
+    return {
+        "filas": filas,
+        "totales": totales,
+        "incumplidos": incumplidos,
+        "por_semana": _dias_por_tramo(rango) > 1,
+        "causas": _causas(incumplidos),
+        "agentes": [_explicar_agente(fila, por_agente[fila["agente"]]) for fila in con_incumplidos],
+    }
 
 
 def formatear_duracion(segundos):
@@ -188,10 +246,6 @@ def formatear_duracion(segundos):
         return f"{minutos} min {segundos} s"
     horas, minutos = divmod(minutos, 60)
     return f"{horas} h {minutos} min"
-
-
-def _nombre_turno(turno):
-    return "Sin turno" if turno == "Sin asignar" else turno
 
 
 def _escribir(hoja, fila, valores):
@@ -212,6 +266,7 @@ def _fila_excel(agente, turno, datos):
         datos["total"],
         datos["incumplidos"],
         "—" if cumplimiento is None else cumplimiento / 100,
+        "—" if cumplimiento is None else datos["ponderacion"],
         *(datos[tipo] for tipo in _TIPOS),
         None if promedio is None else timedelta(seconds=round(float(promedio))),
     ]
@@ -231,7 +286,7 @@ def crear_excel(resultado, rango, turno):
     resumen = libro.active
     resumen.title = "SLA por agente"
     _escribir(resumen, 1, [f"Período: {rango.inicio_local} a {rango.fin_local} ({rango.timezone})"])
-    _escribir(resumen, 2, [f"Turno: {_nombre_turno(turno) or 'Todos los turnos'}"])
+    _escribir(resumen, 2, [f"Turno: {turno or ', '.join(TURNOS)}"])
     _escribir(
         resumen,
         4,
@@ -241,6 +296,7 @@ def crear_excel(resultado, rango, turno):
             "Chats con SLA",
             "Incumplidos",
             "% SLA",
+            "Ponderación",
             "1.ª respuesta",
             "Siguientes respuestas",
             "Resolución",
@@ -248,18 +304,68 @@ def crear_excel(resultado, rango, turno):
         ],
     )
     for numero, fila in enumerate(resultado["filas"], start=5):
-        _escribir(resumen, numero, _fila_excel(fila["agente"], _nombre_turno(fila["turno"]), fila))
+        _escribir(resumen, numero, _fila_excel(fila["agente"], fila["turno"], fila))
     _escribir(resumen, 5 + len(resultado["filas"]), _fila_excel("TOTAL", None, resultado["totales"]))
     for celdas in resumen.iter_rows(min_row=5):
         celdas[4].number_format = "0.0%"
-        celdas[8].number_format = "[h]:mm:ss"
-    _dar_formato(resumen, 4, (32, 14, 15, 13, 10, 15, 22, 13, 24))
+        celdas[5].number_format = "0.0"
+        celdas[9].number_format = "[h]:mm:ss"
+    _dar_formato(resumen, 4, (32, 14, 15, 13, 10, 13, 15, 22, 13, 24))
+
+    causas = libro.create_sheet("Causas por agente")
+    _escribir(
+        causas,
+        1,
+        [
+            "Agente",
+            "Turno",
+            "Ponderación",
+            "Incumplidos",
+            "Motivo principal",
+            "% de sus incumplidos",
+            "Bandeja con más incumplidos",
+            "Semana con más incumplidos" if resultado["por_semana"] else "Día con más incumplidos",
+            "Siguiente ponderación",
+            "Chats que le faltaron",
+        ],
+    )
+    for numero, agente in enumerate(resultado["agentes"], start=2):
+        motivo, bandeja, fecha = (agente["causas"][clave][0] for clave in ("motivos", "bandejas", "fechas"))
+        _escribir(
+            causas,
+            numero,
+            [
+                agente["agente"],
+                agente["turno"],
+                agente["ponderacion"],
+                agente["incumplidos"],
+                motivo["nombre"],
+                motivo["porcentaje"] / 100,
+                bandeja["nombre"],
+                fecha["nombre"],
+                agente["siguiente_nota"],
+                agente["faltan"] or None,
+            ],
+        )
+        for columna, formato in ((3, "0.0"), (6, "0%"), (9, "0.0")):
+            causas.cell(numero, columna).number_format = formato
+    _dar_formato(causas, 1, (32, 14, 13, 13, 30, 21, 30, 28, 22, 22))
 
     detalle = libro.create_sheet("Chats incumplidos")
     _escribir(
         detalle,
         1,
-        ["Chat", "Agente", "Turno", "Fecha" if _dias_por_tramo(rango) == 1 else "Semana desde", "1.ª respuesta", "Siguientes respuestas", "Resolución", "Enlace"],
+        [
+            "Chat",
+            "Agente",
+            "Turno",
+            "Fecha" if _dias_por_tramo(rango) == 1 else "Semana desde",
+            "1.ª respuesta",
+            "Siguientes respuestas",
+            "Resolución",
+            "Bandeja",
+            "Enlace",
+        ],
     )
     for numero, item in enumerate(resultado["incumplidos"], start=2):
         _escribir(
@@ -268,17 +374,18 @@ def crear_excel(resultado, rango, turno):
             [
                 item["conversacion"],
                 item["agente"],
-                _nombre_turno(item["turno"]),
+                item["turno"],
                 item["fecha"],
                 *("Sí" if item[tipo] else "No" for tipo in _TIPOS),
+                item["bandeja"],
                 item["url"],
             ],
         )
         detalle.cell(numero, 4).number_format = "yyyy-mm-dd"
-        enlace = detalle.cell(numero, 8)
+        enlace = detalle.cell(numero, 9)
         enlace.hyperlink = item["url"]
         enlace.style = "Hyperlink"
-    _dar_formato(detalle, 1, (10, 32, 14, 18, 15, 22, 13, 60))
+    _dar_formato(detalle, 1, (10, 32, 14, 18, 15, 22, 13, 30, 60))
 
     salida = io.BytesIO()
     libro.save(salida)

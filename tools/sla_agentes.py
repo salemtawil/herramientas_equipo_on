@@ -4,12 +4,14 @@ from flask import Blueprint, render_template, request, send_file
 
 from utils.errores import mensaje_error_publico
 from utils.sla_agentes import (
+    ESCALA,
+    NOTA_MINIMA,
     TODOS,
+    TURNOS,
     crear_excel,
     formatear_duracion,
     obtener_sla,
     resolver_rango,
-    turnos_disponibles,
 )
 
 sla_agentes_bp = Blueprint("sla_agentes", __name__)
@@ -27,10 +29,9 @@ def index():
     fecha_inicio = request.form.get("fecha_inicio", "")
     fecha_fin = request.form.get("fecha_fin", "")
     turno = request.form.get("turno", TODOS)
-    turnos = turnos_disponibles()
 
     if request.method == "POST":
-        if turno != TODOS and turno not in turnos:
+        if turno != TODOS and turno not in TURNOS:
             advertencia = "El turno elegido no existe. Elige otro y vuelve a consultar."
         else:
             try:
@@ -63,6 +64,8 @@ def index():
         fecha_inicio=fecha_inicio,
         fecha_fin=fecha_fin,
         turno=turno,
-        turnos=turnos,
+        turnos=TURNOS,
+        escala=ESCALA,
+        nota_minima=NOTA_MINIMA,
         formatear_duracion=formatear_duracion,
     )

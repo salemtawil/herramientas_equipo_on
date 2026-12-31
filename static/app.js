@@ -477,6 +477,28 @@
     });
   }
 
+  // Botones «Copiar link» (data-copiar). Si el navegador no deja escribir en el
+  // portapapeles, se muestra el texto para copiarlo a mano.
+  function initCopyButtons() {
+    document.querySelectorAll("[data-copiar]").forEach((button) => {
+      const label = button.textContent;
+      let timer = null;
+      button.addEventListener("click", async () => {
+        const texto = button.getAttribute("data-copiar");
+        try {
+          await navigator.clipboard.writeText(texto);
+          button.textContent = "Copiado";
+          window.clearTimeout(timer);
+          timer = window.setTimeout(() => {
+            button.textContent = label;
+          }, 2000);
+        } catch (error) {
+          window.prompt("Copia el link:", texto);
+        }
+      });
+    });
+  }
+
   document.addEventListener("DOMContentLoaded", () => {
     initInicioAtencion();
     initThemeToggle();
@@ -488,5 +510,6 @@
     initProcessingForms();
     initProcessingCancel();
     initDoubleSubmitGuard();
+    initCopyButtons();
   });
 })();

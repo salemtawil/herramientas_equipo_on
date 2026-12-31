@@ -129,6 +129,14 @@ HERRAMIENTAS = [
         "icono": "reloj",
         "descripcion": "Turnos, horarios, cupos y reservas de breaks compartidos con los agentes.",
     },
+    {
+        "endpoint": "listas_sheets.index",
+        "prefijo": "listas_sheets.",
+        "grupo": "Equipo",
+        "titulo": "Listas en Sheets",
+        "icono": "enlace",
+        "descripcion": "Links de los Google Sheets que usa el equipo, con responsable y estado para que no se pierdan.",
+    },
 ]
 
 ORDEN_GRUPOS = ["Monitoreo", "Reportes", "Calidad", "Datos", "Equipo"]

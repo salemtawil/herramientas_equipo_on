@@ -434,6 +434,13 @@ La zona horaria de cada región de Amazon Flex sale primero de la lista fija `RE
 - **Si algo falla** (sin tabla, sin Supabase o límite de la IA), la región queda «Sin asignar» y la herramienta sigue funcionando.
 - **Modo prueba de NPS**: usa solo la lista fija; no lee ni escribe en Supabase.
 
+## Listas en Sheets
+
+1. Ejecuta `supabase_listas_sheets.sql` una sola vez en el editor SQL de Supabase (usa las mismas `SUPABASE_URL` y `SUPABASE_SERVICE_ROLE_KEY`; no hay variables nuevas). Sin la tabla, la página abre con un aviso y no guarda nada.
+
+- En `/listas-sheets` se pegan a mano los links de los Google Sheets que usa el equipo, con nombre, responsable, estado (Pendiente, En uso, Terminada, Archivada) y nota. No se borra: se archiva. Las Pendientes o En uso sin cambios en más de 7 días salen como «Olvidada».
+- **La página es pública**: cualquiera con la URL de la consola ve los links. No pegues listas con teléfonos de clientes que estén abiertas a cualquiera con el enlace.
+
 ## Análisis de datos
 
 `/analisis-datos` (grupo Datos): subes hasta 5 archivos (4 MB en total, el límite práctico de Vercel) y la IA devuelve un análisis en secciones: resumen, respuesta a tu pregunta, hallazgos, calidad de los datos, conclusiones y recomendaciones. Se puede copiar o descargar en `.md`.
@@ -511,7 +518,7 @@ La zona horaria de cada región de Amazon Flex sale primero de la lista fija `RE
 
 ## SLA de agentes
 
-- En `/sla-agentes` se consulta en vivo el cumplimiento de la política de SLA de Chatwoot por agente, con período (hoy, ayer o rango de hasta 92 días, hora de Venezuela) y filtro por turno. No guarda nada. El máximo (`MAX_DIAS` en `utils/sla_agentes.py`) mantiene la consulta por debajo de los 60 s de `vercel.json`.
+- En `/sla-agentes` se consulta en vivo el cumplimiento de la política de SLA de Chatwoot por agente, con período (hoy, ayer o rango de hasta 92 días, hora de Venezuela) y filtro por turno. No guarda nada. Solo cuentan los turnos Mañana, Tarde, Noche y Shift Leaders (`TURNOS`), y cada agente recibe una ponderación de 1 a 5 según su % SLA (`ESCALA`). El máximo (`MAX_DIAS` en `utils/sla_agentes.py`) mantiene la consulta por debajo de los 60 s de `vercel.json`.
 - La descarga en Excel trae el SLA por agente y los chats incumplidos con enlace a Chatwoot, sin datos del cliente.
 - Usa las mismas variables `CHATWOOT_*`; no hay variables de entorno nuevas.
 

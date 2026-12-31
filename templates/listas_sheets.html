@@ -1,0 +1,142 @@
+{% extends "base.html" %}
+{% import "_pagina.html" as pagina %}
+
+{% block title %}Listas en Sheets{% endblock %}
+{% block page_name %}Listas en Sheets{% endblock %}
+
+{% block content %}
+<div class="page-stack">
+  {{ pagina.encabezado("Listas en Sheets", "Links de los Google Sheets que usa el equipo, con responsable y estado para que no se pierdan.") }}
+
+  {% with mensajes = get_flashed_messages(with_categories=true) %}
+    {% if mensajes or aviso or error_store %}
+      <div>
+        {% for categoria, texto_msg in mensajes %}
+          <div class="{% if categoria == 'success' %}success{% else %}warning{% endif %}" role="status">{{ texto_msg }}</div>
+        {% endfor %}
+        {{ pagina.mensajes(advertencia=aviso) }}
+        {{ pagina.mensajes(advertencia=error_store) }}
+      </div>
+    {% endif %}
+  {% endwith %}
+
+  {% if not error_store %}
+  <section class="card" aria-labelledby="listas-form-titulo">
+    <h2 id="listas-form-titulo">{{ "Editar lista" if editar_id else "Agregar lista" }}</h2>
+    <p class="small">Esta página es pública: cualquiera con la URL de la consola ve estos links. No pegues listas con teléfonos de clientes que estén abiertas a cualquiera con el enlace.</p>
+    <form method="post" action="{{ url_for('listas_sheets.guardar') }}" class="top-space">
+      {% if editar_id %}<input type="hidden" name="id" value="{{ editar_id }}">{% endif %}
+      <input type="hidden" name="f_q" value="{{ filtros.q }}">
+      <input type="hidden" name="f_estado" value="{{ filtros.estado }}">
+      <div class="grid">
+        <div>
+          <label class="small" for="lista-link">Link del Google Sheet</label>
+          <input type="text" inputmode="url" id="lista-link" name="link" value="{{ form.link }}" maxlength="{{ maximos.link }}" placeholder="https://docs.google.com/spreadsheets/d/…" required>
+        </div>
+        <div>
+          <label class="small" for="lista-nombre">Nombre</label>
+          <input type="text" id="lista-nombre" name="nombre" value="{{ form.nombre }}" maxlength="{{ maximos.nombre }}" required>
+        </div>
+        <div>
+          <label class="small" for="lista-responsable">Responsable</label>
+          <input type="text" id="lista-responsable" name="responsable" value="{{ form.responsable }}" maxlength="{{ maximos.responsable }}">
+        </div>
+        <div>
+          <label class="small" for="lista-estado">Estado</label>
+          <select id="lista-estado" name="estado">
+            {% for valor, texto in estados.items() %}<option value="{{ valor }}"{% if valor == form.estado %} selected{% endif %}>{{ texto }}</option>{% endfor %}
+          </select>
+        </div>
+        <div>
+          <label class="small" for="lista-nota">Nota</label>
+          <textarea id="lista-nota" name="nota" rows="2" maxlength="{{ maximos.nota }}">{{ form.nota }}</textarea>
+        </div>
+      </div>
+      <div class="acciones-barra top-space">
+        <button type="submit" class="btn">{{ "Guardar cambios" if editar_id else "Agregar" }}</button>
+        {% if editar_id %}<a class="btn secondary" href="{{ url_for('listas_sheets.index', **params) }}">Cancelar</a>{% endif %}
+      </div>
+    </form>
+  </section>
+
+  <section class="card" aria-labelledby="listas-tabla-titulo">
+    <h2 id="listas-tabla-titulo">Listas <span class="hero-badge hero-badge-soft">{{ filas|length }}</span></h2>
+
+    <form method="get" action="{{ url_for('listas_sheets.index') }}" class="ic-filtros">
+      <label>
+        <span class="small">Buscar</span>
+        <input type="search" name="q" value="{{ filtros.q }}" placeholder="Nombre, responsable o nota">
+      </label>
+      <label>
+        <span class="small">Estado</span>
+        <select name="estado">
+          {% for valor, texto in filtros_estado.items() %}<option value="{{ valor }}"{% if valor == filtros.estado %} selected{% endif %}>{{ texto }}</option>{% endfor %}
+        </select>
+      </label>
+      <button type="submit" class="btn secondary">Filtrar</button>
+    </form>
+
+    {% if filas %}
+      <div class="table-wrap top-space">
+        <table class="tabla-compacta">
+          <thead>
+            <tr>
+              <th scope="col">Lista</th>
+              <th scope="col">Responsable</th>
+              <th scope="col">Estado</th>
+              <th scope="col">Actualizado</th>
+              <th scope="col">Acciones</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for fila in filas %}
+              <tr>
+                <td>
+                  <div class="listas-celda">
+                    <strong>{{ fila.nombre }}</strong>
+                    {% if fila.nota %}<div class="small">{{ fila.nota }}</div>{% endif %}
+                  </div>
+                </td>
+                <td>{{ fila.responsable or "Sin responsable" }}</td>
+                <td>
+                  <form method="post" action="{{ url_for('listas_sheets.cambiar_estado') }}" class="sheet-inline-actions">
+                    <input type="hidden" name="id" value="{{ fila.id }}">
+                    <input type="hidden" name="f_q" value="{{ filtros.q }}">
+                    <input type="hidden" name="f_estado" value="{{ filtros.estado }}">
+                    <select name="estado" aria-label="Estado de {{ fila.nombre }}">
+                      {% for valor, texto in estados.items() %}<option value="{{ valor }}"{% if valor == fila.estado %} selected{% endif %}>{{ texto }}</option>{% endfor %}
+                    </select>
+                    <button type="submit" class="btn-mini secondary" aria-label="Guardar el estado de {{ fila.nombre }}">Guardar</button>
+                  </form>
+                </td>
+                <td>
+                  {{ fila.hace }}
+                  {% if fila.olvidada %}<span class="hero-badge is-muted">Olvidada</span>{% endif %}
+                </td>
+                <td>
+                  <div class="sheet-inline-actions">
+                    <a class="btn btn-mini" href="{{ fila.url }}" target="_blank" rel="noopener noreferrer">Abrir</a>
+                    <button type="button" class="btn-mini secondary" data-copiar="{{ fila.url }}" aria-live="polite">Copiar link</button>
+                    <a class="btn btn-mini secondary" href="{{ url_for('listas_sheets.index', editar=fila.id, **params) }}">Editar</a>
+                  </div>
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% elif total %}
+      <p class="small top-space">Ninguna lista coincide con la búsqueda o el estado elegido.</p>
+    {% else %}
+      <p class="small top-space">Todavía no hay listas. Pega el primer link en «Agregar lista».</p>
+    {% endif %}
+  </section>
+  {% endif %}
+
+  {{ pagina.como_funciona([
+    ("Agregar", "Un Sheet, una vez", "Dos links a pestañas del mismo archivo cuentan como el mismo: si ya está guardado, se avisa con qué nombre y en qué estado."),
+    ("Estado", "Se cambia desde la fila", "Pendiente, En uso, Terminada o Archivada. No hay borrado: se archiva y se recupera con el filtro."),
+    ("Olvidada", "Sin cambios recientes", "Se marcan las Pendientes o En uso con más de " ~ dias_olvidada ~ " días sin cambios en la consola. No lee el contenido de los Sheets."),
+  ]) }}
+</div>
+{% endblock %}

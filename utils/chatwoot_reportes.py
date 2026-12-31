@@ -614,6 +614,7 @@ class ChatwootClient:
             {
                 "conversacion": int(fila[0]),
                 "agente": fila[2].strip(),
+                "bandeja": fila[4].strip(),
                 "eventos": {evento.strip() for evento in fila[7].split(",")},
             }
             for fila in filas[1:]

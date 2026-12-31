@@ -19,6 +19,7 @@ from tools.auditoria_csat import auditoria_csat_bp
 from tools.auditoria_salientes import auditoria_salientes_bp
 from tools.break_admin import break_admin_bp
 from tools.informe_semanal_cs import informe_semanal_cs_bp
+from tools.listas_sheets import listas_sheets_bp
 from tools.reporte_agentes import reporte_agentes_bp
 from tools.sla_agentes import sla_agentes_bp
 from tools.turnos_trabajo import turnos_trabajo_bp
@@ -67,12 +68,13 @@ app.register_blueprint(auditoria_salientes_bp)
 app.register_blueprint(auditoria_ia_llamadas_bp)
 app.register_blueprint(break_admin_bp)
 app.register_blueprint(informe_semanal_cs_bp)
+app.register_blueprint(listas_sheets_bp)
 
 registrar_modo_almacenamiento()
 
 # Versión vigente de cada recurso estático versionado. Súbela al cambiar el archivo:
 # solo la versión vigente recibe caché larga (una URL con otra versión no se cachea).
-ASSET_VERSIONS = {"styles.css": "79", "app.js": "11", "auditoria_chats.js": "22", "incidencias_chats.js": "2", "auditoria_csat.js": "9", "auditoria_informe.css": "11", "reporte_exportar.js": "2", "reporte_impresion.css": "2", "panel_auditorias.js": "1", "turnos_trabajo.js": "1", "nps_seguimiento.js": "3"}
+ASSET_VERSIONS = {"styles.css": "81", "app.js": "12", "auditoria_chats.js": "22", "incidencias_chats.js": "2", "auditoria_csat.js": "9", "auditoria_informe.css": "11", "reporte_exportar.js": "2", "reporte_impresion.css": "2", "panel_auditorias.js": "1", "turnos_trabajo.js": "1", "nps_seguimiento.js": "3"}
 
 # Endpoints cuyas pantallas dependen del almacenamiento de turnos.
 ENDPOINTS_CON_AVISO_DE_ALMACENAMIENTO = ("inicio", "turnos_trabajo.", "reporte_agentes.", "sla_agentes.")

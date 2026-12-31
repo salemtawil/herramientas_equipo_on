@@ -2963,6 +2963,27 @@ html[data-theme="dark"] .reporte-agentes-page .segmented-control input:checked +
   display: none;
 }
 
+/* SLA de agentes: causas en columnas y un desplegable por agente. */
+.sla-causas {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+  gap: 16px;
+  align-items: start;
+}
+
+.sla-causas > * {
+  min-width: 0;
+}
+
+.sla-agente {
+  padding: 12px 0;
+  border-top: 1px solid var(--border);
+}
+
+.sla-agente[open] > * + * {
+  margin-top: 14px;
+}
+
 .reporte-agentes-page .chatwoot-night-end button {
   min-height: 46px;
   white-space: nowrap;
@@ -7716,4 +7737,12 @@ tbody tr:hover td {
 
 .analisis-datos-top {
   min-width: 200px;
+}
+
+/* Listas en Sheets: el nombre y la nota hacen wrap dentro de la tabla. */
+.listas-celda {
+  min-width: 200px;
+  max-width: 340px;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }

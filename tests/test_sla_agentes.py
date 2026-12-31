@@ -6,13 +6,13 @@ from openpyxl import load_workbook
 
 from utils.chatwoot_reportes import ChatwootClient, construir_rango_chatwoot_fechas
 from utils.sla_agentes import (
-    SIN_AGENTE,
+    MAX_CASOS,
     TODOS,
     crear_excel,
     formatear_duracion,
     obtener_sla,
+    ponderar,
     resolver_rango,
-    turnos_disponibles,
 )
 
 
@@ -21,8 +21,8 @@ RANGO = construir_rango_chatwoot_fechas("2026-03-01", "2026-03-02")
 CREADO = 1772391600  # 2026-03-01 15:00 en Caracas
 
 
-def chat(numero, agente="", eventos=("frt",), creado=CREADO):
-    return {"conversacion": 1000 + numero, "agente": agente, "eventos": set(eventos), "creado": creado}
+def chat(numero, agente="", eventos=("frt",), creado=CREADO, bandeja="WhatsApp"):
+    return {"conversacion": 1000 + numero, "agente": agente, "eventos": set(eventos), "creado": creado, "bandeja": bandeja}
 
 
 ANA = "Ana Perez"
@@ -53,7 +53,7 @@ class FakeChatwootClient:
     def sla_incumplidos(self, rango):
         self.tramos_pedidos.append((rango.since, rango.until))
         return [
-            {clave: c[clave] for clave in ("conversacion", "agente", "eventos")}
+            {clave: c[clave] for clave in ("conversacion", "agente", "bandeja", "eventos")}
             for c in self.chats
             if rango.since <= c["creado"] <= rango.until
         ]
@@ -84,7 +84,7 @@ def consultar(cliente, turno=TODOS):
 
 class ObtenerSlaTests(unittest.TestCase):
     def test_cifras_por_agente_y_tipos(self):
-        ana, luis, sin_agente = consultar(cliente_base())["filas"]
+        ana, luis = consultar(cliente_base())["filas"]
 
         self.assertEqual(
             ana,
@@ -94,6 +94,7 @@ class ObtenerSlaTests(unittest.TestCase):
                 "total": 8,
                 "incumplidos": 2,
                 "cumplimiento": 75.0,
+                "ponderacion": 1,
                 "frt": 1,
                 "nrt": 1,
                 "rt": 1,
@@ -102,17 +103,23 @@ class ObtenerSlaTests(unittest.TestCase):
         )
         self.assertEqual((luis["agente"], luis["turno"], luis["incumplidos"]), ("Luis Gomez", "Tarde", 1))
         self.assertIsNone(luis["promedio_frt"])
-        self.assertEqual(sin_agente["agente"], SIN_AGENTE)
 
-    def test_total_cuadra_con_la_cuenta_y_sin_agente_al_final(self):
-        resultado = consultar(cliente_base())
-        sin_agente = resultado["filas"][-1]
-
-        self.assertEqual((sin_agente["turno"], sin_agente["total"], sin_agente["incumplidos"]), ("", 3, 1))
-        self.assertEqual(
-            resultado["totales"],
-            {"total": 15, "incumplidos": 4, "cumplimiento": (15 - 4) / 15 * 100, "frt": 2, "nrt": 2, "rt": 1},
+    def test_solo_cuentan_los_cuatro_turnos(self):
+        # Fuera quedan otros turnos, los agentes sin turno y los chats sin agente.
+        turnos = {**TURNOS_TEST, "Shift Leaders": ["Vicky Lider"], "Admin": ["Admin Uno"]}
+        nombres = {10: ANA, 20: LUIS, 30: "Vicky Lider", 40: "Admin Uno", 50: "Zoe Nueva"}
+        cliente = cliente_base(
+            agentes=[{"id": i, "name": n} for i, n in nombres.items()],
+            chats=[chat(1, ANA), chat(2, "Admin Uno"), chat(3, "Zoe Nueva"), chat(4, "")],
+            totales={i: 10 for i in nombres},
+            total_cuenta=60,
         )
+        resultado = obtener_sla(RANGO, cliente=cliente, turnos_config=turnos)
+
+        self.assertEqual([f["agente"] for f in resultado["filas"]], [ANA, LUIS, "Vicky Lider"])
+        self.assertEqual([i["agente"] for i in resultado["incumplidos"]], [ANA])
+        self.assertEqual((resultado["totales"]["total"], resultado["totales"]["incumplidos"]), (30, 1))
+        self.assertEqual(resultado["totales"]["ponderacion"], 4.5)
 
     def test_detalle_de_incumplidos(self):
         item = consultar(cliente_base())["incumplidos"][0]
@@ -163,20 +170,11 @@ class ObtenerSlaTests(unittest.TestCase):
                 consultar(cliente)
 
     def test_agente_que_ya_no_esta_en_chatwoot(self):
-        # Sin id no se puede pedir su total: cuenta al menos sus incumplidos y no se suman a «sin agente».
-        cliente = FakeChatwootClient(chats=[chat(1, "Marta Borrada")], totales={10: 2}, total_cuenta=3)
+        # Sin id no se puede pedir su total: cuenta al menos sus incumplidos.
+        cliente = FakeChatwootClient(chats=[chat(1, LUIS)], totales={10: 2}, agentes=[{"id": 10, "name": ANA}])
         filas = consultar(cliente)["filas"]
 
-        self.assertEqual(
-            [(f["agente"], f["turno"], f["total"], f["incumplidos"]) for f in filas],
-            [("Marta Borrada", "Sin asignar", 1, 1), ("Ana Perez", "Mañana", 2, 0)],
-        )
-
-    def test_sin_agente_nunca_menor_que_sus_incumplidos(self):
-        cliente = FakeChatwootClient(chats=[chat(1), chat(2)], totales={10: 3}, total_cuenta=3)
-        sin_agente = consultar(cliente)["filas"][-1]
-
-        self.assertEqual((sin_agente["total"], sin_agente["incumplidos"], sin_agente["cumplimiento"]), (2, 2, 0.0))
+        self.assertEqual([(f["agente"], f["total"], f["incumplidos"]) for f in filas], [(LUIS, 1, 1), (ANA, 2, 0)])
 
     def test_periodo_sin_chats(self):
         resultado = consultar(FakeChatwootClient())
@@ -185,7 +183,7 @@ class ObtenerSlaTests(unittest.TestCase):
         self.assertEqual(resultado["incumplidos"], [])
         self.assertEqual(
             resultado["totales"],
-            {"total": 0, "incumplidos": 0, "cumplimiento": None, "frt": 0, "nrt": 0, "rt": 0},
+            {"total": 0, "incumplidos": 0, "cumplimiento": None, "ponderacion": None, "frt": 0, "nrt": 0, "rt": 0},
         )
 
     def test_un_error_se_propaga(self):
@@ -194,8 +192,69 @@ class ObtenerSlaTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 consultar(cliente)
 
-    def test_turnos_disponibles(self):
-        self.assertEqual(turnos_disponibles(TURNOS_TEST), ["Mañana", "Tarde", "Sin asignar"])
+
+class CausasTests(unittest.TestCase):
+    def setUp(self):
+        self.chats = [chat(i, ANA) for i in range(1, 5)]
+        self.chats += [chat(5, ANA, ("nrt", "rt"), RANGO.until, bandeja="SMS"), chat(6, LUIS, ("rt",), bandeja="")]
+
+    def test_general(self):
+        causas = consultar(FakeChatwootClient(chats=self.chats, totales={10: 50, 20: 50}))["causas"]
+
+        self.assertEqual(
+            [(c["nombre"], c["chats"], round(c["porcentaje"], 1)) for c in causas["motivos"]],
+            [("1.ª respuesta tardía", 4, 66.7), ("Resolución tardía", 2, 33.3), ("Respuestas siguientes tardías", 1, 16.7)],
+        )
+        self.assertEqual([(c["nombre"], c["chats"]) for c in causas["bandejas"]], [("WhatsApp", 4), ("SMS", 1), ("Sin bandeja", 1)])
+        self.assertEqual([(c["nombre"], c["chats"]) for c in causas["fechas"]], [("2026-03-01", 5), ("2026-03-02", 1)])
+
+    def test_por_agente_de_peor_a_mejor(self):
+        agentes = consultar(FakeChatwootClient(chats=self.chats, totales={10: 50, 20: 50}))["agentes"]
+
+        self.assertEqual([(a["agente"], a["ponderacion"]) for a in agentes], [(ANA, 3.5), (LUIS, 5)])
+        ana, luis = agentes
+        # 45 de 50 a tiempo es 90 %; con 2 más llega a 94 % y pasa a 4 (92,5 %).
+        self.assertEqual((ana["siguiente_nota"], ana["faltan"]), (4, 2))
+        self.assertEqual((luis["siguiente_nota"], luis["faltan"]), (None, 0))
+        self.assertEqual(ana["causas"]["motivos"][0]["nombre"], "1.ª respuesta tardía")
+        # Primero los que fallaron en más límites.
+        self.assertEqual([c["conversacion"] for c in ana["casos"]], [1005, 1001, 1002, 1003, 1004])
+        self.assertEqual(ana["casos"][0]["motivos"], ["Respuestas siguientes tardías", "Resolución tardía"])
+
+    def test_limita_los_casos_por_agente(self):
+        chats = [chat(i, ANA) for i in range(1, 41)]
+        [ana] = consultar(FakeChatwootClient(chats=chats, totales={10: 100}))["agentes"]
+
+        self.assertEqual((len(ana["casos"]), ana["incumplidos"]), (MAX_CASOS, 40))
+
+    def test_sin_incumplidos(self):
+        resultado = consultar(FakeChatwootClient(totales={10: 5}))
+
+        self.assertEqual(resultado["agentes"], [])
+        self.assertEqual(resultado["causas"], {"motivos": [], "bandejas": [], "fechas": []})
+
+    def test_hoja_de_causas(self):
+        resultado = consultar(FakeChatwootClient(chats=self.chats, totales={10: 50, 20: 50}))
+        hoja = load_workbook(crear_excel(resultado, RANGO, TODOS))["Causas por agente"]
+
+        self.assertEqual([c.value for c in hoja[2]][:6], [ANA, "Mañana", 3.5, 5, "1.ª respuesta tardía", 0.8])
+        self.assertEqual([c.value for c in hoja[2]][6:], ["WhatsApp", "2026-03-01", 4, 2])
+        self.assertEqual([c.value for c in hoja[3]][8:], [None, None])
+
+
+class PonderacionTests(unittest.TestCase):
+    def test_escala(self):
+        casos = [
+            (100, 5), (97.5, 5), (97.4, 4.5), (95, 4.5), (92.5, 4), (90, 3.5), (87.5, 3), (85, 2.5),
+            (82.5, 2), (80, 1.5), (79.9, 1), (0, 1), (None, None),
+        ]
+        for cumplimiento, esperado in casos:
+            with self.subTest(cumplimiento=cumplimiento):
+                self.assertEqual(ponderar(cumplimiento), esperado)
+
+    def test_usa_el_porcentaje_que_se_ve_en_pantalla(self):
+        self.assertEqual(ponderar(97.46), 5)
+        self.assertEqual(ponderar(97.44), 4.5)
 
 
 class ResolverRangoTests(unittest.TestCase):
@@ -237,29 +296,30 @@ class ExcelTests(unittest.TestCase):
         resumen, detalle = libro["SLA por agente"], libro["Chats incumplidos"]
 
         self.assertIn("2026-03-01", resumen["A1"].value)
-        self.assertIn("Todos los turnos", resumen["A2"].value)
+        self.assertIn("Mañana, Tarde, Noche, Shift Leaders", resumen["A2"].value)
         self.assertEqual(resumen["A4"].value, "Agente")
         self.assertTrue(resumen["A4"].font.bold)
         self.assertEqual(resumen.freeze_panes, "A5")
-        self.assertEqual([c.value for c in resumen[5]][:5], ["Ana Perez", "Mañana", 8, 2, 0.75])
+        self.assertEqual([c.value for c in resumen[5]][:6], ["Ana Perez", "Mañana", 8, 2, 0.75, 1])
         self.assertEqual(resumen["E5"].number_format, "0.0%")
-        self.assertEqual(resumen["I5"].value, timedelta(seconds=100))
-        self.assertEqual(resumen["I5"].number_format, "[h]:mm:ss")
-        self.assertIsNone(resumen["I6"].value)
-        self.assertEqual([c.value for c in resumen[8]][:4], ["TOTAL", None, 15, 4])
+        self.assertEqual(resumen["J5"].value, timedelta(seconds=100))
+        self.assertEqual(resumen["J5"].number_format, "[h]:mm:ss")
+        self.assertIsNone(resumen["J6"].value)
+        self.assertEqual([c.value for c in resumen[7]][:4], ["TOTAL", None, 12, 3])
 
         self.assertEqual(
             [c.value for c in detalle[1]],
-            ["Chat", "Agente", "Turno", "Fecha", "1.ª respuesta", "Siguientes respuestas", "Resolución", "Enlace"],
+            ["Chat", "Agente", "Turno", "Fecha", "1.ª respuesta", "Siguientes respuestas", "Resolución", "Bandeja", "Enlace"],
         )
         self.assertEqual(detalle.freeze_panes, "A2")
         self.assertEqual(detalle["D2"].value, datetime(2026, 3, 1))
         self.assertEqual([c.value for c in detalle[2]][4:7], ["Sí", "Sí", "No"])
-        self.assertEqual(detalle["H2"].hyperlink.target, "https://chat.test/app/accounts/2/conversations/1001")
+        self.assertEqual(detalle["I2"].hyperlink.target, "https://chat.test/app/accounts/2/conversations/1001")
 
     def test_nombre_que_empieza_por_igual_es_texto(self):
         cliente = FakeChatwootClient(chats=[chat(1, "=1+1")], total_cuenta=1)
-        libro = load_workbook(crear_excel(consultar(cliente), RANGO, TODOS))
+        resultado = obtener_sla(RANGO, cliente=cliente, turnos_config={"Tarde": ["=1+1"]})
+        libro = load_workbook(crear_excel(resultado, RANGO, TODOS))
 
         for celda in (libro["SLA por agente"]["A5"], libro["Chats incumplidos"]["B2"]):
             self.assertEqual((celda.value, celda.data_type), ("=1+1", "s"))
@@ -305,8 +365,8 @@ class ClienteSlaTests(unittest.TestCase):
         self.assertEqual(
             filas,
             [
-                {"conversacion": 1001, "agente": "Ana Pérez", "eventos": {"nrt", "rt"}},
-                {"conversacion": 1002, "agente": "", "eventos": {"frt"}},
+                {"conversacion": 1001, "agente": "Ana Pérez", "bandeja": "Chat", "eventos": {"nrt", "rt"}},
+                {"conversacion": 1002, "agente": "", "bandeja": "Chat", "eventos": {"frt"}},
             ],
         )
         self.assertEqual(get.call_args.args, ("https://chat.test/api/v1/accounts/2/applied_slas/download",))
