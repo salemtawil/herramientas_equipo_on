@@ -195,6 +195,51 @@ class UsuariosActivosTests(unittest.TestCase):
         )
         self.assertEqual(50.0, metricas["Compinche"]["bonus_stats"]["percentage_completed"])
 
+    def _metricas_directas_con_offersflow(self, offersflow):
+        pedidos = []
+
+        def request_json(path, _token, base_url=None):
+            if "/thunder/" in path:
+                pedidos.append(base_url)
+                if isinstance(offersflow, Exception):
+                    raise offersflow
+                return offersflow
+            return {"Items": [{"goodStanding": True, "status": "start"}]} if "/users" in path else {}
+
+        with patch("tools.api_multiadmin._obtener_token_multiadmin", return_value="token"), patch(
+            "tools.api_multiadmin._request_json_multiadmin", side_effect=request_json
+        ), patch("tools.api_multiadmin._obtener_metricas_multiadmin_legacy", return_value={}):
+            return api_multiadmin._obtener_metricas_multiadmin_directo(), pedidos
+
+    def test_offersflow_usa_el_servidor_nuevo(self):
+        metricas, pedidos = self._metricas_directas_con_offersflow(
+            {"Items": [{"goodStanding": True, "status": "start"}, {"goodStanding": False}]}
+        )
+
+        self.assertEqual([api_multiadmin.MULTIADMIN_ADMIN_API_URL], pedidos)
+        self.assertEqual("OffersFlow", metricas["offersflow"]["display_name"])
+        self.assertEqual(1, metricas["offersflow"]["active_users"])
+        self.assertEqual(1, metricas["offersflow"]["running_users"])
+        self.assertEqual(1, metricas["offersflow"]["disconnected_users"])
+
+    def test_offersflow_sin_permiso_no_tumba_a_los_demas(self):
+        error = api_multiadmin.requests.HTTPError("403", response=Mock(status_code=403))
+        metricas, _ = self._metricas_directas_con_offersflow(error)
+
+        self.assertEqual("Error", metricas["offersflow"]["progress"])
+        self.assertEqual("OffersFlow", metricas["offersflow"]["display_name"])
+        self.assertEqual(1, metricas["chispita"]["active_users"])
+
+    def test_token_vencido_muestra_la_causa_en_chispita_y_offersflow(self):
+        with patch("tools.api_multiadmin._hay_config_directa_multiadmin", return_value=True), patch(
+            "tools.api_multiadmin._obtener_metricas_multiadmin_directo",
+            side_effect=RuntimeError("Refresh Token has expired"),
+        ), patch("tools.api_multiadmin._obtener_metricas_multiadmin_legacy", return_value={}):
+            metricas = api_multiadmin.obtener_metricas_multiadmin()
+
+        for system in ("chispita", "offersflow"):
+            self.assertIn("refresh token de Multiadmin expiró", metricas[system]["error"])
+
     def test_multiadmin_actualiza_compinche_con_activos_ajustados(self):
         estado = _estado_base()
         metricas = {

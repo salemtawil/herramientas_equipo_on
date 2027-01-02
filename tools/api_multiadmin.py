@@ -33,6 +33,8 @@ MULTIADMIN_API_BASE_URL = (
     _env_limpio("MULTIADMIN_API_BASE_URL")
     or "https://7b9q0ttttb.execute-api.us-east-1.amazonaws.com"
 )
+# Servidor nuevo de Multiadmin (admin.compi.sh). OffersFlow solo existe aquí.
+MULTIADMIN_ADMIN_API_URL = _env_limpio("MULTIADMIN_ADMIN_API_URL") or "https://admin-api.compi.sh"
 MULTIADMIN_ID_TOKEN = _env_token_multiadmin("MULTIADMIN_ID_TOKEN")
 MULTIADMIN_REFRESH_TOKEN = _env_token_multiadmin("MULTIADMIN_REFRESH_TOKEN")
 MULTIADMIN_PROVISIONED_TOKEN = _env_token_multiadmin("MULTIADMIN_PROVISIONED_TOKEN")
@@ -100,6 +102,15 @@ DIRECT_SYSTEMS = {
         "api_key": "chispita",
         "endpoint_key": "chispita",
         "items_key": "Items",
+    },
+    "offersflow": {
+        "api_key": "thunder",
+        "endpoint_key": "offersflow",
+        "items_key": "Items",
+        "display_name": "OffersFlow",
+        "base_url": MULTIADMIN_ADMIN_API_URL,
+        # Si solo falla este sistema, el error queda en su tarjeta y no tumba a los demás.
+        "aislar_errores": True,
     },
 }
 
@@ -518,9 +529,12 @@ def _headers_multiadmin(token):
     }
 
 
-def _request_json_multiadmin(path, token):
-    url = f"{MULTIADMIN_API_BASE_URL.rstrip('/')}/{path.lstrip('/')}"
-    response = requests.get(url, headers=_headers_multiadmin(token), timeout=30)
+def _request_json_multiadmin(path, token, base_url=None):
+    url = f"{(base_url or MULTIADMIN_API_BASE_URL).rstrip('/')}/{path.lstrip('/')}"
+    headers = _headers_multiadmin(token)
+    if base_url:
+        headers.update(origin="https://admin.compi.sh", referer="https://admin.compi.sh/")
+    response = requests.get(url, headers=headers, timeout=30)
     response.raise_for_status()
     return response.json()
 
@@ -543,7 +557,7 @@ def _mensaje_error_multiadmin_directo(error):
             "Multiadmin rechazó el token configurado. Verifica que Vercel tenga "
             "MULTIADMIN_REFRESH_TOKEN actualizado y que no conserve un token viejo."
         )
-    return f"No se pudo consultar Chispita desde Multiadmin directo: {mensaje}"
+    return f"No se pudo consultar Multiadmin directo: {mensaje}"
 
 
 def _extraer_items(data, items_key):
@@ -565,7 +579,12 @@ def _obtener_usuarios_directo(system_config, token):
         f"/projects/{system_config['api_key']}/users"
         f"?sinceExpiration={MULTIADMIN_USERS_SINCE_EXPIRATION}"
     )
-    data = _request_json_multiadmin(path, token)
+    base_url = system_config.get("base_url")
+    data = (
+        _request_json_multiadmin(path, token, base_url=base_url)
+        if base_url
+        else _request_json_multiadmin(path, token)
+    )
     return _extraer_items(data, system_config["items_key"])
 
 
@@ -693,7 +712,11 @@ def _obtener_metricas_multiadmin_directo_con_token(token, permitir_errores_auth=
             try:
                 usuarios = future.result()
             except Exception as exc:
-                if not permitir_errores_auth and _error_autenticacion_multiadmin(exc):
+                if (
+                    not permitir_errores_auth
+                    and not config.get("aislar_errores")
+                    and _error_autenticacion_multiadmin(exc)
+                ):
                     raise
                 errores_por_sistema[system] = exc
                 continue
@@ -702,6 +725,8 @@ def _obtener_metricas_multiadmin_directo_con_token(token, permitir_errores_auth=
                 usuarios,
                 exclude_admins=config.get("exclude_admins", False),
             )
+            if config.get("display_name"):
+                metricas[system]["display_name"] = config["display_name"]
 
         try:
             bonus_stats = bonus_future.result()
@@ -721,7 +746,8 @@ def _obtener_metricas_multiadmin_directo_con_token(token, permitir_errores_auth=
         else:
             metricas[system] = {
                 "system": system,
-                "display_name": str(system).replace("_", " ").replace("-", " ").title(),
+                "display_name": DIRECT_SYSTEMS[system].get("display_name")
+                or str(system).replace("_", " ").replace("-", " ").title(),
                 "active_users": 0,
                 "running_users": 0,
                 "progress": "Error",
@@ -880,14 +906,16 @@ def obtener_metricas_multiadmin():
             return _obtener_metricas_multiadmin_directo()
         except Exception as exc:
             metricas = _obtener_metricas_multiadmin_legacy()
-            metricas["chispita"] = {
-                "system": "chispita",
-                "display_name": "Chispita",
-                "active_users": 0,
-                "running_users": 0,
-                "progress": "Error",
-                "error": _mensaje_error_multiadmin_directo(exc),
-            }
+            # El endpoint viejo no trae estos sistemas: se muestra la causa en su tarjeta.
+            for system, display_name in (("chispita", "Chispita"), ("offersflow", "OffersFlow")):
+                metricas[system] = {
+                    "system": system,
+                    "display_name": display_name,
+                    "active_users": 0,
+                    "running_users": 0,
+                    "progress": "Error",
+                    "error": _mensaje_error_multiadmin_directo(exc),
+                }
             return metricas
     return _obtener_metricas_multiadmin_legacy()
 

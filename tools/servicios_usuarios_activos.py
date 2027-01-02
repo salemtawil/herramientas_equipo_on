@@ -91,6 +91,15 @@ def _estado_base():
             "progress": "Pendiente",
             "error": None,
         },
+        "offersflow": {
+            "system": "offersflow",
+            "display_name": "OffersFlow",
+            "active_users": 0,
+            "running_users": 0,
+            "updated_at": "-",
+            "progress": "Pendiente",
+            "error": None,
+        },
     }
 
 
@@ -250,16 +259,18 @@ def _aplicar_metricas_multiadmin(estado, metricas, ahora):
             **_extraer_metricas_extra(valores),
         )
 
-    if "chispita" not in metricas:
+    for system, display_name in (("chispita", "Chispita"), ("offersflow", "OffersFlow")):
+        if system in metricas:
+            continue
         _actualizar_estado(
             estado,
-            "chispita",
-            display_name="Chispita",
+            system,
+            display_name=display_name,
             updated_at=ahora,
             progress="Error",
             error=(
-                "Multiadmin no devolvió Chispita. Revisa las variables "
-                "MULTIADMIN_USERNAME y MULTIADMIN_PASSWORD en Vercel."
+                f"Multiadmin no devolvió {display_name}. Revisa las variables "
+                "MULTIADMIN_ID_TOKEN y MULTIADMIN_REFRESH_TOKEN en Vercel."
             ),
         )
 
@@ -272,6 +283,7 @@ def _marcar_error_multiadmin(estado, ahora, error):
     _actualizar_estado(estado, "secuaz", updated_at=ahora, progress="Error", error=error)
     _actualizar_estado(estado, "ready4drive", updated_at=ahora, progress="Error", error=error)
     _actualizar_estado(estado, "chispita", updated_at=ahora, progress="Error", error=error)
+    _actualizar_estado(estado, "offersflow", updated_at=ahora, progress="Error", error=error)
 
 
 def _ejecutar_actualizacion_total():
