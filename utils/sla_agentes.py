@@ -2,10 +2,11 @@
 
 import io
 import time
+from calendar import monthrange
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 from openpyxl import Workbook
 from openpyxl.styles import Font
@@ -22,9 +23,10 @@ from utils.chatwoot_reportes import (
 from utils.turnos import cargar_turnos_fijos, obtener_turno
 
 
-MAX_DIAS = 92
-CONSULTAS_EN_PARALELO = 5
+MAX_DIAS = 185  # Seis meses de fecha a fecha, contando ambos extremos.
+CONSULTAS_EN_PARALELO = 5  # Con 8 Chatwoot tarda más.
 SEGUNDOS_MAXIMOS = 45  # vercel.json corta a los 60 s: pasado este tiempo no se inician más consultas.
+SEGUNDOS_EN_MEMORIA = 600
 # Únicos turnos que cuentan: fuera quedan los demás, los agentes sin turno y los chats sin agente.
 TURNOS = ("Mañana", "Tarde", "Noche", "Shift Leaders")
 # (% SLA mínimo, nota), de mayor a menor. Por debajo del último mínimo la nota es NOTA_MINIMA.
@@ -38,10 +40,26 @@ _DIA = 86400
 _MAX_DIAS_POR_DIA = 31
 _TIPOS = ("frt", "nrt", "rt")
 _ZONA = "America/Caracas"
+# {(since, until): (momento, filas)}. Seis meses rozan el límite de tiempo: así el Excel y los reintentos
+# no vuelven a leer los tramos que ya llegaron. Vive en el proceso: si Vercel abre otro, se lee de nuevo.
+_MEMORIA = {}
+
+
+def _hoy():
+    return datetime.now(_obtener_timezone(_ZONA)).date()
+
+
+def _seis_meses_antes(dia):
+    anio, mes = (dia.year, dia.month - 6) if dia.month > 6 else (dia.year - 1, dia.month + 6)
+    return date(anio, mes, min(dia.day, monthrange(anio, mes)[1]))
 
 
 def resolver_rango(periodo, fecha_inicio, fecha_fin):
-    fecha_inicio, fecha_fin = resolver_fechas_periodo(periodo, fecha_inicio, fecha_fin)
+    if periodo == "6meses":
+        hoy = _hoy()
+        fecha_inicio, fecha_fin = _seis_meses_antes(hoy).isoformat(), hoy.isoformat()
+    else:
+        fecha_inicio, fecha_fin = resolver_fechas_periodo(periodo, fecha_inicio, fecha_fin)
     if not fecha_inicio or not fecha_fin:
         raise ValueError("Indica la fecha de inicio y la fecha fin.")
     try:
@@ -52,10 +70,10 @@ def resolver_rango(periodo, fecha_inicio, fecha_fin):
 
     if fin < inicio:
         raise ValueError("La fecha fin debe ser igual o posterior a la fecha inicio.")
-    if inicio > datetime.now(_obtener_timezone(_ZONA)).date():
+    if inicio > _hoy():
         raise ValueError("La fecha de inicio no puede ser futura.")
     if (fin - inicio).days + 1 > MAX_DIAS:
-        raise ValueError(f"El período no puede superar los {MAX_DIAS} días.")
+        raise ValueError(f"El período no puede superar los 6 meses ({MAX_DIAS} días).")
 
     return construir_rango_chatwoot_fechas(fecha_inicio, fecha_fin)
 
@@ -73,7 +91,23 @@ def _dias_por_tramo(rango):
     return 1 if rango.until - rango.since <= _MAX_DIAS_POR_DIA * _DIA else 7
 
 
-def _incumplidos_por_tramo(cliente, rango, mapear):
+def _leer_con_memoria(cliente, memoria):
+    ahora = time.monotonic()
+    for clave, (momento, _) in list(memoria.items()):
+        if ahora - momento > SEGUNDOS_EN_MEMORIA:
+            memoria.pop(clave, None)
+
+    def leer(tramo):
+        clave = (tramo.since, tramo.until)
+        guardado = memoria.get(clave)
+        if guardado is None:
+            guardado = memoria[clave] = (time.monotonic(), cliente.sla_incumplidos(tramo))
+        return guardado[1]
+
+    return leer
+
+
+def _incumplidos_por_tramo(leer, rango, mapear):
     """{chat: fila con la fecha en que empieza su tramo}."""
     # Los tramos comparten el segundo del borde para no perder nada entre uno y otro.
     paso = _dias_por_tramo(rango) * _DIA
@@ -81,7 +115,7 @@ def _incumplidos_por_tramo(cliente, rango, mapear):
     tramos = [replace(rango, since=inicio, until=min(inicio + paso, rango.until)) for inicio in inicios]
     zona = _obtener_timezone(rango.timezone)
     chats = {}
-    for tramo, filas in zip(tramos, mapear(cliente.sla_incumplidos, tramos)):
+    for tramo, filas in zip(tramos, mapear(leer, tramos)):
         fecha = datetime.fromtimestamp(tramo.since, zona).date()
         for fila in filas:
             chats.setdefault(fila["conversacion"], {**fila, "fecha": fecha})
@@ -152,9 +186,11 @@ def _explicar_agente(fila, incumplidos):
     }
 
 
-def obtener_sla(rango, turno=TODOS, cliente=None, turnos_config=None):
+def obtener_sla(rango, turno=TODOS, cliente=None, turnos_config=None, memoria=None):
     if turnos_config is None:
         turnos_config = cargar_turnos_fijos()
+    if memoria is None:
+        memoria = {} if cliente else _MEMORIA
     cliente = cliente or ChatwootClient()
     incluidos = TURNOS if turno == TODOS else (turno,)
     limite = time.monotonic() + SEGUNDOS_MAXIMOS
@@ -169,14 +205,19 @@ def obtener_sla(rango, turno=TODOS, cliente=None, turnos_config=None):
         def mapear(funcion, elementos):
             def a_tiempo(elemento):
                 if time.monotonic() > limite:
-                    raise RuntimeError("Chatwoot está respondiendo lento. Inténtalo de nuevo o elige un período más corto.")
+                    raise RuntimeError(
+                        "Chatwoot está respondiendo lento. Vuelve a consultar: se aprovecha lo que ya se leyó. "
+                        "Si se repite, elige un período más corto."
+                    )
                 return funcion(elemento)
 
             return ejecutor.map(a_tiempo, elementos)
 
-        chats = _incumplidos_por_tramo(cliente, rango, mapear)
-        metricas = list(mapear(lambda agente_id: cliente.metricas_sla(rango, agente_id=agente_id), elegidos))
+        metricas = mapear(lambda agente_id: cliente.metricas_sla(rango, agente_id=agente_id), elegidos)
+        chats = _incumplidos_por_tramo(_leer_con_memoria(cliente, memoria), rango, mapear)
+        metricas = list(metricas)
     if len(chats) < cuenta["number_of_sla_misses"]:
+        memoria.clear()
         raise RuntimeError("Chatwoot devolvió la lista de incumplidos incompleta. Vuelve a consultar.")
 
     # La descarga identifica al agente por su nombre.

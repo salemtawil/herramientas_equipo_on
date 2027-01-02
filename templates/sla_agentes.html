@@ -63,8 +63,12 @@
               <span>Hoy</span>
             </label>
             <label>
-              <input type="radio" name="periodo" value="ayer" {% if periodo not in ['hoy', 'rango'] %}checked{% endif %}>
+              <input type="radio" name="periodo" value="ayer" {% if periodo not in ['hoy', '6meses', 'rango'] %}checked{% endif %}>
               <span>Ayer</span>
+            </label>
+            <label>
+              <input type="radio" name="periodo" value="6meses" {% if periodo == '6meses' %}checked{% endif %}>
+              <span>Últimos 6 meses</span>
             </label>
             <label>
               <input type="radio" name="periodo" value="rango" {% if periodo == 'rango' %}checked{% endif %}>
@@ -241,7 +245,7 @@
     ("Turnos", "Mañana, Tarde, Noche y Shift Leaders", "Solo cuentan los agentes de esos turnos; el resto y los chats sin agente quedan fuera."),
     ("Ponderación", "Nota de 1 a 5 según el % SLA", texto_escala),
     ("Tipos", "Tres formas de incumplir", "1.ª respuesta es la primera contestación al chat, siguientes respuestas son las posteriores y resolución es el cierre. Un chat puede fallar en varios."),
-    ("Período", "Hasta 92 días", "Se consulta en hora de Venezuela, con un máximo de 92 días (un trimestre). Tres meses pueden tardar cerca de medio minuto."),
+    ("Período", "Hasta 6 meses", "Se consulta en hora de Venezuela. Seis meses pueden tardar cerca de un minuto. Chatwoot registra el SLA desde el 10 de agosto de 2026: antes no hay datos."),
     ("Excel", "Resumen y detalle", "Trae el SLA por agente, las causas de cada uno y todos los chats incumplidos con su enlace a Chatwoot. Hasta 31 días indica la fecha de cada chat; en períodos más largos, la semana."),
   ]) }}
 </div>

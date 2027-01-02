@@ -2911,6 +2911,10 @@ th.desc::after {
   background: color-mix(in srgb, var(--surface-strong) 82%, transparent);
 }
 
+.sla-agentes-page .segmented-control {
+  grid-template-columns: repeat(4, auto);
+}
+
 .reporte-agentes-page .segmented-control label {
   min-width: 0;
   cursor: pointer;

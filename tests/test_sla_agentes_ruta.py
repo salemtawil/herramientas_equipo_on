@@ -120,6 +120,17 @@ def test_consultar_muestra_filas_y_kpis(consultas):
     assert 'name="accion" value="descargar"' in html
 
 
+def test_ultimos_6_meses(consultas):
+    html = _consultar(periodo="6meses", fecha_inicio="", fecha_fin="").get_data(as_text=True)
+
+    rango, _ = consultas[0]
+    assert 181 <= (rango.until - rango.since) / 86400 <= 185
+    assert 'value="6meses" checked' in html
+    assert html.count(" checked>") == 1
+    # La descarga repite las fechas ya resueltas.
+    assert f'name="fecha_inicio" value="{rango.fecha.isoformat()}"' in html
+
+
 def test_explica_por_que_baja_la_ponderacion(consultas):
     html = " ".join(_consultar().get_data(as_text=True).split())
 

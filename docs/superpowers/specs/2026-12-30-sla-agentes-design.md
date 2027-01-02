@@ -6,8 +6,8 @@
 Ver y descargar el cumplimiento de SLA de cada agente en un período, con los datos de SLA de Chatwoot.
 
 ## Qué hace
-- Herramienta `/sla-agentes`, grupo Reportes. No guarda nada: consulta en vivo.
-- Período: hoy, ayer o rango de hasta 92 días (contando ambos extremos), hora de Venezuela. Filtro por turno.
+- Herramienta `/sla-agentes`, grupo Reportes. No guarda nada en base de datos: consulta en vivo.
+- Período: hoy, ayer, últimos 6 meses o rango de hasta 185 días (contando ambos extremos), hora de Venezuela. Filtro por turno.
 - KPIs: chats con SLA, incumplidos y % de cumplimiento de lo filtrado.
 - Tabla ordenable: Agente, Turno, Chats con SLA, Incumplidos, % SLA, 1.ª respuesta, Siguientes respuestas,
   Resolución, Promedio 1.ª respuesta. Los tres tipos pueden sumar más que «Incumplidos».
@@ -29,7 +29,10 @@ Guardar histórico, editar políticas de SLA, gráficos, IA y avisos sobre la at
 - La lista `applied_slas?page` **no sirve**: Chatwoot no la ordena y repite u omite filas al paginar.
 - `GET /api/v2/accounts/:id/summary_reports/agent` → `avg_first_response_time` en segundos o `null`.
 - Medido: un día 5–10 s; 1 oct–30 dic (69.141 chats, 4.318 incumplidos) ~30 s por semanas; por días llegó a 65 s. `vercel.json` corta a los 60 s:
-  de ahí el máximo de 92 días (`MAX_DIAS`).
+  de ahí el máximo de 185 días (`MAX_DIAS`). Seis meses (106.760 chats, 7.089 incumplidos) tardan 35–40 s con 5 consultas
+  a la vez y 47 s con 8. Como el margen es justo, los tramos leídos se conservan 10 minutos en memoria del proceso: el
+  Excel y los reintentos continúan desde ahí. Si falta algún chat, se olvida todo y se pide volver a consultar.
+- Chatwoot registra SLA desde el 10 de agosto de 2026; antes no hay datos.
 
 ## Enfoques
 1. **Módulo de SLA de Chatwoot (elegido):** cifras idénticas a las de Chatwoot y pocas consultas.

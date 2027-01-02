@@ -518,7 +518,7 @@ La zona horaria de cada región de Amazon Flex sale primero de la lista fija `RE
 
 ## SLA de agentes
 
-- En `/sla-agentes` se consulta en vivo el cumplimiento de la política de SLA de Chatwoot por agente, con período (hoy, ayer o rango de hasta 92 días, hora de Venezuela) y filtro por turno. No guarda nada. Solo cuentan los turnos Mañana, Tarde, Noche y Shift Leaders (`TURNOS`), y cada agente recibe una ponderación de 1 a 5 según su % SLA (`ESCALA`). El máximo (`MAX_DIAS` en `utils/sla_agentes.py`) mantiene la consulta por debajo de los 60 s de `vercel.json`.
+- En `/sla-agentes` se consulta en vivo el cumplimiento de la política de SLA de Chatwoot por agente, con período (hoy, ayer, últimos 6 meses o rango de hasta 185 días, hora de Venezuela) y filtro por turno. No guarda nada. Solo cuentan los turnos Mañana, Tarde, Noche y Shift Leaders (`TURNOS`), y cada agente recibe una ponderación de 1 a 5 según su % SLA (`ESCALA`). El máximo (`MAX_DIAS` en `utils/sla_agentes.py`) mantiene la consulta por debajo de los 60 s de `vercel.json`; lo leído se conserva 10 minutos en memoria para el Excel y los reintentos. Chatwoot registra el SLA desde el 10 de agosto de 2026.
 - La descarga en Excel trae el SLA por agente y los chats incumplidos con enlace a Chatwoot, sin datos del cliente.
 - Usa las mismas variables `CHATWOOT_*`; no hay variables de entorno nuevas.
 

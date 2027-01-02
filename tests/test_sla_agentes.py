@@ -163,6 +163,35 @@ class ObtenerSlaTests(unittest.TestCase):
         with patch("utils.sla_agentes.SEGUNDOS_MAXIMOS", -1), self.assertRaisesRegex(RuntimeError, "más corto"):
             consultar(cliente_base())
 
+    def test_reintentar_aprovecha_las_semanas_ya_leidas(self):
+        memoria = {}
+        cliente = cliente_base()
+        primero = obtener_sla(RANGO, cliente=cliente, turnos_config=TURNOS_TEST, memoria=memoria)
+        segundo = obtener_sla(RANGO, cliente=cliente, turnos_config=TURNOS_TEST, memoria=memoria)
+
+        self.assertEqual(len(cliente.tramos_pedidos), 2)
+        self.assertEqual(segundo, primero)
+
+    def test_lo_leido_caduca(self):
+        memoria = {}
+        cliente = cliente_base()
+        obtener_sla(RANGO, cliente=cliente, turnos_config=TURNOS_TEST, memoria=memoria)
+        with patch("utils.sla_agentes.SEGUNDOS_EN_MEMORIA", -1):
+            obtener_sla(RANGO, cliente=cliente, turnos_config=TURNOS_TEST, memoria=memoria)
+
+        self.assertEqual(len(cliente.tramos_pedidos), 4)
+
+    def test_si_lo_leido_quedo_incompleto_se_olvida(self):
+        memoria = {}
+        cliente = cliente_base()
+        obtener_sla(RANGO, cliente=cliente, turnos_config=TURNOS_TEST, memoria=memoria)
+        cliente.chats.append(chat(9, ANA))
+        with self.assertRaisesRegex(RuntimeError, "incompleta"):
+            obtener_sla(RANGO, cliente=cliente, turnos_config=TURNOS_TEST, memoria=memoria)
+
+        resultado = obtener_sla(RANGO, cliente=cliente, turnos_config=TURNOS_TEST, memoria=memoria)
+        self.assertEqual(resultado["totales"]["incumplidos"], 4)
+
     def test_lista_incompleta_es_error(self):
         cliente = cliente_base()
         with patch.object(cliente, "sla_incumplidos", return_value=[]):
@@ -258,12 +287,23 @@ class PonderacionTests(unittest.TestCase):
 
 
 class ResolverRangoTests(unittest.TestCase):
-    def test_92_dias_pasa_y_93_falla(self):
-        rango = resolver_rango("rango", "2026-03-01", "2026-05-31")
+    def test_seis_meses_pasan_y_un_dia_mas_falla(self):
+        rango = resolver_rango("rango", "2026-03-01", "2026-09-01")
         self.assertEqual(rango.inicio_local, "2026-03-01 00:00:00")
-        self.assertEqual(rango.fin_local, "2026-05-31 23:59:59")
-        with self.assertRaisesRegex(ValueError, "92 días"):
-            resolver_rango("rango", "2026-03-01", "2026-06-01")
+        self.assertEqual(rango.fin_local, "2026-09-01 23:59:59")
+        with self.assertRaisesRegex(ValueError, "6 meses"):
+            resolver_rango("rango", "2026-03-01", "2026-09-02")
+
+    def test_ultimos_6_meses_llega_hasta_hoy(self):
+        casos = {
+            date(2027, 1, 2): date(2026, 7, 2),
+            date(2026, 8, 31): date(2026, 2, 28),
+            date(2026, 9, 1): date(2026, 3, 1),
+        }
+        for hoy, inicio in casos.items():
+            with self.subTest(hoy=hoy), patch("utils.sla_agentes._hoy", return_value=hoy):
+                rango = resolver_rango("6meses", "2020-01-01", "")
+                self.assertEqual((rango.fecha, rango.fin_local[:10]), (inicio, hoy.isoformat()))
 
     def test_hoy_y_ayer_no_piden_fechas(self):
         self.assertEqual(resolver_rango("ayer", "", "").fecha, resolver_rango("hoy", "", "").fecha - timedelta(days=1))
